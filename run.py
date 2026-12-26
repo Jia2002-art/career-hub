@@ -5,6 +5,7 @@
     python run.py nowcoder                 # 牛客匿名采集面经（低频小批量，默认 8 篇 / 16 次请求上限）
     python run.py import <文件或目录> ...  # 导入公开帖子文本并自动导出
     python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
+    python run.py mcp                     # 启动 MCP stdio 工具层（供 Agent 调用）
     python run.py reclassify              # 按当前规则离线重分类库内帖子
     python run.py export                  # 仅重新导出素材库
     python run.py stats                   # 查看分类统计
@@ -60,10 +61,17 @@ def main() -> None:
     sub.add_parser("stats", help="打印分类统计")
     p_web = sub.add_parser("web", help="启动本地 Web 应用")
     p_web.add_argument("--port", type=int, default=8000)
+    sub.add_parser("mcp", help="启动 MCP stdio 工具层")
     p_clear = sub.add_parser("clear", help="清空本地数据库")
     p_clear.add_argument("--yes", action="store_true")
 
     args = parser.parse_args()
+
+    if args.cmd == "mcp":
+        from career_hub.mcp_server import serve
+        serve()
+        return
+
     store = Store(DB_PATH)
 
     if args.cmd == "web":

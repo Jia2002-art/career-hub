@@ -1,0 +1,392 @@
+"""career-hub 的 MCP stdio 工具层（Python 标准库实现，零第三方依赖）。
+
+设计要点：
+- 直接调用 career_hub 底层模块，不依赖 Web 服务已启动；
+- 只读工具可直接调用；所有写工具采用「两步确认」HITL：
+  第一次调用返回操作预览 + requires_confirmation=true，不产生副作用；
+  用户确认后带 confirm=true 再次调用才真正执行；
+- 确定性护栏（去重、限流预算、版本只增不改）留在底层代码，不交给模型判断；
+- stdout 只输出 JSON-RPC 消息，所有诊断日志走 stderr。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .diagnostician import diagnose
+from .pipeline import run_export, run_import, run_nowcoder
+from .resume_store import ResumeStore
+from .store import Store
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DB = ROOT / "data" / "career_hub.db"
+DEFAULT_RESUME_DB = ROOT / "data" / "resumes.db"
+DEFAULT_EXPORT_DIR = ROOT / "data" / "exports"
+DEFAULT_RAW_DIR = ROOT / "data" / "raw"
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "career-hub", "version": "1.0.0"}
+
+
+def _ok(data: Any) -> dict[str, Any]:
+    return {
+        "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}],
+        "isError": False,
+    }
+
+
+def _fail(message: str) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": message}], "isError": True}
+
+
+def _pending(action: str, preview: dict[str, Any]) -> dict[str, Any]:
+    return _ok({
+        "requires_confirmation": True,
+        "action": action,
+        "preview": preview,
+        "hint": "请向用户展示 preview 中的操作摘要，得到明确同意后带 confirm=true 重新调用本工具。",
+    })
+
+
+def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required or [],
+        "additionalProperties": False,
+    }
+
+
+class MCPServer:
+    """可独立实例化的 MCP 处理器，便于离线测试。"""
+
+    def __init__(
+        self,
+        store: Store | None = None,
+        resumes: ResumeStore | None = None,
+        export_dir: Path = DEFAULT_EXPORT_DIR,
+        raw_dir: Path = DEFAULT_RAW_DIR,
+    ) -> None:
+        self.store = store or Store(DEFAULT_DB)
+        self.resumes = resumes or ResumeStore(DEFAULT_RESUME_DB)
+        self.export_dir = export_dir
+        self.raw_dir = raw_dir
+
+    def tools(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "search_posts",
+                "description": "按内容类型/岗位/技术栈/公司/关键词检索已入库帖子，返回列表与摘要（不含超长正文）。",
+                "inputSchema": _schema({
+                    "content_type": {"type": "string", "description": "面经/简历/实习经历/项目经历/秋招流程/其他"},
+                    "track": {"type": "string", "description": "岗位方向标签"},
+                    "tech": {"type": "string", "description": "技术栈标签，如 Redis、Agent"},
+                    "company": {"type": "string", "description": "公司名，已做别名归一"},
+                    "q": {"type": "string", "description": "全文关键词"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                }),
+            },
+            {
+                "name": "get_post_detail",
+                "description": "按 fingerprint 获取单篇帖子的完整正文、标签与原文链接。",
+                "inputSchema": _schema({"fingerprint": {"type": "string"}}, ["fingerprint"]),
+            },
+            {
+                "name": "get_stats",
+                "description": "获取帖子总数、内容类型/岗位/技术栈/公司/招聘季分布与导入记录。",
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "list_snippets",
+                "description": "获取从帖子中抽取的实习/项目经历描述与量化改写范例，可按技术栈或类型过滤。",
+                "inputSchema": _schema({
+                    "tech": {"type": "string"},
+                    "kind": {"type": "string", "description": "实习/项目"},
+                }),
+            },
+            {
+                "name": "diagnose_resume",
+                "description": "用规则引擎+素材库范例对简历做逐条诊断，输出规则编号、原文证据、扣分与改写范例；只读，不保存版本。",
+                "inputSchema": _schema({
+                    "content": {"type": "string", "description": "简历全文，与 resume_id 二选一"},
+                    "resume_id": {"type": "string"},
+                    "version": {"type": "integer", "minimum": 1},
+                    "target_role": {"type": "string", "description": "目标岗位，如 后端开发 / AI应用开发"},
+                }),
+            },
+            {
+                "name": "list_resumes",
+                "description": "列出已保存的简历及其当前版本号、目标岗位。",
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "compare_versions",
+                "description": "对比同一份简历的两个版本，返回行级 diff。",
+                "inputSchema": _schema(
+                    {"resume_id": {"type": "string"}, "v1": {"type": "integer", "minimum": 1},
+                     "v2": {"type": "integer", "minimum": 1}},
+                    ["resume_id", "v1", "v2"],
+                ),
+            },
+            {
+                "name": "nowcoder_collect",
+                "description": "【写操作·需确认】低频增量采集牛客公开面经。保守上限：间隔>=2秒、详情<=10篇、总请求<=16次，命中429/403立即停止。",
+                "inputSchema": _schema({
+                    "query": {"type": "string", "description": "搜索关键词，如 字节 后端 面经"},
+                    "max_details": {"type": "integer", "minimum": 1, "maximum": 10, "default": 6},
+                    "max_requests": {"type": "integer", "minimum": 1, "maximum": 16, "default": 12},
+                    "delay": {"type": "number", "minimum": 2.0, "maximum": 10.0, "default": 2.0},
+                    "no_tag": {"type": "boolean", "default": False, "description": "不限定面经标签，便于搜简历/项目帖"},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["query"]),
+            },
+            {
+                "name": "import_files",
+                "description": "【写操作·需确认】导入本地 JSON/CSV/Markdown/TXT/HTML 帖子文件，自动去重分类并导出。",
+                "inputSchema": _schema({
+                    "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["paths"]),
+            },
+            {
+                "name": "create_resume",
+                "description": "【写操作·需确认】新建一份简历及初始版本（v1）。",
+                "inputSchema": _schema({
+                    "title": {"type": "string", "default": "我的简历"},
+                    "content": {"type": "string", "minLength": 10},
+                    "target_role": {"type": "string", "default": ""},
+                    "note": {"type": "string", "default": "初始版本"},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["content"]),
+            },
+            {
+                "name": "save_resume_version",
+                "description": "【写操作·需确认】保存简历新版本；版本只增不改，历史不删除。",
+                "inputSchema": _schema({
+                    "resume_id": {"type": "string"},
+                    "content": {"type": "string", "minLength": 10},
+                    "note": {"type": "string", "default": ""},
+                    "title": {"type": "string"},
+                    "target_role": {"type": "string"},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["resume_id", "content"]),
+            },
+            {
+                "name": "rollback_resume",
+                "description": "【写操作·需确认】基于指定历史版本新建一版内容，不删除任何历史版本。",
+                "inputSchema": _schema({
+                    "resume_id": {"type": "string"},
+                    "version": {"type": "integer", "minimum": 1},
+                    "note": {"type": "string", "default": ""},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["resume_id", "version"]),
+            },
+        ]
+
+    def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self._dispatch(name, args or {})
+        except KeyError as exc:
+            return _fail(f"缺少必填参数：{exc}")
+        except Exception as exc:
+            return _fail(f"工具 {name} 执行失败：{exc}")
+
+    def _dispatch(self, name: str, a: dict[str, Any]) -> dict[str, Any]:
+        if name == "search_posts":
+            q = str(a.get("q", "")).strip().lower()
+            items = []
+            for p in self.store.load_posts():
+                if a.get("content_type") and p.content_type != a["content_type"]:
+                    continue
+                if a.get("track") and a["track"] not in p.job_tracks:
+                    continue
+                if a.get("tech") and a["tech"] not in p.tech_stack:
+                    continue
+                if a.get("company") and a["company"] not in p.companies:
+                    continue
+                if q and q not in (p.title + p.content).lower():
+                    continue
+                d = p.to_dict()
+                d["content_preview"] = d["content"][:260]
+                d["content"] = ""
+                items.append(d)
+            limit = min(max(1, int(a.get("limit", 20))), 100)
+            return _ok({"total": len(items), "items": items[:limit]})
+
+        if name == "get_post_detail":
+            fp = a["fingerprint"]
+            for p in self.store.load_posts():
+                if p.fingerprint == fp:
+                    return _ok(p.to_dict())
+            return _fail(f"帖子不存在：{fp}")
+
+        if name == "get_stats":
+            return _ok(self.store.stats())
+
+        if name == "list_snippets":
+            items = [s.to_dict() for s in self.store.load_snippets()]
+            if a.get("tech"):
+                items = [s for s in items if a["tech"] in s.get("tech_stack", [])]
+            if a.get("kind"):
+                items = [s for s in items if s.get("kind") == a["kind"]]
+            return _ok({"total": len(items), "items": items})
+
+        if name == "diagnose_resume":
+            content = a.get("content") or ""
+            role = a.get("target_role", "")
+            if a.get("resume_id"):
+                r = self.resumes.get_resume(a["resume_id"])
+                if not r:
+                    return _fail("简历不存在")
+                ver_no = a.get("version") or r["current_version"]
+                ver = self.resumes.get_version(a["resume_id"], ver_no)
+                if not ver:
+                    return _fail("版本不存在")
+                content = content or ver["content"]
+                role = role or r.get("target_role", "")
+            if not content.strip():
+                return _fail("请提供 content 或 resume_id")
+            return _ok(diagnose(content, role, self.store))
+
+        if name == "list_resumes":
+            return _ok({"items": self.resumes.list_resumes()})
+
+        if name == "compare_versions":
+            data = self.resumes.compare(a["resume_id"], int(a["v1"]), int(a["v2"]))
+            return _ok(data) if data else _fail("版本不存在")
+
+        if name == "nowcoder_collect":
+            preview = {
+                "query": a["query"],
+                "max_details": min(max(1, int(a.get("max_details", 6))), 10),
+                "max_requests": min(max(1, int(a.get("max_requests", 12))), 16),
+                "delay_seconds": max(2.0, float(a.get("delay", 2.0))),
+                "no_tag": bool(a.get("no_tag", False)),
+                "risk_note": "向牛客公开接口发起少量 GET/POST 请求，命中限流将立即停止；已入库帖子自动跳过。",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            result = run_nowcoder(
+                self.store,
+                queries=[preview["query"]],
+                pages=1,
+                max_details=preview["max_details"],
+                delay=preview["delay_seconds"],
+                max_requests=preview["max_requests"],
+                tag_id=None if preview["no_tag"] else 818,
+                raw_dir=self.raw_dir,
+            )
+            run_export(self.store, self.export_dir)
+            return _ok(result)
+
+        if name == "import_files":
+            paths = [Path(p).resolve() for p in a["paths"]]
+            preview = {"paths": [str(p) for p in paths], "missing": [str(p) for p in paths if not p.exists()]}
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            if preview["missing"]:
+                return _fail("路径不存在：" + ", ".join(preview["missing"]))
+            result = run_import(self.store, paths, source="mcp_import")
+            run_export(self.store, self.export_dir)
+            return _ok(result)
+
+        if name == "create_resume":
+            content = a["content"]
+            preview = {
+                "title": a.get("title", "我的简历"),
+                "target_role": a.get("target_role", ""),
+                "chars": len(content),
+                "note": a.get("note", "初始版本"),
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            return _ok(self.resumes.create_resume(
+                preview["title"], content, preview["target_role"], preview["note"]
+            ))
+
+        if name == "save_resume_version":
+            content = a["content"]
+            preview = {
+                "resume_id": a["resume_id"],
+                "chars": len(content),
+                "note": a.get("note", ""),
+                "action": "追加一个新版本，历史版本保留",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            data = self.resumes.save_version(
+                a["resume_id"], content, a.get("note", ""), a.get("title"), a.get("target_role")
+            )
+            return _ok(data) if data else _fail("简历不存在")
+
+        if name == "rollback_resume":
+            preview = {
+                "resume_id": a["resume_id"],
+                "target_version": int(a["version"]),
+                "note": a.get("note", ""),
+                "action": "基于历史版本新建一版，不删除历史",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            data = self.resumes.rollback(a["resume_id"], int(a["version"]), a.get("note", ""))
+            return _ok(data) if data else _fail("简历或版本不存在")
+
+        return _fail(f"未知工具：{name}")
+
+    def handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
+        """处理一条 JSON-RPC 消息；通知类消息返回 None。"""
+        method = msg.get("method")
+        mid = msg.get("id")
+        params = msg.get("params") or {}
+
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0", "id": mid,
+                "result": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": SERVER_INFO,
+                },
+            }
+        if method == "notifications/initialized" or method == "initialized" or mid is None:
+            return None
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": mid, "result": {"tools": self.tools()}}
+        if method == "tools/call":
+            name = params.get("name", "")
+            args = params.get("arguments") or {}
+            return {"jsonrpc": "2.0", "id": mid, "result": self.call_tool(name, args)}
+        return {
+            "jsonrpc": "2.0", "id": mid,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+
+
+def serve(server: MCPServer | None = None) -> None:
+    """stdio 事件循环：每行一条 JSON-RPC 消息。"""
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    handler = server or MCPServer()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError as exc:
+            print(json.dumps({
+                "jsonrpc": "2.0", "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }, ensure_ascii=False), flush=True)
+            continue
+        response = handler.handle(msg)
+        if response is not None:
+            print(json.dumps(response, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    serve()

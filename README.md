@@ -15,6 +15,7 @@
 cd career-hub
 pip install -r requirements.txt         # 仅 Web 模式需要 fastapi / uvicorn
 python run.py web                       # 启动本地 Web 界面 http://127.0.0.1:8000
+python run.py mcp                       # 启动 MCP stdio 工具层（供 Agent 调用，零依赖）
 python run.py nowcoder                  # 牛客匿名采面经（小批量：8 篇详情 / 16 次请求封顶 / 间隔 2s）
 python run.py nowcoder --query "字节 后端 面经" --max-details 6 --delay 2.0
 python run.py nowcoder --query "简历 项目经历" --no-tag --max-requests 5  # 不限定「面经」标签
@@ -95,6 +96,21 @@ python run.py clear --yes               # 清空本地库
 
 每条建议都能指回规则编号、原文证据，以及素材库中按技术栈检索到的写法范例与来源链接。规则分从 100 起，高/中/低问题分别扣 12/6/3 分，**仅反映写法与口径完整度，不判断经历真实性，也不能替代面试官评价**。
 
+## MCP 工具层（与 Agent 对接）
+
+`career_hub/mcp_server.py` 用 Python 标准库实现 MCP stdio 协议（JSON-RPC 2.0），**不依赖 Web 服务已启动、不依赖 mcp SDK**。已在 `~/.workbuddy/mcp.json` 注册为 `career-hub`；其他 Agent 宿主可直接以 `python run.py mcp` 启动。
+
+12 个工具按读写分流：
+
+| 类别 | 工具 | 说明 |
+|---|---|---|
+| 只读（可直接调用） | `search_posts` / `get_post_detail` / `get_stats` / `list_snippets` | 帖子检索、正文、统计、简历表达片段 |
+| 只读（可直接调用） | `diagnose_resume` / `list_resumes` / `compare_versions` | 规则诊断 + 范例检索、简历列表、行级 diff |
+| 写（**两步确认**） | `nowcoder_collect` / `import_files` | 采集与导入；首次调用只返回操作预览，不发起请求 |
+| 写（**两步确认**） | `create_resume` / `save_resume_version` / `rollback_resume` | 简历写入；首次只返回字数/目标版本预览，不落库 |
+
+**HITL 约定**：写工具第一次调用返回 `requires_confirmation: true` 与 `preview`，Agent 需把摘要展示给用户，得到明确同意后带 `confirm: true` 再次调用。确定性护栏（指纹去重、≥2s 间隔、≤16 请求、429 即停、版本只增不改）全部留在底层代码里，不交给模型判断。
+
 ## 下一步：按风格生成简历
 
 素材库就绪后，可把 `简历表达参考.md` 与 `素材库.md` 作为写作素材喂给：
@@ -107,8 +123,8 @@ python run.py clear --yes               # 清空本地库
 ## 自测
 
 ```bash
-python -m unittest discover -s tests -v    # 13 项核心用例
+python -m unittest discover -s tests -v    # 18 项核心用例
 python tests/api_smoke.py                  # Web 接口冒烟（需先启动 python run.py web）
 ```
 
-核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、端到端样例导出。
+核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出。
