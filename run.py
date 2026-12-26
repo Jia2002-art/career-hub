@@ -4,6 +4,7 @@
     python run.py sample                  # 用样例数据跑通全链路
     python run.py nowcoder                 # 牛客匿名采集面经（低频小批量，默认 8 篇 / 16 次请求上限）
     python run.py import <文件或目录> ...  # 导入公开帖子文本并自动导出
+    python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
     python run.py reclassify              # 按当前规则离线重分类库内帖子
     python run.py export                  # 仅重新导出素材库
     python run.py stats                   # 查看分类统计
@@ -57,11 +58,19 @@ def main() -> None:
     sub.add_parser("reclassify", help="按当前规则离线重分类并重新导出")
     sub.add_parser("export", help="重新导出分类索引与 Markdown 素材库")
     sub.add_parser("stats", help="打印分类统计")
+    p_web = sub.add_parser("web", help="启动本地 Web 应用")
+    p_web.add_argument("--port", type=int, default=8000)
     p_clear = sub.add_parser("clear", help="清空本地数据库")
     p_clear.add_argument("--yes", action="store_true")
 
     args = parser.parse_args()
     store = Store(DB_PATH)
+
+    if args.cmd == "web":
+        import uvicorn  # 仅 Web 模式需要
+        print("启动 career-hub Web：http://127.0.0.1:%d" % args.port)
+        uvicorn.run("career_hub.web_api:app", host="127.0.0.1", port=args.port, reload=False)
+        return
 
     if args.cmd == "clear":
         if not args.yes:
