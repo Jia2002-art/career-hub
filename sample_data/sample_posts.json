@@ -1,0 +1,82 @@
+[
+  {
+    "note_id": "sample_001",
+    "title": "2026届字节后端暑期实习一面面经（Java/Redis/MySQL）",
+    "desc": "背景：双非本科，投的字节后端暑期实习，提前批一面，整体 50 分钟。\n面试官问了：\n1. MySQL 索引失效的场景，联合索引最左前缀怎么判断\n2. Redis 缓存穿透/击穿/雪崩的区别和解决方案\n3. 手撕 LRU，要求 O(1) 时间复杂度\n4. 项目深挖：讲一下你负责的订单状态流转接口，幂等怎么做的\n5. 场景题：秒杀系统怎么防超卖\n复盘：八股要能说出取舍，不能只背概念。Redis 那块追问了过期时间随机化为什么有用。",
+    "user_nickname": "样例作者A",
+    "liked_count": "1.2万",
+    "source_keyword": "后端实习面经",
+    "publish_time": "2026-03-15",
+    "image_count": 1,
+    "url": "https://www.xiaohongshu.com/explore/sample_001"
+  },
+  {
+    "note_id": "sample_002",
+    "title": "小红书 AI 应用开发实习面经｜Agent 方向，完整题目见图",
+    "desc": "这次面的是 AI 应用开发实习，问了 RAG 和 Agent 的多轮追问，具体题目整理成图了，左图是技术题，右图是项目深挖，p1 p2 看完记得收藏～",
+    "user_nickname": "样例作者B",
+    "liked_count": 8421,
+    "source_keyword": "AI应用面经",
+    "publish_time": "2026-04-02",
+    "image_count": 4,
+    "url": "https://www.xiaohongshu.com/explore/sample_002"
+  },
+  {
+    "note_id": "sample_003",
+    "title": "帮看简历｜一页前端实习简历，项目描述太虚了",
+    "desc": "这份简历投 Vue3 / TypeScript 前端实习，最大问题是项目经历只写了「参与后台管理系统开发」，没有个人贡献和结果。\n建议改法：\n项目经历\n校园活动报名平台 | 前端负责人\n- 基于 Vue3 + TypeScript 重构报名表单模块，抽取通用校验逻辑，表单代码量减少 35%\n- 接入 SSE 实现审核状态实时推送，避免轮询，页面请求数下降 60%\n- 补充异常路径测试与部署文档，支持团队完成验收\n另外技能栏只保留正文有证据支撑的技术，别写「精通」。",
+    "user_nickname": "样例作者C",
+    "liked_count": 5630,
+    "source_keyword": "简历修改",
+    "publish_time": "2026-02-20",
+    "image_count": 2,
+    "url": "https://www.xiaohongshu.com/explore/sample_003"
+  },
+  {
+    "note_id": "sample_004",
+    "title": "暑期实习日记｜后端开发实习第 6 周，做了什么",
+    "desc": "记录一下这段后端实习的经历，方便秋招写简历。\n实习经历\n某科技公司 | 后端开发实习生 2025.06 - 2025.09\n- 负责内部工单系统的查询与状态流转接口开发，使用 FastAPI + MySQL 完成联调并通过验收\n- 针对重复提交问题引入 Redis 幂等令牌，重复请求拦截率 100%，线上相关工单下降 40%\n- 用 Docker 补齐本地开发环境，把新同学环境搭建时间从 2 小时压缩到 20 分钟\n感受：写接口不难，难的是把异常路径和边界条件想清楚。",
+    "user_nickname": "样例作者D",
+    "liked_count": 3290,
+    "source_keyword": "后端实习",
+    "publish_time": "2025-08-10",
+    "image_count": 0,
+    "url": "https://www.xiaohongshu.com/explore/sample_004"
+  },
+  {
+    "note_id": "sample_005",
+    "title": "个人项目复盘：基于 LangGraph 的文档问答 Agent",
+    "desc": "从零搭了个 AI 应用开发项目，写进简历的素材整理一下。\n项目经历\n文档问答 Agent | 个人项目\n- 基于 LangGraph 设计「理解 → 检索 → 生成 → 校验」多阶段状态机，使用 FastAPI + SSE 实现流式输出\n- 用 ChromaDB + RAG 做文档切片与混合检索，回答准确率在本地 200 条测试集上达到 86%\n- 引入 Redis 缓存高频查询结果，P95 响应时间从 3.2s 降至 1.1s\n- 增加 HITL 人工确认节点处理低置信度回答，并记录幂等键避免重复写入\n项目地址放在 GitHub，面试时重点讲状态机拆解和置信度阈值怎么定的。",
+    "user_nickname": "样例作者E",
+    "liked_count": 9120,
+    "source_keyword": "AI项目",
+    "publish_time": "2026-01-18",
+    "image_count": 3,
+    "url": "https://www.xiaohongshu.com/explore/sample_005"
+  },
+  {
+    "note_id": "sample_006",
+    "title": "2026 届计算机秋招时间线｜投递节奏与避雷",
+    "desc": "秋招整体节奏：3-4 月暑期实习，5-6 月提前批，7-9 月正式批，10 月补录。\n按方向投了后端、测开和 AI 应用开发，共投递 80+ 份，约面 19 家，涉及字节、腾讯、美团、小红书、京东。\n经验：简历按 JD 分版本，别一份投到底；笔试和面经要按公司归档，复盘比刷题数量重要。",
+    "user_nickname": "样例作者F",
+    "liked_count": 15400,
+    "source_keyword": "秋招时间线",
+    "publish_time": "2026-05-06",
+    "image_count": 1,
+    "url": "https://www.xiaohongshu.com/explore/sample_006"
+  },
+  {
+    "note_id": "sample_001",
+    "title": "2026届字节后端暑期实习一面面经（简版）",
+    "desc": "面经简版：MySQL 索引、Redis 缓存、手撕 LRU、项目深挖。",
+    "liked_count": 12,
+    "url": "https://www.xiaohongshu.com/explore/sample_001"
+  },
+  {
+    "note_id": "sample_007",
+    "title": "计算机实习面经资料包｜私信领取，加群获取",
+    "desc": "整理了 500 道面经和简历模板，点赞收藏后私信领取，加群还有内推名额，公众号同步更新。",
+    "liked_count": 230,
+    "publish_time": "2026-04-11"
+  }
+]

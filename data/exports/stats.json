@@ -1,0 +1,216 @@
+{
+  "generated_at": "2026-12-26T22:52:26",
+  "statistical_note": "content_type 为单标签，各类型之和 = 帖子总数；job_tracks / tech_stack / companies / seasons 为多标签，按含该标签的帖子数统计，可重叠。",
+  "stats": {
+    "posts": 12,
+    "snippets": 3,
+    "content_type": {
+      "面经": 11,
+      "简历": 1
+    },
+    "job_tracks": {
+      "后端开发": 9,
+      "测试开发": 1,
+      "AI应用开发": 7,
+      "算法": 2,
+      "前端开发": 3
+    },
+    "tech_stack": {
+      "MySQL": 4,
+      "Java": 6,
+      "Redis": 4,
+      "Kafka": 1,
+      "RAG": 4,
+      "Agent": 7,
+      "React": 5,
+      "MCP": 3,
+      "Function Calling": 3,
+      "Python": 2,
+      "Rust": 1,
+      "SQL": 2,
+      "LLM": 3,
+      "LangGraph": 3,
+      "Prompt": 2,
+      "RPC": 1,
+      "幂等": 2,
+      "限流": 2,
+      "JavaScript": 1,
+      "TypeScript": 1,
+      "Vite": 1,
+      "Node.js": 2,
+      "Docker": 1,
+      "Git": 2,
+      "TensorFlow": 1,
+      "LangChain": 3,
+      "SSE": 2,
+      "WebSocket": 2,
+      "向量检索": 1,
+      "PyTorch": 1,
+      "Vue": 2,
+      "Vue3": 2
+    },
+    "companies": {
+      "字节跳动": 6,
+      "腾讯": 2,
+      "美团": 2,
+      "百度": 3,
+      "滴滴": 1,
+      "哔哩哔哩": 1,
+      "TikTok": 1,
+      "京东": 1,
+      "vivo": 1
+    },
+    "seasons": {
+      "暑期实习": 2,
+      "秋招": 1,
+      "春招": 3,
+      "转正": 2,
+      "日常实习": 1,
+      "校招": 1
+    },
+    "needs_ocr": 0,
+    "recent_imports": [
+      {
+        "source": "nowcoder",
+        "total": 3,
+        "inserted": 3,
+        "duplicates": 0,
+        "created_at": "2026-12-26T22:51:10"
+      },
+      {
+        "source": "nowcoder",
+        "total": 6,
+        "inserted": 6,
+        "duplicates": 0,
+        "created_at": "2026-12-26T22:49:56"
+      },
+      {
+        "source": "nowcoder",
+        "total": 3,
+        "inserted": 3,
+        "duplicates": 0,
+        "created_at": "2026-12-26T22:46:56"
+      }
+    ]
+  },
+  "top_tech_stack": [
+    [
+      "Agent",
+      7
+    ],
+    [
+      "Java",
+      6
+    ],
+    [
+      "React",
+      5
+    ],
+    [
+      "MySQL",
+      4
+    ],
+    [
+      "Redis",
+      4
+    ],
+    [
+      "RAG",
+      4
+    ],
+    [
+      "MCP",
+      3
+    ],
+    [
+      "Function Calling",
+      3
+    ],
+    [
+      "LLM",
+      3
+    ],
+    [
+      "LangGraph",
+      3
+    ],
+    [
+      "LangChain",
+      3
+    ],
+    [
+      "Python",
+      2
+    ],
+    [
+      "SQL",
+      2
+    ],
+    [
+      "Prompt",
+      2
+    ],
+    [
+      "幂等",
+      2
+    ],
+    [
+      "限流",
+      2
+    ],
+    [
+      "Node.js",
+      2
+    ],
+    [
+      "Git",
+      2
+    ],
+    [
+      "SSE",
+      2
+    ],
+    [
+      "WebSocket",
+      2
+    ]
+  ],
+  "top_companies": [
+    [
+      "字节跳动",
+      6
+    ],
+    [
+      "百度",
+      3
+    ],
+    [
+      "腾讯",
+      2
+    ],
+    [
+      "美团",
+      2
+    ],
+    [
+      "滴滴",
+      1
+    ],
+    [
+      "哔哩哔哩",
+      1
+    ],
+    [
+      "TikTok",
+      1
+    ],
+    [
+      "京东",
+      1
+    ],
+    [
+      "vivo",
+      1
+    ]
+  ]
+}

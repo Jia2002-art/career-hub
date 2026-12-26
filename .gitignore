@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# 本地数据库与原始采集产物（含个人求职数据，不纳入版本库）
+data/*.db
+data/raw/
+data/exports/catalog.json
+
+# 前端构建产物与依赖
+web/node_modules/
+web/dist/
+*.local
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
