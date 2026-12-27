@@ -44,6 +44,23 @@ function seasonGroup(p: Post): string {
   return '未标注'
 }
 
+const SEASON_CLASS: Record<string, string> = {
+  实习: 's-shixi',
+  秋招: 's-qiuzhao',
+  春招: 's-chunzhao',
+  未标注: 's-none',
+}
+const TYPE_CLASS: Record<string, string> = {
+  面经: 't-exam',
+  简历: 't-resume',
+  实习经历: 't-intern',
+  项目经历: 't-project',
+  秋招流程: 't-flow',
+  其他: 't-other',
+}
+function seasonClass(g: string): string { return SEASON_CLASS[g] || 's-none' }
+function typeClass(t: string): string { return TYPE_CLASS[t] || 't-other' }
+
 function coverTag(p: Post): string {
   return p.companies[0] || p.job_tracks[0] || '校招 / 实习'
 }
@@ -199,11 +216,11 @@ onMounted(async () => {
 
     <div class="filter-bar">
       <div class="filter-tabs">
-        <button class="tab-chip" :class="{ active: !contentType }" @click="contentType = ''; load()">
+        <button class="tab-chip tone-chip t-all" :class="{ active: !contentType }" @click="contentType = ''; load()">
           全部 <span style="opacity:.6">{{ stats.posts }}</span>
         </button>
-        <button v-for="(n, k) in props.stats.content_type" :key="k" class="tab-chip"
-                :class="{ active: contentType === k }" @click="contentType = String(k); load()">
+        <button v-for="(n, k) in props.stats.content_type" :key="k" class="tab-chip tone-chip"
+                :class="[typeClass(String(k)), { active: contentType === k }]" @click="contentType = String(k); load()">
           {{ k }} <span style="opacity:.6">{{ n }}</span>
         </button>
       </div>
@@ -222,12 +239,12 @@ onMounted(async () => {
 
     <div class="season-row">
       <span class="muted" style="margin-right:2px">招聘季</span>
-      <button class="season-chip" :class="{ active: !season }" @click="season = ''; load()">全部</button>
-      <button v-for="g in ['实习', '秋招', '春招', '未标注']" :key="g" class="season-chip"
-              :class="{ active: season === g }" @click="season = g; load()">
+      <button class="season-chip tone-chip s-none" :class="{ active: !season }" @click="season = ''; load()">全部</button>
+      <button v-for="g in ['实习', '秋招', '春招', '未标注']" :key="g" class="season-chip tone-chip"
+              :class="[seasonClass(g), { active: season === g }]" @click="season = g; load()">
         {{ g }} <span style="opacity:.6">{{ props.stats.season_groups?.[g] || 0 }}</span>
       </button>
-      <button class="season-chip fav-chip" :class="{ active: onlyFav }" @click="onlyFav = !onlyFav; load()">
+      <button class="season-chip tone-chip s-fav fav-chip" :class="{ active: onlyFav }" @click="onlyFav = !onlyFav; load()">
         ♥ 我的收藏 <span style="opacity:.7">{{ props.stats.favorites || favSet.size }}</span>
       </button>
     </div>
@@ -237,8 +254,9 @@ onMounted(async () => {
       <article v-for="p in items" :key="p.fingerprint" class="note-card" @click="openDetail(p.fingerprint)">
         <div class="note-cover" :class="coverStyle(p)">
           <div class="note-cover-top">
-            <span class="cover-type">{{ p.content_type }}</span>
-            <span v-if="seasonGroup(p) !== '未标注'" class="cover-season">{{ seasonGroup(p) }}</span>
+            <span class="cover-type tone-chip" :class="typeClass(p.content_type)">{{ p.content_type }}</span>
+            <span v-if="seasonGroup(p) !== '未标注'" class="cover-season tone-chip"
+                  :class="seasonClass(seasonGroup(p))">{{ seasonGroup(p) }}</span>
           </div>
           <div class="cover-title">{{ p.title }}</div>
           <span class="cover-tag">{{ coverTag(p) }}</span>
@@ -279,8 +297,9 @@ onMounted(async () => {
             </div>
             <h3>{{ detail.title }}</h3>
             <div style="margin-top:10px">
-              <span class="chip blue">{{ detail.content_type }}</span>
-              <span v-if="seasonGroup(detail) !== '未标注'" class="chip red">{{ seasonGroup(detail) }}</span>
+              <span class="chip tone-chip" :class="typeClass(detail.content_type)">{{ detail.content_type }}</span>
+              <span v-if="seasonGroup(detail) !== '未标注'" class="chip tone-chip"
+                    :class="seasonClass(seasonGroup(detail))">{{ seasonGroup(detail) }}</span>
               <span v-for="t in detail.job_tracks" :key="'t'+t" class="chip green">{{ t }}</span>
               <span v-for="t in detail.tech_stack" :key="'s'+t" class="chip">{{ t }}</span>
               <span v-for="c in detail.companies" :key="'c'+c" class="chip amber">{{ c }}</span>

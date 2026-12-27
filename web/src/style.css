@@ -255,3 +255,37 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .muted { color: var(--text-muted); font-size: 12px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .empty { text-align: center; padding: 36px 16px; color: var(--text-faint); }
+
+/* 语义色：招聘季与内容类型在筛选、封面角标、详情弹窗三处统一 */
+.t-all      { --c-bg: #f1f3f5; --c-fg: #374151; --c-bd: #e2e8f0; }
+.s-shixi    { --c-bg: #e8f0ff; --c-fg: #1d4ed8; --c-bd: #bfdbfe; }
+.s-qiuzhao  { --c-bg: #fff2e2; --c-fg: #b45309; --c-bd: #fed7aa; }
+.s-chunzhao { --c-bg: #e4f8ee; --c-fg: #047857; --c-bd: #a7f3d0; }
+.s-none     { --c-bg: #f1f3f5; --c-fg: #64748b; --c-bd: #e2e8f0; }
+.s-fav      { --c-bg: #ffe9ef; --c-fg: #be123c; --c-bd: #fecdd3; }
+.t-exam     { --c-bg: #e8f0ff; --c-fg: #1e40af; --c-bd: #bfdbfe; }
+.t-resume   { --c-bg: #ffe9ef; --c-fg: #9f1239; --c-bd: #fecdd3; }
+.t-intern   { --c-bg: #e6f9f0; --c-fg: #065f46; --c-bd: #a7f3d0; }
+.t-project  { --c-bg: #f0ebff; --c-fg: #5b21b6; --c-bd: #ddd6fe; }
+.t-flow     { --c-bg: #fff4df; --c-fg: #92400e; --c-bd: #fde68a; }
+.t-other    { --c-bg: #f0f2f5; --c-fg: #475569; --c-bd: #e2e8f0; }
+
+.tab-chip.tone-chip,
+.season-chip.tone-chip,
+.cover-type.tone-chip,
+.cover-season.tone-chip,
+.chip.tone-chip {
+  background: var(--c-bg, var(--surface-soft));
+  color: var(--c-fg, var(--text-muted));
+  border: 1px solid var(--c-bd, var(--border));
+}
+.tab-chip.tone-chip:hover,
+.season-chip.tone-chip:hover { filter: brightness(.97); color: var(--c-fg, var(--text)); }
+.tab-chip.tone-chip.active,
+.season-chip.tone-chip.active {
+  background: var(--c-fg, var(--text));
+  color: #fff;
+  border-color: var(--c-fg, var(--text));
+  font-weight: 600;
+}
+.cover-type.tone-chip, .cover-season.tone-chip { font-weight: 600; }
