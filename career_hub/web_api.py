@@ -6,14 +6,16 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -726,6 +728,56 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.delete("/api/chat/sessions/{session_id}")
     def delete_chat_session(session_id: str) -> dict[str, bool]:
         return {"deleted": chat_store.delete_session(session_id)}
+
+    def _sse_stream(run: Callable[[Any], dict[str, Any]]) -> StreamingResponse:
+        """在后台线程跑 Agent，把一个一个事件实时转成 SSE 推给前端。"""
+        q: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
+
+        def worker() -> None:
+            try:
+                result = _chat_payload(run(lambda kind, payload: q.put((kind, payload))))
+                q.put(("done", {"result": {
+                    "reply": result.get("reply") or "",
+                    "content_html": result.get("content_html") or "",
+                    "pending": result.get("pending"),
+                    "error": result.get("error"),
+                }}))
+            except Exception as exc:  # noqa: BLE001
+                q.put(("error", {"message": str(exc)}))
+                q.put(("done", {"result": {"reply": "", "content_html": "",
+                                           "pending": None, "error": str(exc)}}))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def gen():
+            while True:
+                kind, payload = q.get()
+                yield f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                if kind == "done":
+                    break
+
+        return StreamingResponse(
+            gen(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/chat/sessions/{session_id}/stream")
+    def send_chat_stream(session_id: str, req: ChatMessageRequest) -> StreamingResponse:
+        if not chat_store.get_session(session_id):
+            raise HTTPException(404, "会话不存在")
+        if not req.message.strip():
+            raise HTTPException(400, "消息不能为空")
+        agent = _agent()
+        return _sse_stream(lambda cb: agent.send(session_id, req.message, on_event=cb))
+
+    @app.post("/api/chat/sessions/{session_id}/confirm/stream")
+    def confirm_chat_stream(session_id: str, req: ChatConfirmRequest) -> StreamingResponse:
+        if not chat_store.get_session(session_id):
+            raise HTTPException(404, "会话不存在")
+        if not chat_store.pending_message(session_id):
+            raise HTTPException(400, "当前没有待确认的操作")
+        agent = _agent()
+        return _sse_stream(lambda cb: agent.confirm(session_id, req.approved, on_event=cb))
 
     @app.post("/api/chat/sessions/{session_id}/send")
     def send_chat_message(session_id: str, req: ChatMessageRequest) -> dict[str, Any]:

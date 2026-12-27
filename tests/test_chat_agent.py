@@ -32,6 +32,19 @@ class FakeClient:
         return self.responses.pop(0)
 
 
+class FakeStreamClient:
+    def __init__(self, pieces: list[str], result: dict) -> None:
+        self.pieces = pieces
+        self.result = result
+
+    def chat_stream(self, messages: list[dict], tools: list[dict] | None = None,
+                    on_delta=None) -> dict:
+        for piece in self.pieces:
+            if on_delta:
+                on_delta(piece)
+        return self.result
+
+
 def _call(name: str, args: dict | None = None, cid: str = "c1") -> dict:
     return {"content": "", "tool_calls": [{"id": cid, "name": name, "arguments": args or {}}], "finish_reason": "tool_calls"}
 
@@ -114,6 +127,37 @@ class LLMClientTests(unittest.TestCase):
         already = {"type": "function", "function": {"name": "f", "parameters": {}}}
         self.assertEqual(_to_openai_tools([already]), [already])
 
+    def test_stream_parses_delta_and_tool_calls(self) -> None:
+        from career_hub.llm_config import LLMConfig
+        chunks = [
+            {"choices": [{"delta": {"content": "帮"}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": "你查"}, "finish_reason": None}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1",
+                "function": {"name": "search_posts", "arguments": '{"q":'}}]}, "finish_reason": None}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0,
+                "function": {"arguments": '"后端"}'}}]}, "finish_reason": "tool_calls"}]},
+        ]
+        lines = [f"data: {json.dumps(c, ensure_ascii=False)}\n\n".encode("utf-8") for c in chunks]
+        lines.append(b"data: [DONE]\n\n")
+
+        class Resp:
+            def __iter__(self): return iter(lines)
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        deltas: list[str] = []
+        with patch("career_hub.llm_client.urllib.request.urlopen", return_value=Resp()):
+            out = LLMClient(LLMConfig(api_key="sk-test")).chat_stream(
+                [{"role": "user", "content": "hi"}], None, on_delta=deltas.append,
+            )
+        self.assertEqual("".join(deltas), "帮你查")
+        self.assertEqual(out["content"], "帮你查")
+        self.assertEqual(out["finish_reason"], "tool_calls")
+        self.assertEqual(out["tool_calls"], [{
+            "id": "c1", "name": "search_posts", "arguments": {"q": "后端"},
+            "raw_arguments": '{"q":"后端"}',
+        }])
+
     def test_missing_key_raises(self) -> None:
         from career_hub.llm_config import LLMConfig
         with self.assertRaises(LLMError):
@@ -194,6 +238,16 @@ class ChatAgentTests(unittest.TestCase):
         self.assertIn("已确认创建", out["reply"])
         self.assertIsNone(out["pending"])
 
+    def test_stream_emits_delta_events(self) -> None:
+        fake = FakeStreamClient(["库内", "共 0 篇"], _text("库内共 0 篇。"))
+        agent = ChatAgent(self.mcp, self.chat, client=fake)
+        sid = self.chat.create_session()["id"]
+        seen: list[tuple[str, dict]] = []
+        out = agent.send(sid, "几篇？", on_event=lambda k, d: seen.append((k, d)))
+        self.assertEqual([d["text"] for k, d in seen if k == "delta"], ["库内", "共 0 篇"])
+        self.assertTrue(any(k == "reply" for k, _ in seen))
+        self.assertFalse(any(e["kind"] == "delta" for e in out["events"]))
+
     def test_max_rounds_guard(self) -> None:
         fake = FakeClient([_call("get_stats", cid=f"c{i}") for i in range(5)])
         agent = ChatAgent(self.mcp, self.chat, client=fake, max_rounds=2)
@@ -243,6 +297,20 @@ class ChatApiTests(unittest.TestCase):
             self.assertIn("0 篇", res.json()["reply"])
             self.assertIn("<", res.json()["content_html"])
             self.assertEqual(len(self.client.get(f"/api/chat/sessions/{s['id']}").json()["messages"]), 2)
+
+    def test_stream_api_emits_sse(self) -> None:
+        self.client.put("/api/chat/config", json={"api_key": "sk-abc12345xyz"})
+        fake = FakeStreamClient(["已核", "对完毕"], _text("已核对完毕：0 篇。"))
+        with patch("career_hub.web_api.ChatAgent", side_effect=lambda *a, **kw: ChatAgent(*a, client=fake, **kw)):
+            s = self.client.post("/api/chat/sessions").json()
+            res = self.client.post(f"/api/chat/sessions/{s['id']}/stream", json={"message": "几篇？"})
+            self.assertEqual(res.status_code, 200)
+            self.assertIn("text/event-stream", res.headers["content-type"])
+            text = res.text
+            self.assertIn("event: delta\ndata: ", text)
+            self.assertIn("event: reply\ndata: ", text)
+            self.assertIn("event: done\ndata: ", text)
+            self.assertIn("已核对完毕", text)
 
     def test_confirm_without_pending_returns_400(self) -> None:
         s = self.client.post("/api/chat/sessions").json()

@@ -960,6 +960,14 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 .pending-table th, .pending-table td { padding: 5px 8px; border-bottom: 1px solid #bfdbfe; text-align: left; vertical-align: top; }
 .pending-table th { width: 150px; color: var(--text-muted); font-weight: 600; }
 .pending-actions { align-items: center; margin-top: 10px; }
+.streaming-bubble { border-left: 3px solid var(--accent); }
+.stream-text { white-space: pre-wrap; word-break: break-word; }
+.stream-cursor {
+  display: inline-block; width: 7px; height: 15px; margin-left: 3px;
+  vertical-align: -2px; border-radius: 2px; background: var(--accent);
+  animation: ch-blink 0.9s steps(1) infinite;
+}
+@keyframes ch-blink { 50% { opacity: 0; } }
 .composer {
   display: flex; gap: 10px; align-items: flex-end; padding: 12px 16px;
   border-top: 1px solid var(--border); background: var(--surface);

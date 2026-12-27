@@ -135,7 +135,15 @@ class ChatAgent:
 
         try:
             for _ in range(self.max_rounds):
-                resp = self.client.chat(messages, self.llm_tools)
+                stream = getattr(self.client, "chat_stream", None)
+                if stream is not None:
+                    # delta 只实时推送，不写入 events 列表，避免同步接口返回体膨胀
+                    resp = stream(
+                        messages, self.llm_tools,
+                        on_delta=lambda piece: self._emit(on_event, "delta", {"text": piece}),
+                    )
+                else:
+                    resp = self.client.chat(messages, self.llm_tools)
                 calls = resp.get("tool_calls") or []
                 if resp.get("content"):
                     messages.append({"role": "assistant", "content": resp["content"]})

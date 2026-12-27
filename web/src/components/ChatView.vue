@@ -13,6 +13,9 @@ const messages = ref<ChatMessage[]>([])
 const pending = ref<ChatPending | null>(null)
 const input = ref('')
 const busy = ref(false)
+const streaming = ref(false)
+const streamingText = ref('')
+const streamPhase = ref('')
 const showConfig = ref(false)
 const configForm = ref({ provider: 'deepseek', base_url: '', model: '', api_key: '', temperature: 0.2, timeout: 90 })
 const chatBody = ref<HTMLElement | null>(null)
@@ -100,21 +103,16 @@ async function removeSession(id: string) {
   }
 }
 
-function applyResult(result: ChatResult, userText: string) {
-  // 追加这一轮产生的用户消息与工具轨迹（后端已落库，这里按事件重建展示）
-  const events = result.events || []
-  messages.value.push({ id: Date.now(), session_id: currentId.value, role: 'user', content: userText,
-    content_html: '', tool_name: '', tool_args: null, tool_result: null, pending: null, status: '', created_at: '' })
-  for (const ev of events) {
-    if (ev.kind === 'tool_end') {
-      messages.value.push({
-        id: Date.now() + Math.random(), session_id: currentId.value, role: 'tool',
-        content: '', content_html: '', tool_name: String(ev.data.name || ''),
-        tool_args: null, tool_result: String(ev.data.summary || ''), pending: null,
-        status: ev.data.is_error ? 'error' : 'ok', created_at: '',
-      })
-    }
-  }
+function appendToolTrace(data: Record<string, any>) {
+  messages.value.push({
+    id: Date.now() + Math.random(), session_id: currentId.value, role: 'tool',
+    content: '', content_html: '', tool_name: String(data.name || ''),
+    tool_args: null, tool_result: String(data.summary || ''), pending: null,
+    status: data.is_error ? 'error' : (data.confirmed ? 'confirmed' : 'ok'), created_at: '',
+  })
+}
+
+function applyAssistantResult(result: ChatResult) {
   messages.value.push({
     id: Date.now() + Math.random(), session_id: currentId.value, role: 'assistant',
     content: result.reply, content_html: result.content_html, tool_name: '', tool_args: null,
@@ -137,50 +135,75 @@ async function send(text = '') {
   }
   busy.value = true
   input.value = ''
+  streaming.value = true
+  streamingText.value = ''
+  streamPhase.value = '正在思考…'
+  messages.value.push({ id: Date.now(), session_id: currentId.value, role: 'user', content: message,
+    content_html: '', tool_name: '', tool_args: null, tool_result: null, pending: null, status: '', created_at: '' })
+  await scrollBottom()
+  const box: { result: ChatResult | null } = { result: null }
   try {
-    const result = await api.sendChat(currentId.value, message)
-    applyResult(result, message)
+    await api.streamChat(currentId.value, message, (kind, data) => {
+      if (kind === 'delta') {
+        streamingText.value += String(data.text || '')
+        streamPhase.value = ''
+      } else if (kind === 'tool_start') {
+        streamPhase.value = `正在调用 ${String(data.name || '工具')}…`
+      } else if (kind === 'tool_end') {
+        appendToolTrace(data)
+        streamPhase.value = '正在整理回答…'
+      } else if (kind === 'done') {
+        box.result = (data.result as ChatResult) || null
+      }
+      void scrollBottom()
+    })
+    if (box.result) applyAssistantResult(box.result)
   } catch (e) {
     emit('toast', String(e), true)
+    applyAssistantResult({ reply: `请求失败：${e}`, content_html: '', pending: null, error: String(e) })
   } finally {
     busy.value = false
+    streaming.value = false
+    streamingText.value = ''
+    streamPhase.value = ''
   }
 }
 
 async function confirm(approved: boolean) {
   if (!currentId.value || busy.value) return
   busy.value = true
+  streaming.value = true
+  streamingText.value = ''
   const tool = pending.value?.tool || ''
+  streamPhase.value = approved ? `正在执行「${tool}」…` : '正在取消…'
+  pending.value = null
+  if (approved) {
+    messages.value.push({ id: Date.now(), session_id: currentId.value, role: 'user',
+      content: `已确认执行「${tool}」`, content_html: '', tool_name: '', tool_args: null,
+      tool_result: null, pending: null, status: '', created_at: '' })
+  }
+  await scrollBottom()
+  const box: { result: ChatResult | null } = { result: null }
   try {
-    const result = await api.confirmChat(currentId.value, approved)
-    if (approved) {
-      messages.value.push({ id: Date.now(), session_id: currentId.value, role: 'user',
-        content: `已确认执行「${tool}」`, content_html: '', tool_name: '', tool_args: null,
-        tool_result: null, pending: null, status: '', created_at: '' })
-    }
-    const events = result.events || []
-    for (const ev of events) {
-      if (ev.kind === 'tool_end') {
-        messages.value.push({
-          id: Date.now() + Math.random(), session_id: currentId.value, role: 'tool',
-          content: '', content_html: '', tool_name: String(ev.data.name || ''),
-          tool_args: null, tool_result: String(ev.data.summary || ''), pending: null,
-          status: ev.data.is_error ? 'error' : 'ok', created_at: '',
-        })
+    await api.streamConfirm(currentId.value, approved, (kind, data) => {
+      if (kind === 'tool_end') appendToolTrace(data)
+      else if (kind === 'delta') {
+        streamingText.value += String(data.text || '')
+        streamPhase.value = ''
+      } else if (kind === 'done') {
+        box.result = (data.result as ChatResult) || null
       }
-    }
-    messages.value.push({
-      id: Date.now() + Math.random(), session_id: currentId.value, role: 'assistant',
-      content: result.reply, content_html: result.content_html, tool_name: '', tool_args: null,
-      tool_result: null, pending: result.pending, status: '', created_at: '',
+      void scrollBottom()
     })
-    pending.value = result.pending
-    void loadSessions()
-    void scrollBottom()
+    if (box.result) applyAssistantResult(box.result)
   } catch (e) {
     emit('toast', String(e), true)
+    applyAssistantResult({ reply: `请求失败：${e}`, content_html: '', pending: null, error: String(e) })
   } finally {
     busy.value = false
+    streaming.value = false
+    streamingText.value = ''
+    streamPhase.value = ''
   }
 }
 
@@ -363,6 +386,13 @@ onMounted(async () => {
               </div>
             </div>
           </template>
+
+          <div v-if="streaming" class="msg msg-assistant">
+            <div class="bubble assistant streaming-bubble">
+              <div v-if="streamingText" class="stream-text">{{ streamingText }}<span class="stream-cursor" /></div>
+              <div v-else class="muted tiny">{{ streamPhase || '正在处理…' }}</div>
+            </div>
+          </div>
         </div>
 
         <form class="composer" @submit.prevent="send()">

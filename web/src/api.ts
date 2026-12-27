@@ -22,6 +22,51 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return resp.json() as Promise<T>
 }
 
+export type ChatStreamHandler = (kind: string, data: Record<string, any>) => void
+
+/** 解析后端 SSE 事件流（delta / tool_start / tool_end / reply / pending / error / done） */
+async function streamRequest(url: string, body: Record<string, unknown>, onEvent: ChatStreamHandler): Promise<void> {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok || !resp.body) {
+    let msg = `请求失败 (${resp.status})`
+    try {
+      const data = await resp.json()
+      msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail ?? data)
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+    let idx = buf.indexOf('\n\n')
+    while (idx !== -1) {
+      const block = buf.slice(0, idx)
+      buf = buf.slice(idx + 2)
+      let kind = 'message'
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) kind = line.slice(6).trim()
+        else if (line.startsWith('data:')) {
+          const raw = line.slice(5).trim()
+          if (raw) {
+            try { onEvent(kind, JSON.parse(raw)) } catch { /* ignore malformed chunk */ }
+          }
+        }
+      }
+      idx = buf.indexOf('\n\n')
+    }
+  }
+}
+
 export const api = {
   stats: () => request<Stats>('/api/stats'),
   posts: (params: Record<string, string | number | boolean>) => {
@@ -169,4 +214,8 @@ export const api = {
     request<ChatResult>(`/api/chat/sessions/${encodeURIComponent(id)}/confirm`, {
       method: 'POST', body: JSON.stringify({ approved }),
     }),
+  streamChat: (id: string, message: string, onEvent: ChatStreamHandler) =>
+    streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/stream`, { message }, onEvent),
+  streamConfirm: (id: string, approved: boolean, onEvent: ChatStreamHandler) =>
+    streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/confirm/stream`, { approved }, onEvent),
 }

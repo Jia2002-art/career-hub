@@ -495,5 +495,5 @@ export interface ChatResult {
   content_html: string
   pending: ChatPending | null
   error?: string
-  events: Array<{ kind: string; data: Record<string, unknown> }>
+  events?: Array<{ kind: string; data: Record<string, unknown> }>
 }
