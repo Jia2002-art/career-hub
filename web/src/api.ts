@@ -1,7 +1,7 @@
 import type {
-  ApplicationOptions, ApplicationRecord, ApplicationStats, BuildResumeResult, DiagnosisReport,
-  Post, ProfileResponse, Resume, ResumeUploadResult, Snippet, Stats, StyleList, UserProfile,
-  VersionDiff,
+  ApplicationOptions, ApplicationRecord, ApplicationStats, BuildResumeResult, ChatConfig,
+  ChatMessage, ChatResult, ChatSession, DiagnosisReport, Post, ProfileResponse, Resume,
+  ResumeUploadResult, Snippet, Stats, StyleList, UserProfile, VersionDiff,
 } from './types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -149,5 +149,24 @@ export const api = {
   importApplications: (csv_text: string) =>
     request<{ imported: number; skipped: number; errors: string[] }>('/api/applications/import', {
       method: 'POST', body: JSON.stringify({ csv_text }),
+    }),
+  // ---- 对话 Agent ----
+  chatConfig: () => request<ChatConfig>('/api/chat/config'),
+  saveChatConfig: (body: Record<string, unknown>) =>
+    request<ChatConfig>('/api/chat/config', { method: 'PUT', body: JSON.stringify(body) }),
+  chatTools: () => request<{ tools: Array<{ name: string; description: string; write: boolean }> }>('/api/chat/tools'),
+  chatSessions: () => request<{ items: ChatSession[] }>('/api/chat/sessions'),
+  createChatSession: () => request<ChatSession>('/api/chat/sessions', { method: 'POST' }),
+  getChatSession: (id: string) =>
+    request<{ session: ChatSession; messages: ChatMessage[] }>(`/api/chat/sessions/${encodeURIComponent(id)}`),
+  deleteChatSession: (id: string) =>
+    request<{ deleted: boolean }>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  sendChat: (id: string, message: string) =>
+    request<ChatResult>(`/api/chat/sessions/${encodeURIComponent(id)}/send`, {
+      method: 'POST', body: JSON.stringify({ message }),
+    }),
+  confirmChat: (id: string, approved: boolean) =>
+    request<ChatResult>(`/api/chat/sessions/${encodeURIComponent(id)}/confirm`, {
+      method: 'POST', body: JSON.stringify({ approved }),
     }),
 }

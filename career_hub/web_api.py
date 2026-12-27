@@ -17,9 +17,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .agent import ChatAgent, WRITE_TOOLS
 from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
+from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
+from .llm_config import DEFAULT_CONFIG_PATH, clear_api_key, load_config, save_config
+from .mcp_server import MCPServer
 from .ocr import OcrUnavailable
 from .pipeline import run_export, run_import, run_nowcoder, run_ocr, run_refresh_images
 from .profile import Profile, match_post, options_from_posts, suggest_from_favorites
@@ -141,15 +145,40 @@ class CaptureRequest(BaseModel):
     text: str | None = None
 
 
+class ChatConfigRequest(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    temperature: float | None = None
+    timeout: float | None = None
+    clear_api_key: bool = False
+
+
+class ChatMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1)
+
+
+class ChatConfirmRequest(BaseModel):
+    approved: bool = True
+
+
 def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME_DB,
-               export_dir: Path = DEFAULT_EXPORT_DIR, raw_dir: Path = DEFAULT_RAW_DIR) -> FastAPI:
+               export_dir: Path = DEFAULT_EXPORT_DIR, raw_dir: Path = DEFAULT_RAW_DIR,
+               chat_db_path: Path = DEFAULT_CHAT_DB,
+               llm_config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
     store = Store(db_path)
     resumes = ResumeStore(resume_db_path)
     apps = ApplicationStore(resume_db_path, resumes=resumes)
+    chat_store = ChatStore(chat_db_path)
+    mcp = MCPServer(store=store, resumes=resumes, export_dir=export_dir, raw_dir=raw_dir)
     app = FastAPI(title="career-hub", version="1.0.0")
     app.state.store = store
     app.state.resumes = resumes
     app.state.apps = apps
+    app.state.chat_store = chat_store
+    app.state.mcp = mcp
+    app.state.llm_config_path = llm_config_path
     app.state.export_dir = export_dir
     app.state.raw_dir = raw_dir
 
@@ -644,6 +673,77 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         if req.save_version and req.resume_id:
             resumes.save_version(req.resume_id, content, note="诊断快照")
         return diagnose(content, target_role, store)
+
+    # --- 对话 Agent（复用 MCP 工具层，写操作 HITL） ---
+    def _agent() -> ChatAgent:
+        return ChatAgent(mcp, chat_store, load_config(llm_config_path))
+
+    def _chat_payload(result: dict[str, Any]) -> dict[str, Any]:
+        reply = result.get("reply") or ""
+        result["content_html"] = markdown_to_html(reply) if reply else ""
+        return result
+
+    @app.get("/api/chat/config")
+    def get_chat_config() -> dict[str, Any]:
+        return load_config(llm_config_path).public_dict()
+
+    @app.put("/api/chat/config")
+    def put_chat_config(req: ChatConfigRequest) -> dict[str, Any]:
+        if req.clear_api_key:
+            cfg = clear_api_key(llm_config_path)
+        else:
+            cfg = save_config(req.model_dump(exclude={"clear_api_key"}), llm_config_path)
+        return cfg.public_dict()
+
+    @app.get("/api/chat/tools")
+    def chat_tools() -> dict[str, Any]:
+        return {
+            "tools": [
+                {"name": t["name"], "description": t["description"], "write": t["name"] in WRITE_TOOLS}
+                for t in mcp.tools()
+            ]
+        }
+
+    @app.get("/api/chat/sessions")
+    def chat_sessions() -> dict[str, Any]:
+        return {"items": chat_store.list_sessions()}
+
+    @app.post("/api/chat/sessions", status_code=201)
+    def create_chat_session() -> dict[str, Any]:
+        return chat_store.create_session()
+
+    @app.get("/api/chat/sessions/{session_id}")
+    def get_chat_session(session_id: str) -> dict[str, Any]:
+        session = chat_store.get_session(session_id)
+        if not session:
+            raise HTTPException(404, "会话不存在")
+        items = chat_store.messages(session_id)
+        for msg in items:
+            if msg["role"] == "assistant" and msg.get("content"):
+                msg["content_html"] = markdown_to_html(msg["content"])
+        return {"session": session, "messages": items}
+
+    @app.delete("/api/chat/sessions/{session_id}")
+    def delete_chat_session(session_id: str) -> dict[str, bool]:
+        return {"deleted": chat_store.delete_session(session_id)}
+
+    @app.post("/api/chat/sessions/{session_id}/send")
+    def send_chat_message(session_id: str, req: ChatMessageRequest) -> dict[str, Any]:
+        try:
+            return _chat_payload(_agent().send(session_id, req.message))
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/chat/sessions/{session_id}/confirm")
+    def confirm_chat_action(session_id: str, req: ChatConfirmRequest) -> dict[str, Any]:
+        try:
+            return _chat_payload(_agent().confirm(session_id, req.approved))
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     # 构建后的前端静态资源
     if DIST_DIR.exists():

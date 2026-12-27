@@ -15,6 +15,7 @@
 cd career-hub
 pip install -r requirements.txt         # Web 模式需要 fastapi / uvicorn；上传简历 PDF 需要 pymupdf
 python run.py web                       # 启动本地 Web 界面 http://127.0.0.1:8000
+python run.py desktop                   # 本机桌面窗口（可选 pywebview，未装降级浏览器）
 python run.py mcp                       # 启动 MCP stdio 工具层（供 Agent 调用，零依赖）
 python run.py nowcoder                  # 牛客匿名采面经（小批量：8 篇详情 / 16 次请求封顶 / 间隔 2s）
 python run.py nowcoder --query "字节 后端 面经" --max-details 6 --delay 2.0
@@ -292,9 +293,34 @@ python run.py clear --yes               # 清空本地库
 
 **HITL 约定**：写工具第一次调用返回 `requires_confirmation: true` 与 `preview`，Agent 需把摘要展示给用户，得到明确同意后带 `confirm: true` 再次调用。确定性护栏（指纹去重、≥2s 间隔、≤16 请求、429 即停、版本只增不改）全部留在底层代码里，不交给模型判断。
 
+## AI 对话助手（可配置模型 + HITL）
+
+`python run.py web` / `python run.py desktop` 后进入「AI 对话」页，用自然语言检索面经、诊断简历、按风格生成并保存新版本，或查看投递漏斗。
+
+- **复用 MCP 工具层**：`career_hub/agent.py` 直接实例化 `MCPServer`，把 `tools()` 转成 OpenAI 兼容的 function-calling schema；20 个工具中写操作的 `confirm` 参数对模型不可见，模型无法绕过 HITL。
+- **写操作两步确认**：写工具首次调用只生成操作预览卡片，用户在界面点「确认执行」后才带 `confirm=true` 落库；取消则零副作用。简历仍走「版本只增不改」与 diff。
+- **确定性护栏**：单轮最多 6 轮工具调用，工具结果截断防上下文膨胀；回答只基于工具返回数据，要求带规则编号 / 统计口径出处；简历改写只走 `build_resume` / `save_resume_version` 等结构化工具，不新增数字、职责或经历。
+- **会话与存储**：`data/chat.db` 保存 `chat_sessions` / `chat_messages`（含工具轨迹与 pending 状态），与帖子库 / 简历库隔离，已 gitignore。
+
+### 模型配置（用户自配，默认 DeepSeek）
+
+| 来源 | 说明 |
+|---|---|
+| 环境变量 | `CAREER_HUB_LLM_API_KEY` / `CAREER_HUB_LLM_BASE_URL` / `CAREER_HUB_LLM_MODEL` / `CAREER_HUB_LLM_PROVIDER`，优先级最高 |
+| 本机文件 | `data/llm_config.json`，Web「模型配置」页保存，已 gitignore |
+| 默认预设 | DeepSeek（`https://api.deepseek.com/v1` / `deepseek-chat`），另内置通义千问、智谱 GLM、Kimi 与自定义 OpenAI 兼容端点 |
+
+接口只返回 API Key 掩码，不回显明文；未配置 Key 时其余功能全部不受影响。
+
+### 桌面模式与隐私边界
+
+`python run.py desktop` 启动本机桌面窗口（可选依赖 `pywebview`），未安装时自动降级为默认浏览器；全局快捷键 `Ctrl+Alt+J` 仍由 `python run.py hotkey` 独立提供。仓库不含安装包，跨平台用户走 `python run.py web` 即可。
+
+对话时会把相关帖子片段、简历正文或投递记录发送到你配置的模型服务；不使用对话页则数据完全留在本机。
+
 ## 下一步可做
 
-- **Agent 编排层**：在 MCP 工具层之上加分层路由与子 Agent（采集规划 / 分类复核 / 诊断 / 生成润色），带置信度阈值与 HITL；确定性逻辑仍留在代码里，模型只做意图规划、低置信复核与措辞润色。
+- **多 Agent 编排与轨迹回放**：当前已实现单 Agent 工具循环与 HITL，可进一步加分层路由与子 Agent（采集规划 / 分类复核 / 诊断 / 生成润色），带置信度阈值与轨迹回放；确定性逻辑仍留在代码里，模型只做意图规划、低置信复核与措辞润色。
 - **接入外部生成器**：[resume-builder](https://github.com/StoneLL1/resume-builder)（Typst 模板）、[FaceTomato](https://github.com/Infinityay/FaceTomato)（JD 匹配与面经检索）——把本项目的 `素材库.md` 与风格档案当输入。
 - **面试复盘与提醒**：在投递追踪基础上给每个阶段加日程提醒（笔试时间/面试时间）、面经题目记录与复盘笔记，并按公司自动串起「投递 → 面试 → 结果」时间线。
 - **小红书自动采集**：维持手工 / 半自动导入（合规边界见上）。
@@ -304,10 +330,10 @@ python run.py clear --yes               # 清空本地库
 ## 自测
 
 ```bash
-python -m unittest discover -s tests -v    # 80 项核心用例
+python -m unittest discover -s tests -v    # 152 项核心用例
 python tests/api_smoke.py                  # Web 接口冒烟（需先启动 python run.py web）
 ```
 
-核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出、用户画像清洗与招聘季归一、匹配打分与封顶权重、收藏聚合建议、画像存储与清空隔离、MCP 画像工具两步确认与字段合并、投递阶段推进/跳级/未通过/恢复/错误边界、版本绑定快照与升版不影响历史、草稿确认与查重、漏斗累计口径、版本/渠道/公司/月度统计、版本差距与渠道差距与瓶颈与停滞建议、CSV 往返与去重、截屏字段抽取（BOSS 页面/标签/内推/未来日期忽略/缺省值）、投递追踪 Web 接口全流程（CRUD/草稿/导出导入/选项）与 MCP 投递工具。
+核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出、用户画像清洗与招聘季归一、匹配打分与封顶权重、收藏聚合建议、画像存储与清空隔离、MCP 画像工具两步确认与字段合并、投递阶段推进/跳级/未通过/恢复/错误边界、版本绑定快照与升版不影响历史、草稿确认与查重、漏斗累计口径、版本/渠道/公司/月度统计、版本差距与渠道差距与瓶颈与停滞建议、CSV 往返与去重、截屏字段抽取（BOSS 页面/标签/内推/未来日期忽略/缺省值）、投递追踪 Web 接口全流程（CRUD/草稿/导出导入/选项）与 MCP 投递工具、模型配置预设/掩码/环境变量优先级、对话工具循环与写操作 HITL 确认/取消、单轮轮数护栏、对话会话与 Web 接口。
 
 > `api_smoke.py` 默认打 `http://127.0.0.1:8000`，可用环境变量 `CAREER_HUB_BASE` 指向其他端口。

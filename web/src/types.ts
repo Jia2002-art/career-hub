@@ -438,3 +438,62 @@ export interface ApplicationOptions {
   stages: Array<{ key: string; label: string }>
   outcomes: Array<{ key: string; label: string }>
 }
+
+export interface ChatProviderInfo {
+  label: string
+  base_url: string
+  model: string
+  docs: string
+}
+
+export interface ChatConfig {
+  provider: string
+  base_url: string
+  model: string
+  has_api_key: boolean
+  api_key_mask: string
+  temperature: number
+  timeout: number
+  ready: boolean
+  source: string
+  providers: Record<string, ChatProviderInfo>
+}
+
+export interface ChatSession {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  last_message?: string
+}
+
+export interface ChatPending {
+  tool: string
+  arguments: Record<string, unknown>
+  action: string
+  preview: Record<string, unknown>
+  hint: string
+  message_id?: number
+}
+
+export interface ChatMessage {
+  id: number
+  session_id: string
+  role: 'user' | 'assistant' | 'tool' | 'system_note'
+  content: string
+  content_html?: string
+  tool_name: string
+  tool_args: Record<string, unknown> | null
+  tool_result: unknown
+  pending: ChatPending | null
+  status: string
+  created_at: string
+}
+
+export interface ChatResult {
+  reply: string
+  content_html: string
+  pending: ChatPending | null
+  error?: string
+  events: Array<{ kind: string; data: Record<string, unknown> }>
+}

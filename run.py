@@ -5,6 +5,7 @@
     python run.py nowcoder                 # 牛客匿名采集面经（低频小批量，默认 8 篇 / 16 次请求上限）
     python run.py import <文件或目录> ...  # 导入公开帖子文本并自动导出
     python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
+    python run.py desktop                 # 本机桌面窗口模式（未装 pywebview 自动降级浏览器）
     python run.py mcp                     # 启动 MCP stdio 工具层（供 Agent 调用）
     python run.py refresh-images          # 为库内已标记有图的帖子补原图直链（低频）
     python run.py refresh-content         # 把旧帖重抓富文本并转 Markdown（表格/代码/图片）
@@ -99,6 +100,8 @@ def main() -> None:
     sub.add_parser("profile", help="查看用户画像与命中的帖子")
     p_web = sub.add_parser("web", help="启动本地 Web 应用")
     p_web.add_argument("--port", type=int, default=8000)
+    p_desktop = sub.add_parser("desktop", help="本机桌面窗口模式（可选 pywebview，未装则降级浏览器）")
+    p_desktop.add_argument("--port", type=int, default=8000)
     sub.add_parser("apps", help="查看投递记录、漏斗、版本通过率与调整建议")
     sub.add_parser("capture", help="立即截屏识别并生成一条待确认投递草稿")
     p_hotkey = sub.add_parser("hotkey", help="启动全局快捷键截屏识别（Ctrl+Alt+J，需 Web 服务在跑）")
@@ -117,6 +120,10 @@ def main() -> None:
     if args.cmd == "hotkey":
         from career_hub.hotkey import listen
         sys.exit(listen(args.port))
+
+    if args.cmd == "desktop":
+        from career_hub.desktop import run_desktop
+        sys.exit(run_desktop(args.port))
 
     store = Store(DB_PATH)
 

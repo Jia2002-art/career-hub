@@ -10,8 +10,10 @@ import ResumesView from './components/ResumesView.vue'
 import GenerateView from './components/GenerateView.vue'
 import DiagnoseView from './components/DiagnoseView.vue'
 import ApplicationsView from './components/ApplicationsView.vue'
+import ChatView from './components/ChatView.vue'
 
 const navigation = [
+  { title: '对话助手', links: [{ id: 'chat', label: 'AI 对话' }] },
   { title: '求职素材', links: [
     { id: 'posts', label: '帖子库' },
     { id: 'profile', label: '我的画像' },
@@ -124,7 +126,8 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
       <GenerateView v-else-if="tab === 'generate'" @toast="showToast" />
       <DiagnoseView v-else-if="tab === 'diagnose'" :preset-resume-id="presetResumeId" :preset-version="presetVersion"
                     @toast="showToast" />
-      <ApplicationsView v-else @toast="showToast" />
+      <ApplicationsView v-else-if="tab === 'apps'" @toast="showToast" />
+      <ChatView v-else @toast="showToast" />
     </main>
 
     <div v-if="toastMsg" role="status" class="toast" :class="{ error: toastErr }">{{ toastMsg }}</div>
