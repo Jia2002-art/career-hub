@@ -27,6 +27,36 @@ const collectForm = ref({
   no_tag: false,
 })
 
+function coverStyle(p: Post): string {
+  let h = 0
+  for (let i = 0; i < p.title.length; i++) h = (h * 31 + p.title.charCodeAt(i)) >>> 0
+  return `tone-${h % 6}`
+}
+
+function coverTag(p: Post): string {
+  return p.companies[0] || p.tech_stack[0] || p.job_tracks[0] || '校招 / 实习'
+}
+
+function cardTags(p: Post): string[] {
+  return [...p.tech_stack.slice(0, 3), ...p.job_tracks.slice(0, 1)].slice(0, 3)
+}
+
+function avatarChar(name: string): string {
+  return (name || '匿').trim().slice(0, 1)
+}
+
+function hasFilter(): boolean {
+  return Boolean(q.value.trim() || contentType.value || tech.value || company.value)
+}
+
+function clearFilters() {
+  q.value = ''
+  contentType.value = ''
+  tech.value = ''
+  company.value = ''
+  load()
+}
+
 async function load() {
   loading.value = true
   try {
@@ -91,18 +121,16 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="page-head">
-      <div>
-        <h2>帖子库</h2>
-        <p>共 {{ total }} 篇 · 按内容类型 / 岗位 / 技术栈 / 公司筛选，点击卡片看完整正文</p>
+    <div class="discover-head">
+      <div class="search-pill">
+        <span class="icon">⌕</span>
+        <input v-model="q" placeholder="搜索面经、公司、技术栈、项目经历…" @keyup.enter="load" />
+        <button class="btn sm primary" :disabled="loading" @click="load">{{ loading ? '…' : '搜索' }}</button>
       </div>
-      <div class="row">
-        <button class="btn" @click="showCollect = !showCollect">小批量采集</button>
-        <button class="btn primary" @click="load" :disabled="loading">{{ loading ? '加载中…' : '刷新' }}</button>
-      </div>
+      <button class="btn" @click="showCollect = !showCollect">{{ showCollect ? '收起' : '采集 / 导入' }}</button>
     </div>
 
-    <div v-if="showCollect" class="card">
+    <div v-if="showCollect" class="card" style="margin-bottom:16px">
       <h3 class="card-title">低频增量采集 / 导入</h3>
       <p class="muted" style="margin-top:-4px">
         Web 侧强制保守参数：间隔 ≥ 2 秒、单轮详情 ≤ 10 篇、总请求 ≤ 16 次；命中限流立即停止。
@@ -126,74 +154,79 @@ onMounted(load)
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:16px">
-      <div class="row">
-        <div class="field" style="flex:2"><label>关键词</label><input v-model="q" class="input" placeholder="搜索标题或正文" @keyup.enter="load" /></div>
-        <div class="field" style="flex:0 0 130px">
-          <label>内容类型</label>
-          <select v-model="contentType" class="select" @change="load">
-            <option value="">全部</option>
-            <option v-for="(n, k) in props.stats.content_type" :key="k" :value="k">{{ k }} ({{ n }})</option>
-          </select>
-        </div>
-        <div class="field" style="flex:0 0 140px">
-          <label>技术栈</label>
-          <select v-model="tech" class="select" @change="load">
-            <option value="">全部</option>
-            <option v-for="(n, k) in props.stats.tech_stack" :key="k" :value="k">{{ k }} ({{ n }})</option>
-          </select>
-        </div>
-        <div class="field" style="flex:0 0 130px">
-          <label>公司</label>
-          <select v-model="company" class="select" @change="load">
-            <option value="">全部</option>
-            <option v-for="(n, k) in props.stats.companies" :key="k" :value="k">{{ k }} ({{ n }})</option>
-          </select>
-        </div>
-        <button class="btn primary" @click="load">筛选</button>
+    <div class="filter-bar">
+      <div class="filter-tabs">
+        <button class="tab-chip" :class="{ active: !contentType }" @click="contentType = ''; load()">
+          全部 <span style="opacity:.6">{{ stats.posts }}</span>
+        </button>
+        <button v-for="(n, k) in props.stats.content_type" :key="k" class="tab-chip"
+                :class="{ active: contentType === k }" @click="contentType = String(k); load()">
+          {{ k }} <span style="opacity:.6">{{ n }}</span>
+        </button>
+      </div>
+      <div class="filter-extra">
+        <select v-model="tech" class="select" @change="load">
+          <option value="">技术栈</option>
+          <option v-for="(n, k) in props.stats.tech_stack" :key="k" :value="k">{{ k }} ({{ n }})</option>
+        </select>
+        <select v-model="company" class="select" @change="load">
+          <option value="">公司</option>
+          <option v-for="(n, k) in props.stats.companies" :key="k" :value="k">{{ k }} ({{ n }})</option>
+        </select>
+        <button v-if="hasFilter()" class="btn sm" @click="clearFilters">清除</button>
       </div>
     </div>
 
     <div v-if="!items.length" class="card empty">没有匹配的帖子</div>
-    <div class="post-list">
-      <div v-for="p in items" :key="p.fingerprint" class="card post-item" @click="openDetail(p.fingerprint)">
-        <div class="post-title">{{ p.title }}</div>
-        <div class="post-meta">
-          <span class="chip blue">{{ p.content_type }}</span>
-          {{ p.publish_time || '未标时间' }} · {{ p.author || '匿名' }}
-          <span v-if="p.liked_count"> · 点赞 {{ p.liked_count }}</span>
-          <span v-if="p.source_keyword"> · 关键词：{{ p.source_keyword }}</span>
+    <div v-else class="note-grid">
+      <article v-for="p in items" :key="p.fingerprint" class="note-card" @click="openDetail(p.fingerprint)">
+        <div class="note-cover" :class="coverStyle(p)">
+          <span class="cover-type">{{ p.content_type }}</span>
+          <div class="cover-title">{{ p.title }}</div>
+          <span class="cover-tag">{{ coverTag(p) }}</span>
         </div>
-        <div>
-          <span v-for="t in p.job_tracks" :key="'t'+t" class="chip green">{{ t }}</span>
-          <span v-for="t in p.tech_stack.slice(0, 8)" :key="'s'+t" class="chip">{{ t }}</span>
-          <span v-for="c in p.companies.slice(0, 4)" :key="'c'+c" class="chip amber">{{ c }}</span>
+        <div class="note-body">
+          <div class="note-title">{{ p.content_preview || p.title }}</div>
+          <div class="note-tags">
+            <span v-for="t in cardTags(p)" :key="t" class="note-tag">{{ t }}</span>
+          </div>
+          <div class="note-foot">
+            <div class="note-author">
+              <span class="avatar">{{ avatarChar(p.author) }}</span>
+              <span>{{ p.author || '匿名' }}</span>
+            </div>
+            <div class="note-like"><span class="heart">♥</span>{{ p.liked_count || '—' }}</div>
+          </div>
+          <div v-if="p.quality_flags.length" class="note-warn">⚠ {{ p.quality_flags.join('；') }}</div>
         </div>
-        <div class="post-preview">{{ p.content_preview }}</div>
-        <div v-if="p.quality_flags.length" class="quality">⚠ {{ p.quality_flags.join('；') }}</div>
-      </div>
+      </article>
     </div>
 
     <div v-if="detail" class="modal-mask" @click.self="detail = null">
       <div class="modal">
         <div class="modal-head">
-          <div>
-            <h3>{{ detail.title }}</h3>
-            <div class="post-meta" style="margin-top:6px">
-              <span class="chip blue">{{ detail.content_type }}</span>
-              {{ detail.publish_time }} · {{ detail.author }} · 点赞 {{ detail.liked_count }}
-              <a v-if="detail.url" :href="detail.url" target="_blank" style="margin-left:8px">查看原文 ↗</a>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="avatar">{{ avatarChar(detail.author) }}</span>
+              <strong style="font-size:13px">{{ detail.author || '匿名' }}</strong>
+              <span class="muted">{{ detail.publish_time || '' }}</span>
+              <span v-if="detail.liked_count" class="muted">♥ {{ detail.liked_count }}</span>
             </div>
-            <div>
-              <span v-for="t in detail.job_tracks" :key="t" class="chip green">{{ t }}</span>
-              <span v-for="t in detail.tech_stack" :key="t" class="chip">{{ t }}</span>
-              <span v-for="c in detail.companies" :key="c" class="chip amber">{{ c }}</span>
-              <span v-for="s in detail.seasons" :key="s" class="chip">{{ s }}</span>
+            <h3>{{ detail.title }}</h3>
+            <div style="margin-top:10px">
+              <span class="chip blue">{{ detail.content_type }}</span>
+              <span v-for="t in detail.job_tracks" :key="'t'+t" class="chip green">{{ t }}</span>
+              <span v-for="t in detail.tech_stack" :key="'s'+t" class="chip">{{ t }}</span>
+              <span v-for="c in detail.companies" :key="'c'+c" class="chip amber">{{ c }}</span>
+              <span v-for="s in detail.seasons" :key="'q'+s" class="chip">{{ s }}</span>
             </div>
           </div>
           <button class="btn sm" @click="detail = null">关闭</button>
         </div>
         <div class="article">{{ detail.content }}</div>
+        <div v-if="detail.url" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+          <a :href="detail.url" target="_blank" class="btn sm">查看原文 ↗</a>
+        </div>
       </div>
     </div>
   </div>
