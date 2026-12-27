@@ -113,3 +113,67 @@ export interface DiagnosisReport {
   issues: DiagnosticIssue[]
   method: string
 }
+
+export interface StyleExample {
+  title: string
+  text: string
+  metrics: string[]
+  tech_stack: string[]
+  source_url: string
+}
+
+export interface ResumeStyle {
+  id: string
+  name: string
+  tagline: string
+  suitable_for: string[]
+  writing_rules: string[]
+  drop_sections: string[]
+  max_bullet_chars: number
+  max_bullets_per_section: number
+  bullet_mode: string
+  example: StyleExample | null
+}
+
+export interface StyleList {
+  styles: ResumeStyle[]
+  rules: Record<string, string>
+  disclaimer: string
+}
+
+export interface BuildChange {
+  rule: string
+  rule_name: string
+  section: string
+  before: string
+  after: string
+  reason: string
+}
+
+export interface BuildPending {
+  section: string
+  kind: string
+  text: string
+  reason: string
+}
+
+export interface BuildResumeResult {
+  style: ResumeStyle
+  target_role: string
+  recommended_style: string
+  markdown: string
+  stats: {
+    chars_in: number
+    chars_out: number
+    sections: number
+    bullets: number
+    rewritten_bullets: number
+    dropped_sections: string[]
+    changes: number
+    pending: number
+  }
+  changes: BuildChange[]
+  pending: BuildPending[]
+  sections: Array<{ title: string; bullets: number; lines: number }>
+  disclaimer: string
+}

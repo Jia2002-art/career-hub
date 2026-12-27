@@ -18,6 +18,7 @@ from typing import Any
 
 from .diagnostician import diagnose
 from .pipeline import run_export, run_import, run_nowcoder
+from .resume_builder import build_resume, list_styles
 from .resume_store import ResumeStore
 from .store import Store
 
@@ -120,6 +121,23 @@ class MCPServer:
                 "name": "list_resumes",
                 "description": "列出已保存的简历及其当前版本号、目标岗位。",
                 "inputSchema": _schema({}),
+            },
+            {
+                "name": "list_resume_styles",
+                "description": "列出可用的简历风格档案（章节顺序、改写规则、篇幅上限、素材库范例引用）。",
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "build_resume",
+                "description": "按指定风格重排/改写简历草稿，返回 Markdown、逐条变更（改前/改后/规则）与待补清单；只读，不写库。要保存请再调 create_resume 或 save_resume_version（需确认）。",
+                "inputSchema": _schema({
+                    "content": {"type": "string", "description": "简历草稿全文，与 resume_id 二选一"},
+                    "resume_id": {"type": "string"},
+                    "version": {"type": "integer", "minimum": 1},
+                    "style_id": {"type": "string", "default": "backend-impact",
+                                 "description": "backend-impact / ai-app / fresh-1page / ats-plain"},
+                    "target_role": {"type": "string", "description": "目标岗位，用于推荐风格"},
+                }),
             },
             {
                 "name": "compare_versions",
@@ -252,6 +270,26 @@ class MCPServer:
 
         if name == "list_resumes":
             return _ok({"items": self.resumes.list_resumes()})
+
+        if name == "list_resume_styles":
+            return _ok(list_styles(self.store))
+
+        if name == "build_resume":
+            content = a.get("content") or ""
+            role = a.get("target_role", "")
+            if a.get("resume_id"):
+                r = self.resumes.get_resume(a["resume_id"])
+                if not r:
+                    return _fail("简历不存在")
+                ver_no = a.get("version") or r["current_version"]
+                ver = self.resumes.get_version(a["resume_id"], ver_no)
+                if not ver:
+                    return _fail("版本不存在")
+                content = content or ver["content"]
+                role = role or r.get("target_role", "")
+            if not content.strip():
+                return _fail("请提供 content 或 resume_id")
+            return _ok(build_resume(content, a.get("style_id", "backend-impact"), role, self.store))
 
         if name == "compare_versions":
             data = self.resumes.compare(a["resume_id"], int(a["v1"]), int(a["v2"]))

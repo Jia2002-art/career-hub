@@ -7,6 +7,8 @@
     python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
     python run.py mcp                     # 启动 MCP stdio 工具层（供 Agent 调用）
     python run.py refresh-images          # 为库内已标记有图的帖子补原图直链（低频）
+    python run.py styles                  # 列出简历风格档案
+    python run.py build-resume <简历稿> --style backend-impact [--role 后端开发] [--out 路径]
     python run.py reclassify              # 按当前规则离线重分类库内帖子
     python run.py export                  # 仅重新导出素材库
     python run.py stats                   # 查看分类统计
@@ -27,6 +29,7 @@ from career_hub.nowcoder import DEFAULT_QUERIES  # noqa: E402
 from career_hub.pipeline import (  # noqa: E402
     run_export, run_import, run_nowcoder, run_reclassify, run_refresh_images,
 )
+from career_hub.resume_builder import build_resume, list_styles  # noqa: E402
 from career_hub.store import Store  # noqa: E402
 
 DB_PATH = ROOT / "data" / "career_hub.db"
@@ -64,6 +67,12 @@ def main() -> None:
     p_img.add_argument("--delay", type=float, default=2.0, help="请求间隔秒（下限 2.0）")
     p_img.add_argument("--max-requests", type=int, default=8, help="总请求上限（默认 8，上限 16）")
     sub.add_parser("reclassify", help="按当前规则离线重分类并重新导出")
+    sub.add_parser("styles", help="列出简历风格档案")
+    p_build = sub.add_parser("build-resume", help="按风格档案生成简历 Markdown")
+    p_build.add_argument("file", help="简历草稿文件（txt / md）")
+    p_build.add_argument("--style", default="backend-impact", help="风格 id，见 python run.py styles")
+    p_build.add_argument("--role", default="", help="目标岗位，用于推荐风格")
+    p_build.add_argument("--out", default="", help="输出路径（默认 data/exports/resume_<style>.md）")
     sub.add_parser("export", help="重新导出分类索引与 Markdown 素材库")
     sub.add_parser("stats", help="打印分类统计")
     p_web = sub.add_parser("web", help="启动本地 Web 应用")
@@ -129,6 +138,33 @@ def main() -> None:
         pass
     elif args.cmd == "stats":
         print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+        return
+    elif args.cmd == "styles":
+        data = list_styles(store)
+        for s in data["styles"]:
+            print(f"- {s['id']}: {s['name']}")
+            print(f"    {s['tagline']}")
+            print(f"    篇幅建议：每条 ≤{s['max_bullet_chars']} 字 / 每段 ≤{s['max_bullets_per_section']} 条")
+        return
+    elif args.cmd == "build-resume":
+        src = Path(args.file)
+        if not src.is_file():
+            print(f"文件不存在：{src}")
+            sys.exit(1)
+        try:
+            result = build_resume(src.read_text(encoding="utf-8"), args.style, args.role, store)
+        except ValueError as exc:
+            print(str(exc))
+            sys.exit(1)
+        out = Path(args.out) if args.out else EXPORT_DIR / f"resume_{args.style}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(result["markdown"], encoding="utf-8")
+        st = result["stats"]
+        print(f"已按「{result['style']['name']}」生成：{out}")
+        print(f"  字数 {st['chars_in']} → {st['chars_out']} · 条目 {st['bullets']} · 改写 {st['rewritten_bullets']}"
+              f" · 变更 {st['changes']} 处 · 待补 {st['pending']} 项")
+        if result["recommended_style"] and result["recommended_style"] != args.style:
+            print(f"  提示：按目标岗位「{args.role}」推荐风格 {result['recommended_style']}")
         return
 
     outputs = run_export(store, EXPORT_DIR)

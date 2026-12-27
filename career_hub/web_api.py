@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from .classifier import season_group
 from .diagnostician import diagnose
 from .pipeline import run_export, run_import, run_nowcoder, run_refresh_images
+from .resume_builder import build_resume, list_styles
 from .resume_store import ResumeStore
 from .store import Store
 
@@ -68,6 +69,14 @@ class DiagnoseRequest(BaseModel):
     version: int | None = None
     target_role: str = ""
     save_version: bool = False
+
+
+class GenerateRequest(BaseModel):
+    content: str | None = None
+    resume_id: str | None = None
+    version: int | None = None
+    style_id: str = "backend-impact"
+    target_role: str = ""
 
 
 def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME_DB,
@@ -218,6 +227,32 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.post("/api/resumes", status_code=201)
     def create_resume(req: ResumeCreate) -> dict[str, Any]:
         return resumes.create_resume(req.title, req.content, req.target_role, req.note)
+
+    # --- 按风格生成简历（只读生成，不写库；保存版本走已有接口） ---
+    @app.get("/api/resume-styles")
+    def resume_styles() -> dict[str, Any]:
+        return list_styles(store)
+
+    @app.post("/api/resumes/generate")
+    def generate_resume(req: GenerateRequest) -> dict[str, Any]:
+        content = req.content or ""
+        role = req.target_role
+        if req.resume_id:
+            resume = resumes.get_resume(req.resume_id)
+            if not resume:
+                raise HTTPException(404, "简历不存在")
+            ver_no = req.version or resume["current_version"]
+            ver = resumes.get_version(req.resume_id, ver_no)
+            if not ver:
+                raise HTTPException(404, "版本不存在")
+            content = content or ver["content"]
+            role = role or resume.get("target_role", "")
+        if not content.strip():
+            raise HTTPException(400, "请提供简历内容或选择简历版本")
+        try:
+            return build_resume(content, req.style_id, role, store)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/resumes/{resume_id}")
     def get_resume(resume_id: str) -> dict[str, Any]:

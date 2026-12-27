@@ -1,4 +1,6 @@
-import type { DiagnosisReport, Post, Resume, Snippet, Stats, VersionDiff } from './types'
+import type {
+  BuildResumeResult, DiagnosisReport, Post, Resume, Snippet, Stats, StyleList, VersionDiff,
+} from './types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
@@ -69,4 +71,13 @@ export const api = {
     version?: number | null
     target_role?: string
   }) => request<DiagnosisReport>('/api/diagnose', { method: 'POST', body: JSON.stringify(body) }),
+
+  resumeStyles: () => request<StyleList>('/api/resume-styles'),
+  generateResume: (body: {
+    content?: string | null
+    resume_id?: string | null
+    version?: number | null
+    style_id: string
+    target_role?: string
+  }) => request<BuildResumeResult>('/api/resumes/generate', { method: 'POST', body: JSON.stringify(body) }),
 }

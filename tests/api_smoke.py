@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("CAREER_HUB_BASE", "http://127.0.0.1:8000")
 
 
 def req(method: str, path: str, body=None):
@@ -91,8 +92,36 @@ def main() -> None:
         report = req("POST", "/api/diagnose", {"resume_id": rid, "version": 1, "target_role": "后端开发"})
         rules = {i["rule_id"] for i in report["issues"]}
         assert {"R01", "R02"}.issubset(rules), rules
-        print("OK: health/stats/posts/snippets/frontend/resume-versions/diff/rollback/diagnose 全部通过")
+
+        # 按风格生成：风格清单 + 生成（只读，不写库）+ 推荐风格 + 非法风格 400
+        style_list = req("GET", "/api/resume-styles")
+        sids = [s["id"] for s in style_list["styles"]]
+        assert sids == ["backend-impact", "ai-app", "fresh-1page", "ats-plain"], sids
+        assert all(s["example"] for s in style_list["styles"]), "每个风格都应给出素材库范例引用"
+        draft = (
+            "教育经历\n苏州大学 计算机技术 硕士 2023.09-2026.06\n"
+            "实习经历\n- 我负责开发了 OCR 接口，然后引入 redis 缓存，P95 从 600ms 降到 200ms\n"
+            "- 负责订单接口开发\n"
+            "自我评价\n- 踏实肯干\n"
+        )
+        gen = req("POST", "/api/resumes/generate", {"content": draft, "style_id": "backend-impact"})
+        assert "## 实习经历" in gen["markdown"] and "自我评价" not in gen["markdown"]
+        assert gen["stats"]["dropped_sections"] == ["自我评价"]
+        assert "我负责" not in gen["markdown"] and "Redis" in gen["markdown"]
+        assert gen["changes"] and gen["pending"], (len(gen["changes"]), len(gen["pending"]))
+        gen2 = req("POST", "/api/resumes/generate", {
+            "resume_id": rid, "style_id": "ats-plain", "target_role": "后端开发",
+        })
+        assert gen2["recommended_style"] == "backend-impact", gen2["recommended_style"]
+        assert req("GET", f"/api/resumes/{rid}")["current_version"] == r3["current_version"], "生成不应写库"
+        try:
+            req("POST", "/api/resumes/generate", {"content": draft, "style_id": "nope"})
+            raise AssertionError("未知风格应返回 400")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400, exc.code
+        print("OK: health/stats/posts/snippets/frontend/resume-versions/diff/rollback/diagnose/generate 全部通过")
         print("诊断规则命中：", sorted(rules), "规则分：", report["score"])
+        print("生成改写：", gen["stats"])
     finally:
         req("DELETE", f"/api/resumes/{rid}")
 

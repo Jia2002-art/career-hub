@@ -1,6 +1,6 @@
 # career-hub · 计算机实习 / 秋招帖子分类与简历素材库
 
-把小红书等平台上公开的计算机实习、秋招面经与简历经验帖，整理成**可检索的分类索引**、**可复用的实习 / 项目描述参考**，并提供**带版本管理的简历工作台与规则诊断**。核心管道零第三方依赖；Web 界面为 FastAPI + Vue3/TS，数据全部落在本机 SQLite。
+把小红书等平台上公开的计算机实习、秋招面经与简历经验帖，整理成**可检索的分类索引**、**可复用的实习 / 项目描述参考**，并提供**带版本管理的简历工作台、规则诊断与按风格生成**。核心管道零第三方依赖；Web 界面为 FastAPI + Vue3/TS，数据全部落在本机 SQLite。
 
 > **合规边界**：仅用于个人学习与求职准备。只处理你自己浏览到的公开内容，不批量抓取、不商用、不传播他人隐私；引用请注明原作者与原文链接。
 
@@ -21,6 +21,8 @@ python run.py nowcoder --query "字节 后端 面经" --max-details 6 --delay 2.
 python run.py nowcoder --query "简历 项目经历" --no-tag --max-requests 5  # 不限定「面经」标签
 python run.py import path/to/posts.json # 导入小红书等外部文本（文件或目录均可）
 python run.py refresh-images            # 为库内「有图但缺链接」的帖子补原图直链（低频）
+python run.py styles                    # 列出简历风格档案
+python run.py build-resume draft.md --style backend-impact --role "后端开发"   # 按风格生成 Markdown
 python run.py reclassify                # 调完词典后离线重分类，不请求平台
 python run.py sample                    # 用样例数据跑通全链路
 python run.py stats                     # 查看分类统计
@@ -82,11 +84,14 @@ python run.py clear --yes               # 清空本地库
 
 `python run.py web` 启动 FastAPI 服务（仅监听 127.0.0.1:8000），前端为 `web/` 下的 Vue3 + TypeScript + Vite，构建产物由 FastAPI 直接托管。开发调试可另起 `cd web && npm run dev`（5173 代理到 8000）。
 
-四个页面：
+五个页面：
 1. **帖子库**：小红书风格多列笔记卡片流；按内容类型 / 招聘季（实习 / 秋招 / 春招 / 未标注）/ 技术栈 / 公司 / 关键词 / 我的收藏筛选，每类使用固定语义色（筛选栏、角标、详情三处一致）；有图帖子用首图做封面，无图帖子用文字封面；右下角为个人收藏按钮（♡/♥，落库到 `favorites` 表、与平台点赞数无关）；点击卡片看完整正文与全部原图缩略图，内置小批量采集、本地文件导入与低频「补原图链接」入口（Web 侧强制间隔 ≥ 2s、详情 ≤ 10 篇、总请求 ≤ 16 次）。
 2. **分类统计**：多维度分布、导入记录与简历表达参考片段。
 3. **简历版本**：`career_hub/resume_store.py` 用 `resumes` + `resume_versions` 两张表管理。**版本只增不改**：保存即生成新版本，回滚也会新建一版（不删历史），支持载入历史版本编辑与行级 diff 对比。
-4. **简历诊断**：`career_hub/diagnostician.py`，规则引擎 + 素材库范例检索。
+4. **按风格生成**：`career_hub/resume_builder.py`，选风格 → 生成 Markdown → 对照逐条改写与待补清单 → 复制 / 下载 / 存为新版本。
+5. **简历诊断**：`career_hub/diagnostician.py`，规则引擎 + 素材库范例检索。
+
+页面支持 `?tab=` 直达：`posts` / `stats` / `resumes` / `generate` / `diagnose`，例如 `http://127.0.0.1:8000/?tab=generate`。
 
 **版本管理覆盖两层**：项目代码已 `git init` 并分阶段提交；简历内容在应用层有独立版本表。数据库文件、原始采集产物与前端构建产物在 `.gitignore` 中排除，不进 Git。
 
@@ -105,35 +110,68 @@ python run.py clear --yes               # 清空本地库
 
 每条建议都能指回规则编号、原文证据，以及素材库中按技术栈检索到的写法范例与来源链接。规则分从 100 起，高/中/低问题分别扣 12/6/3 分，**仅反映写法与口径完整度，不判断经历真实性，也不能替代面试官评价**。
 
+## 按风格生成简历（风格档案 + 规则改写，不调用大模型）
+
+`career_hub/resume_builder.py`。输入一份简历草稿（或已保存的某个版本），选一种风格，输出重排后的 Markdown、**逐条改写对照**和**待补清单**。
+
+**底线**：只改结构、句式与措辞，**不新增数字、不升级职责、不编造经历**；缺失的量化指标 / 技术锚点不做占位杜撰，只进 `pending` 由本人补真实数据（自测里有一条硬断言：输出中的数字集合必须 ⊆ 原文数字集合）。
+
+| 风格 id | 名称 | 关键差异 |
+|---|---|---|
+| `backend-impact` | 后端 / 系统岗 · 结果前置风 | 结果（前后对比 + 压测条件）前置；删自我评价 / 兴趣爱好；每条 ≤110 字、每段 ≤4 条 |
+| `ai-app` | AI 应用 / Agent 岗 · 项目优先风 | **项目经历排在实习经历之前**；强调效果 → 架构 → 取舍与评测口径；每条 ≤120 字 |
+| `fresh-1page` | 校招一页 · 紧凑风 | 每条 ≤80 字、每段 ≤3 条，删非证据性章节，按一页纸压缩 |
+| `ats-plain` | 极简 ATS · 保真单栏风 | **不改顺序、不删章节**，只做口语清理、用词收紧与术语统一；每条 ≤140 字 |
+
+规则目录（每处改写都带规则编号、改前、改后与理由，`changes` 可逐条对照）：
+
+| 规则 | 内容 |
+|---|---|
+| S01 | 章节顺序按风格重排（`ats-plain` 声明 `keep_order`，跳过） |
+| S02 | 删去与风格不符的章节 |
+| S03 | 去第一人称与口语连接词（我 / 然后 / 其实…） |
+| S04 | 程度用词收紧：精通 → 熟悉 |
+| S05 | 技术术语大小写统一（redis → Redis、mysql → MySQL、langgraph → LangGraph） |
+| S06 | 去掉「负责 / 参与」等虚词开头——**仅当后面紧跟具体动作动词**（「负责开发订单接口」→「开发订单接口」，而「负责订单接口开发」保持原样，不虚构成「主导」） |
+| S07 | 结果前置：只认性能 / 效果类指标（ms、%、倍、QPS…）的分句，纯计数（如「4 个子工作流」）不前置 |
+| S08 | 去掉动词后的「了」 |
+| S09 | 空白 / 标点 / 中英文间距整理 |
+
+待补清单（`pending`）分四类：`metric` 缺可复现指标、`tech` 缺技术锚点、`too_long` 超出该风格字数上限、`density` 该段条数超出建议。
+
+生成后可直接「保存为新版本」（复用版本表，原稿保留、可 diff / 可回滚）或「另存为新简历」；Web 生成接口是**只读**的（`POST /api/resumes/generate`、`GET /api/resume-styles`），写库仍走已有的简历版本接口。
+
 ## MCP 工具层（与 Agent 对接）
 
 `career_hub/mcp_server.py` 用 Python 标准库实现 MCP stdio 协议（JSON-RPC 2.0），**不依赖 Web 服务已启动、不依赖 mcp SDK**。已在 `~/.workbuddy/mcp.json` 注册为 `career-hub`；其他 Agent 宿主可直接以 `python run.py mcp` 启动。
 
-12 个工具按读写分流：
+14 个工具按读写分流：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
 | 只读（可直接调用） | `search_posts` / `get_post_detail` / `get_stats` / `list_snippets` | 帖子检索、正文、统计、简历表达片段 |
 | 只读（可直接调用） | `diagnose_resume` / `list_resumes` / `compare_versions` | 规则诊断 + 范例检索、简历列表、行级 diff |
+| 只读（可直接调用） | `list_resume_styles` / `build_resume` | 风格档案清单、按风格生成（返回 Markdown + 变更 + 待补，不写库） |
 | 写（**两步确认**） | `nowcoder_collect` / `import_files` | 采集与导入；首次调用只返回操作预览，不发起请求 |
 | 写（**两步确认**） | `create_resume` / `save_resume_version` / `rollback_resume` | 简历写入；首次只返回字数/目标版本预览，不落库 |
 
 **HITL 约定**：写工具第一次调用返回 `requires_confirmation: true` 与 `preview`，Agent 需把摘要展示给用户，得到明确同意后带 `confirm: true` 再次调用。确定性护栏（指纹去重、≥2s 间隔、≤16 请求、429 即停、版本只增不改）全部留在底层代码里，不交给模型判断。
 
-## 下一步：按风格生成简历
+## 下一步可做
 
-素材库就绪后，可把 `简历表达参考.md` 与 `素材库.md` 作为写作素材喂给：
+- **Agent 编排层**：在 MCP 工具层之上加分层路由与子 Agent（采集规划 / 分类复核 / 诊断 / 生成润色），带置信度阈值与 HITL；确定性逻辑仍留在代码里，模型只做意图规划、低置信复核与措辞润色。
+- **接入外部生成器**：[resume-builder](https://github.com/StoneLL1/resume-builder)（Typst 模板）、[FaceTomato](https://github.com/Infinityay/FaceTomato)（JD 匹配与面经检索）——把本项目的 `素材库.md` 与风格档案当输入。
+- **小红书自动采集**：维持手工 / 半自动导入（合规边界见上）。
 
-- [resume-builder](https://github.com/StoneLL1/resume-builder)：18 套 Typst 模板、事实核对、写作规则蒸馏自小红书高赞简历经验帖，适合「按喜欢的风格生成简历」。
-- [FaceTomato](https://github.com/Infinityay/FaceTomato)：简历解析、JD 匹配、简历优化与面经检索。
-
-也可基于 `catalog.json` 自建 RAG 检索，但仍然要守住一条线：**参考写法，不照抄经历，不虚构指标**。
+无论接哪一层，底线不变：**参考写法，不照抄经历，不虚构指标**。
 
 ## 自测
 
 ```bash
-python -m unittest discover -s tests -v    # 25 项核心用例
+python -m unittest discover -s tests -v    # 34 项核心用例
 python tests/api_smoke.py                  # Web 接口冒烟（需先启动 python run.py web）
 ```
 
-核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出。
+核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出。
+
+> `api_smoke.py` 默认打 `http://127.0.0.1:8000`，可用环境变量 `CAREER_HUB_BASE` 指向其他端口。
