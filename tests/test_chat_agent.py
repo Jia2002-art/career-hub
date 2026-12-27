@@ -96,12 +96,23 @@ class LLMClientTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *a): return False
         with patch("career_hub.llm_client.urllib.request.urlopen", return_value=Resp()) as mocked:
-            out = LLMClient(cfg).chat([{"role": "user", "content": "hi"}], [{"name": "get_stats"}])
+            out = LLMClient(cfg).chat([{"role": "user", "content": "hi"}], [
+                {"name": "get_stats", "description": "统计", "inputSchema": {"type": "object", "properties": {}}},
+            ])
         self.assertEqual(out["tool_calls"][0]["name"], "get_stats")
         req = mocked.call_args.args[0]
         self.assertEqual(req.get_header("Authorization"), "Bearer sk-test")
         body = json.loads(req.data.decode("utf-8"))
-        self.assertEqual(body["tools"], [{"name": "get_stats"}])
+        self.assertEqual(body["tools"], [{
+            "type": "function",
+            "function": {"name": "get_stats", "description": "统计",
+                         "parameters": {"type": "object", "properties": {}}},
+        }])
+
+    def test_openai_tools_passthrough(self) -> None:
+        from career_hub.llm_client import _to_openai_tools
+        already = {"type": "function", "function": {"name": "f", "parameters": {}}}
+        self.assertEqual(_to_openai_tools([already]), [already])
 
     def test_missing_key_raises(self) -> None:
         from career_hub.llm_config import LLMConfig
@@ -128,6 +139,10 @@ class ChatAgentTests(unittest.TestCase):
         self.assertEqual(len(names), 20)
         for tool in agent.llm_tools:
             self.assertNotIn("confirm", tool["inputSchema"]["properties"])
+        from career_hub.llm_client import _to_openai_tools
+        for tool in _to_openai_tools(agent.llm_tools):
+            self.assertEqual(tool["type"], "function")
+            self.assertNotIn("confirm", tool["function"]["parameters"]["properties"])
         self.assertEqual(_strip_confirm({"inputSchema": {"required": ["confirm", "content"], "properties": {"confirm": {}}}})["inputSchema"]["required"], ["content"])
 
     def test_readonly_tool_loop(self) -> None:

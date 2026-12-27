@@ -41,7 +41,7 @@ class LLMClient:
             "temperature": cfg.temperature,
         }
         if tools:
-            body["tools"] = tools
+            body["tools"] = _to_openai_tools(tools)
             body["tool_choice"] = "auto"
         raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
@@ -95,6 +95,28 @@ class LLMClient:
             "finish_reason": str(choice.get("finish_reason") or ""),
             "usage": payload.get("usage") or {},
         }
+
+
+def _to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把 MCP 风格工具定义转换为 OpenAI / DeepSeek 要求的 function tools 格式。"""
+    out: list[dict[str, Any]] = []
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("type") == "function" and isinstance(tool.get("function"), dict):
+            out.append(tool)
+            continue
+        fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        params = fn.get("parameters") or fn.get("inputSchema") or {"type": "object", "properties": {}}
+        out.append({
+            "type": "function",
+            "function": {
+                "name": str(fn.get("name") or ""),
+                "description": str(fn.get("description") or ""),
+                "parameters": params,
+            },
+        })
+    return out
 
 
 def _http_error_detail(exc: urllib.error.HTTPError) -> str:

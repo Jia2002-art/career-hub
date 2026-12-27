@@ -83,7 +83,8 @@ def run_desktop(port: int = 8000, tab: str = "chat") -> int:
 
     _set_app_id()
     print("Career Hub 桌面模式：" + url)
-    webview.create_window(WINDOW_TITLE, url, width=1280, height=860, min_size=(960, 640))
+    # text_select=True：pywebview 默认禁用页面文本选择，会导致窗口内无法选中复制
+    webview.create_window(WINDOW_TITLE, url, width=1280, height=860, min_size=(960, 640), text_select=True)
     threading.Thread(target=_watch_icon, daemon=True).start()
     webview.start()
     server.should_exit = True
