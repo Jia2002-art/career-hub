@@ -6,6 +6,7 @@ import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE = "http://127.0.0.1:8000"
@@ -47,6 +48,25 @@ def main() -> None:
     assert detail["content"]
     snippets = req("GET", "/api/snippets")
     assert len(snippets) >= 3
+
+    # 招聘季归组与筛选
+    assert "season_groups" in stats and "favorites" in stats
+    for g in ("实习", "秋招", "春招", "未标注"):
+        res = req("GET", "/api/posts?season=" + urllib.parse.quote(g) + "&limit=100")
+        assert res["total"] == stats["season_groups"].get(g, 0), (g, res["total"])
+
+    # 收藏 / 只看收藏 / 取消收藏（结束后恢复原状态）
+    fp = posts["items"][0]["fingerprint"]
+    favs_before = set(req("GET", "/api/favorites")["fingerprints"])
+    try:
+        req("POST", f"/api/favorites/{fp}")
+        assert fp in req("GET", "/api/favorites")["fingerprints"]
+        only = req("GET", "/api/posts?favorites_only=true&limit=100")
+        assert fp in {x["fingerprint"] for x in only["items"]}
+    finally:
+        req("DELETE", f"/api/favorites/{fp}")
+        if fp in favs_before:
+            req("POST", f"/api/favorites/{fp}")
 
     # 前端入口
     html = req("GET", "/")

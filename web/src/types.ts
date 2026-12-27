@@ -28,6 +28,8 @@ export interface Stats {
   tech_stack: Record<string, number>
   companies: Record<string, number>
   seasons: Record<string, number>
+  season_groups: Record<string, number>
+  favorites: number
   needs_ocr: number
   recent_imports: Array<Record<string, unknown>>
 }

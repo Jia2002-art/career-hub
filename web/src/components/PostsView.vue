@@ -11,8 +11,11 @@ const total = ref(0)
 const loading = ref(false)
 const q = ref('')
 const contentType = ref('')
+const season = ref('')
 const tech = ref('')
 const company = ref('')
+const onlyFav = ref(false)
+const favSet = ref<Set<string>>(new Set())
 const detail = ref<Post | null>(null)
 const showCollect = ref(false)
 const importPath = ref('')
@@ -33,8 +36,16 @@ function coverStyle(p: Post): string {
   return `tone-${h % 6}`
 }
 
+function seasonGroup(p: Post): string {
+  const text = (p.seasons || []).join(' ')
+  if (text.includes('春招')) return '春招'
+  if (['秋招', '提前批', '校招'].some(k => text.includes(k))) return '秋招'
+  if (['暑期实习', '日常实习', '实习', '转正'].some(k => text.includes(k))) return '实习'
+  return '未标注'
+}
+
 function coverTag(p: Post): string {
-  return p.companies[0] || p.tech_stack[0] || p.job_tracks[0] || '校招 / 实习'
+  return p.companies[0] || p.job_tracks[0] || '校招 / 实习'
 }
 
 function cardTags(p: Post): string[] {
@@ -46,15 +57,42 @@ function avatarChar(name: string): string {
 }
 
 function hasFilter(): boolean {
-  return Boolean(q.value.trim() || contentType.value || tech.value || company.value)
+  return Boolean(q.value.trim() || contentType.value || season.value || tech.value || company.value || onlyFav.value)
 }
 
 function clearFilters() {
   q.value = ''
   contentType.value = ''
+  season.value = ''
   tech.value = ''
   company.value = ''
+  onlyFav.value = false
   load()
+}
+
+async function loadFavorites() {
+  try {
+    const r = await api.favorites()
+    favSet.value = new Set(r.fingerprints)
+  } catch (e) {
+    emit('toast', String(e), true)
+  }
+}
+
+async function toggleFav(fp: string) {
+  try {
+    const on = favSet.value.has(fp)
+    if (on) await api.removeFavorite(fp)
+    else await api.addFavorite(fp)
+    const next = new Set(favSet.value)
+    if (on) next.delete(fp)
+    else next.add(fp)
+    favSet.value = next
+    if (onlyFav.value) await load()
+    emit('refresh')
+  } catch (e) {
+    emit('toast', String(e), true)
+  }
 }
 
 async function load() {
@@ -63,8 +101,10 @@ async function load() {
     const res = await api.posts({
       q: q.value.trim(),
       content_type: contentType.value,
+      season: season.value,
       tech: tech.value,
       company: company.value,
+      favorites_only: onlyFav.value,
       limit: 100,
     })
     items.value = res.items
@@ -116,7 +156,10 @@ async function runImport() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await loadFavorites()
+  await load()
+})
 </script>
 
 <template>
@@ -177,11 +220,26 @@ onMounted(load)
       </div>
     </div>
 
+    <div class="season-row">
+      <span class="muted" style="margin-right:2px">招聘季</span>
+      <button class="season-chip" :class="{ active: !season }" @click="season = ''; load()">全部</button>
+      <button v-for="g in ['实习', '秋招', '春招', '未标注']" :key="g" class="season-chip"
+              :class="{ active: season === g }" @click="season = g; load()">
+        {{ g }} <span style="opacity:.6">{{ props.stats.season_groups?.[g] || 0 }}</span>
+      </button>
+      <button class="season-chip fav-chip" :class="{ active: onlyFav }" @click="onlyFav = !onlyFav; load()">
+        ♥ 我的收藏 <span style="opacity:.7">{{ props.stats.favorites || favSet.size }}</span>
+      </button>
+    </div>
+
     <div v-if="!items.length" class="card empty">没有匹配的帖子</div>
     <div v-else class="note-grid">
       <article v-for="p in items" :key="p.fingerprint" class="note-card" @click="openDetail(p.fingerprint)">
         <div class="note-cover" :class="coverStyle(p)">
-          <span class="cover-type">{{ p.content_type }}</span>
+          <div class="note-cover-top">
+            <span class="cover-type">{{ p.content_type }}</span>
+            <span v-if="seasonGroup(p) !== '未标注'" class="cover-season">{{ seasonGroup(p) }}</span>
+          </div>
           <div class="cover-title">{{ p.title }}</div>
           <span class="cover-tag">{{ coverTag(p) }}</span>
         </div>
@@ -195,7 +253,11 @@ onMounted(load)
               <span class="avatar">{{ avatarChar(p.author) }}</span>
               <span>{{ p.author || '匿名' }}</span>
             </div>
-            <div class="note-like"><span class="heart">♥</span>{{ p.liked_count || '—' }}</div>
+            <button class="fav-btn" :class="{ on: favSet.has(p.fingerprint) }"
+                    :title="favSet.has(p.fingerprint) ? '取消收藏' : '收藏'"
+                    @click.stop="toggleFav(p.fingerprint)">
+              {{ favSet.has(p.fingerprint) ? '♥' : '♡' }}
+            </button>
           </div>
           <div v-if="p.quality_flags.length" class="note-warn">⚠ {{ p.quality_flags.join('；') }}</div>
         </div>
@@ -210,15 +272,18 @@ onMounted(load)
               <span class="avatar">{{ avatarChar(detail.author) }}</span>
               <strong style="font-size:13px">{{ detail.author || '匿名' }}</strong>
               <span class="muted">{{ detail.publish_time || '' }}</span>
-              <span v-if="detail.liked_count" class="muted">♥ {{ detail.liked_count }}</span>
+              <button class="fav-btn" :class="{ on: favSet.has(detail.fingerprint) }"
+                      @click.stop="toggleFav(detail.fingerprint)">
+                {{ favSet.has(detail.fingerprint) ? '♥ 已收藏' : '♡ 收藏' }}
+              </button>
             </div>
             <h3>{{ detail.title }}</h3>
             <div style="margin-top:10px">
               <span class="chip blue">{{ detail.content_type }}</span>
+              <span v-if="seasonGroup(detail) !== '未标注'" class="chip red">{{ seasonGroup(detail) }}</span>
               <span v-for="t in detail.job_tracks" :key="'t'+t" class="chip green">{{ t }}</span>
               <span v-for="t in detail.tech_stack" :key="'s'+t" class="chip">{{ t }}</span>
               <span v-for="c in detail.companies" :key="'c'+c" class="chip amber">{{ c }}</span>
-              <span v-for="s in detail.seasons" :key="'q'+s" class="chip">{{ s }}</span>
             </div>
           </div>
           <button class="btn sm" @click="detail = null">关闭</button>

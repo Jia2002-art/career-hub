@@ -168,6 +168,26 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .note-like { display: flex; align-items: center; gap: 3px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .note-like .heart { color: var(--accent); font-size: 12px; }
 .note-warn { margin-top: 6px; font-size: 10px; color: var(--amber); }
+.note-cover-top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cover-season {
+  font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  background: rgba(255,255,255,.82);
+}
+.season-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: -6px 0 18px; }
+.season-chip {
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-muted);
+  padding: 4px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; transition: all .15s;
+}
+.season-chip:hover { border-color: var(--border-strong); color: var(--text); }
+.season-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 500; }
+.season-chip.fav-chip { margin-left: auto; }
+.fav-btn {
+  border: 0; background: transparent; cursor: pointer; padding: 2px 4px;
+  font-size: 15px; line-height: 1; color: var(--text-faint); transition: transform .15s, color .15s;
+}
+.fav-btn:hover { transform: scale(1.15); color: var(--accent); }
+.fav-btn.on { color: var(--accent); }
+.fav-btn.on:hover { transform: scale(1.05); }
 
 .post-meta { font-size: 12px; color: var(--text-faint); margin-bottom: 8px; }
 .quality { font-size: 12px; color: var(--amber); margin-top: 6px; }

@@ -1,75 +1,90 @@
 {
-  "generated_at": "2026-12-26T22:52:26",
+  "generated_at": "2026-12-27T10:35:36",
   "statistical_note": "content_type 为单标签，各类型之和 = 帖子总数；job_tracks / tech_stack / companies / seasons 为多标签，按含该标签的帖子数统计，可重叠。",
   "stats": {
-    "posts": 12,
+    "posts": 18,
     "snippets": 3,
     "content_type": {
-      "面经": 11,
+      "面经": 17,
       "简历": 1
     },
     "job_tracks": {
-      "后端开发": 9,
+      "后端开发": 15,
       "测试开发": 1,
-      "AI应用开发": 7,
+      "AI应用开发": 9,
       "算法": 2,
-      "前端开发": 3
+      "前端开发": 3,
+      "数据": 1,
+      "客户端": 1
     },
     "tech_stack": {
-      "MySQL": 4,
-      "Java": 6,
-      "Redis": 4,
-      "Kafka": 1,
-      "RAG": 4,
-      "Agent": 7,
+      "MySQL": 6,
+      "Java": 9,
+      "Redis": 5,
+      "Kafka": 2,
+      "RAG": 5,
+      "Agent": 9,
       "React": 5,
       "MCP": 3,
       "Function Calling": 3,
-      "Python": 2,
+      "Python": 3,
       "Rust": 1,
-      "SQL": 2,
-      "LLM": 3,
+      "SQL": 3,
+      "LLM": 4,
       "LangGraph": 3,
-      "Prompt": 2,
+      "Prompt": 3,
       "RPC": 1,
-      "幂等": 2,
-      "限流": 2,
+      "幂等": 4,
+      "限流": 3,
       "JavaScript": 1,
       "TypeScript": 1,
       "Vite": 1,
       "Node.js": 2,
-      "Docker": 1,
-      "Git": 2,
+      "Docker": 2,
+      "Git": 3,
       "TensorFlow": 1,
       "LangChain": 3,
       "SSE": 2,
       "WebSocket": 2,
       "向量检索": 1,
       "PyTorch": 1,
+      "Spark": 1,
       "Vue": 2,
-      "Vue3": 2
+      "Vue3": 2,
+      "Spring": 1,
+      "Spring Boot": 1,
+      "C++": 2,
+      "Android": 1
     },
     "companies": {
       "字节跳动": 6,
       "腾讯": 2,
-      "美团": 2,
+      "美团": 3,
       "百度": 3,
       "滴滴": 1,
       "哔哩哔哩": 1,
       "TikTok": 1,
       "京东": 1,
-      "vivo": 1
+      "vivo": 1,
+      "华为": 1
     },
     "seasons": {
       "暑期实习": 2,
-      "秋招": 1,
-      "春招": 3,
-      "转正": 2,
-      "日常实习": 1,
-      "校招": 1
+      "秋招": 2,
+      "春招": 4,
+      "转正": 3,
+      "日常实习": 2,
+      "校招": 2
     },
     "needs_ocr": 0,
     "recent_imports": [
+      {
+        "source": "nowcoder",
+        "total": 6,
+        "inserted": 6,
+        "duplicates": 0,
+        "created_at": "2026-12-27T10:35:36"
+      },
       {
         "source": "nowcoder",
         "total": 3,
@@ -95,27 +110,35 @@
   },
   "top_tech_stack": [
     [
-      "Agent",
-      7
+      "Java",
+      9
     ],
     [
-      "Java",
+      "Agent",
+      9
+    ],
+    [
+      "MySQL",
       6
+    ],
+    [
+      "Redis",
+      5
+    ],
+    [
+      "RAG",
+      5
     ],
     [
       "React",
       5
     ],
     [
-      "MySQL",
+      "LLM",
       4
     ],
     [
-      "Redis",
-      4
-    ],
-    [
-      "RAG",
+      "幂等",
       4
     ],
     [
@@ -127,7 +150,11 @@
       3
     ],
     [
-      "LLM",
+      "Python",
+      3
+    ],
+    [
+      "SQL",
       3
     ],
     [
@@ -135,27 +162,23 @@
       3
     ],
     [
+      "Prompt",
+      3
+    ],
+    [
+      "限流",
+      3
+    ],
+    [
+      "Git",
+      3
+    ],
+    [
       "LangChain",
       3
     ],
     [
-      "Python",
-      2
-    ],
-    [
-      "SQL",
-      2
-    ],
-    [
-      "Prompt",
-      2
-    ],
-    [
-      "幂等",
-      2
-    ],
-    [
-      "限流",
+      "Kafka",
       2
     ],
     [
@@ -163,15 +186,7 @@
       2
     ],
     [
-      "Git",
-      2
-    ],
-    [
-      "SSE",
-      2
-    ],
-    [
-      "WebSocket",
+      "Docker",
       2
     ]
   ],
@@ -181,15 +196,15 @@
       6
     ],
     [
+      "美团",
+      3
+    ],
+    [
       "百度",
       3
     ],
     [
       "腾讯",
-      2
-    ],
-    [
-      "美团",
       2
     ],
     [
@@ -210,6 +225,10 @@
     ],
     [
       "vivo",
+      1
+    ],
+    [
+      "华为",
       1
     ]
   ]

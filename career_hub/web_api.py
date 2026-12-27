@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,6 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .classifier import season_group
 from .diagnostician import diagnose
 from .pipeline import run_export, run_import, run_nowcoder
 from .resume_store import ResumeStore
@@ -91,7 +93,10 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
 
     @app.get("/api/stats")
     def stats() -> dict[str, Any]:
-        return store.stats()
+        data = store.stats()
+        data["season_groups"] = dict(Counter(season_group(p.seasons) for p in store.load_posts()))
+        data["favorites"] = len(store.favorites())
+        return data
 
     @app.get("/api/posts")
     def list_posts(
@@ -99,11 +104,14 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         track: str = "",
         tech: str = "",
         company: str = "",
+        season: str = "",
+        favorites_only: bool = False,
         q: str = "",
         limit: int = Query(50, ge=1, le=200),
         offset: int = Query(0, ge=0),
     ) -> dict[str, Any]:
         posts = store.load_posts()
+        favs = set(store.favorites()) if favorites_only else set()
         q_low = q.strip().lower()
         filtered = []
         for p in posts:
@@ -114,6 +122,10 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             if tech and tech not in p.tech_stack:
                 continue
             if company and company not in p.companies:
+                continue
+            if season and season_group(p.seasons) != season:
+                continue
+            if favorites_only and p.fingerprint not in favs:
                 continue
             if q_low and q_low not in (p.title + p.content).lower():
                 continue
@@ -139,6 +151,20 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.get("/api/snippets")
     def snippets() -> list[dict[str, Any]]:
         return [s.to_dict() for s in store.load_snippets()]
+
+    @app.get("/api/favorites")
+    def get_favorites() -> dict[str, Any]:
+        return {"fingerprints": store.favorites()}
+
+    @app.post("/api/favorites/{fingerprint}")
+    def add_favorite(fingerprint: str) -> dict[str, Any]:
+        if not any(p.fingerprint == fingerprint for p in store.load_posts()):
+            raise HTTPException(404, "帖子不存在")
+        return {"fingerprint": fingerprint, "favorited": True, "added": store.favorite(fingerprint)}
+
+    @app.delete("/api/favorites/{fingerprint}")
+    def remove_favorite(fingerprint: str) -> dict[str, Any]:
+        return {"fingerprint": fingerprint, "favorited": False, "removed": store.unfavorite(fingerprint)}
 
     @app.post("/api/import")
     def import_files(req: ImportRequest) -> dict[str, Any]:

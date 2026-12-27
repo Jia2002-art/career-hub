@@ -20,7 +20,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   stats: () => request<Stats>('/api/stats'),
-  posts: (params: Record<string, string | number>) => {
+  posts: (params: Record<string, string | number | boolean>) => {
     const qs = new URLSearchParams()
     Object.entries(params).forEach(([k, v]) => {
       if (v !== '' && v !== undefined && v !== null) qs.set(k, String(v))
@@ -30,6 +30,11 @@ export const api = {
   postDetail: (fingerprint: string) =>
     request<Post>(`/api/posts/${encodeURIComponent(fingerprint)}`),
   snippets: () => request<Snippet[]>('/api/snippets'),
+  favorites: () => request<{ fingerprints: string[] }>('/api/favorites'),
+  addFavorite: (fp: string) =>
+    request<{ favorited: boolean }>(`/api/favorites/${encodeURIComponent(fp)}`, { method: 'POST' }),
+  removeFavorite: (fp: string) =>
+    request<{ favorited: boolean }>(`/api/favorites/${encodeURIComponent(fp)}`, { method: 'DELETE' }),
   nowcoder: (body: {
     query: string
     pages: number

@@ -100,6 +100,21 @@ SEASON_PATTERNS: list[str] = [
     r"暑期实习", r"日常实习", r"秋招", r"春招", r"提前批", r"转正", r"校招",
 ]
 
+# 招聘季归组：把细标签收敛到「实习 / 秋招 / 春招」三个用户视角的桶
+SEASON_GROUP_ORDER = ("实习", "秋招", "春招")
+
+
+def season_group(seasons: list[str]) -> str:
+    """按优先级把细粒度 seasons 归到实习 / 秋招 / 春招，未命中则「未标注」。"""
+    text = " ".join(seasons or [])
+    if "春招" in text:
+        return "春招"
+    if any(k in text for k in ("秋招", "提前批", "校招")):
+        return "秋招"
+    if any(k in text for k in ("暑期实习", "日常实习", "实习", "转正")):
+        return "实习"
+    return "未标注"
+
 OCR_HINTS = ["见图", "看图", "图片", "附图", "图里", "左图", "右图", "截图", "p1", "p2", "P1", "P2", "整理成图"]
 AD_HINTS = ["加群", "私信领取", "资料包", "公众号", "付费", "报名联系", "+vx", "加V"]
 

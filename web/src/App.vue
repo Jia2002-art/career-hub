@@ -11,7 +11,7 @@ type Tab = 'posts' | 'stats' | 'resumes' | 'diagnose'
 const tab = ref<Tab>('posts')
 const stats = ref<Stats>({
   posts: 0, snippets: 0, content_type: {}, job_tracks: {}, tech_stack: {},
-  companies: {}, seasons: {}, needs_ocr: 0, recent_imports: [],
+  companies: {}, seasons: {}, season_groups: {}, favorites: 0, needs_ocr: 0, recent_imports: [],
 })
 const toastMsg = ref('')
 const toastErr = ref(false)

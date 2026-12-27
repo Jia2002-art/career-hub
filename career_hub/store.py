@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS imports (
     duplicates INTEGER,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS favorites (
+    fingerprint TEXT PRIMARY KEY,
+    created_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_posts_type ON posts(content_type);
 CREATE INDEX IF NOT EXISTS idx_snippets_kind ON snippets(kind);
 """
@@ -166,6 +170,33 @@ class Store:
             "recent_imports": [dict(r) for r in imports],
         }
 
+    def favorite(self, fingerprint: str) -> bool:
+        """收藏一篇帖子，幂等；返回是否首次收藏。"""
+        with self._connection() as conn:
+            existed = conn.execute(
+                "SELECT 1 FROM favorites WHERE fingerprint = ?", (fingerprint,)
+            ).fetchone()
+            if existed:
+                return False
+            conn.execute(
+                "INSERT INTO favorites (fingerprint, created_at) VALUES (?, ?)",
+                (fingerprint, datetime.now().isoformat(timespec="seconds")),
+            )
+            return True
+
+    def unfavorite(self, fingerprint: str) -> bool:
+        """取消收藏，幂等；返回是否实际删除。"""
+        with self._connection() as conn:
+            cur = conn.execute("DELETE FROM favorites WHERE fingerprint = ?", (fingerprint,))
+            return cur.rowcount > 0
+
+    def favorites(self) -> list[str]:
+        with self._connection() as conn:
+            rows = conn.execute("SELECT fingerprint FROM favorites ORDER BY created_at DESC").fetchall()
+        return [r["fingerprint"] for r in rows]
+
     def clear_all(self) -> None:
         with self._connection() as conn:
-            conn.executescript("DELETE FROM posts; DELETE FROM snippets; DELETE FROM imports;")
+            conn.executescript(
+                "DELETE FROM posts; DELETE FROM snippets; DELETE FROM imports; DELETE FROM favorites;"
+            )
