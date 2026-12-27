@@ -1,38 +1,40 @@
 {
-  "generated_at": "2026-12-27T11:07:12",
+  "generated_at": "2026-12-27T20:36:03",
   "statistical_note": "content_type 为单标签，各类型之和 = 帖子总数；job_tracks / tech_stack / companies / seasons 为多标签，按含该标签的帖子数统计，可重叠。",
   "stats": {
-    "posts": 18,
-    "snippets": 3,
+    "posts": 30,
+    "snippets": 4,
     "content_type": {
-      "面经": 17,
-      "简历": 1
+      "面经": 21,
+      "简历": 7,
+      "秋招流程": 2
     },
     "job_tracks": {
-      "后端开发": 15,
+      "后端开发": 19,
       "测试开发": 1,
-      "AI应用开发": 9,
+      "AI应用开发": 15,
       "算法": 2,
-      "前端开发": 3,
+      "前端开发": 5,
       "数据": 1,
+      "未分类": 3,
       "客户端": 1
     },
     "tech_stack": {
       "MySQL": 6,
-      "Java": 9,
+      "Java": 11,
       "Redis": 5,
       "Kafka": 2,
-      "RAG": 5,
-      "Agent": 9,
+      "RAG": 7,
+      "Agent": 13,
       "React": 5,
-      "MCP": 3,
-      "Function Calling": 3,
+      "MCP": 4,
+      "Function Calling": 4,
       "Python": 3,
       "Rust": 1,
       "SQL": 3,
-      "LLM": 4,
-      "LangGraph": 3,
-      "Prompt": 3,
+      "LLM": 5,
+      "LangGraph": 4,
+      "Prompt": 4,
       "RPC": 1,
       "幂等": 4,
       "限流": 3,
@@ -41,24 +43,25 @@
       "Vite": 1,
       "Node.js": 2,
       "Docker": 2,
-      "Git": 3,
+      "Git": 4,
       "TensorFlow": 1,
-      "LangChain": 3,
+      "LangChain": 5,
       "SSE": 2,
       "WebSocket": 2,
-      "向量检索": 1,
+      "向量检索": 2,
       "PyTorch": 1,
       "Spark": 1,
       "Vue": 2,
       "Vue3": 2,
       "Spring": 1,
       "Spring Boot": 1,
-      "C++": 2,
+      "C++": 3,
+      "状态机": 1,
       "Android": 1
     },
     "companies": {
       "字节跳动": 6,
-      "腾讯": 2,
+      "腾讯": 3,
       "美团": 3,
       "百度": 3,
       "滴滴": 1,
@@ -66,18 +69,38 @@
       "TikTok": 1,
       "京东": 1,
       "vivo": 1,
-      "华为": 1
+      "网易": 1,
+      "米哈游": 1,
+      "华为": 1,
+      "小红书": 1
     },
     "seasons": {
-      "暑期实习": 2,
-      "秋招": 2,
+      "暑期实习": 3,
+      "秋招": 4,
       "春招": 4,
-      "转正": 3,
+      "转正": 4,
       "日常实习": 2,
-      "校招": 2
+      "校招": 2,
+      "提前批": 1
     },
-    "needs_ocr": 0,
+    "needs_ocr": 5,
+    "with_ocr": 6,
+    "ocr_images": 8,
     "recent_imports": [
+      {
+        "source": "nowcoder",
+        "total": 6,
+        "inserted": 6,
+        "duplicates": 0,
+        "created_at": "2026-12-27T12:05:55"
+      },
+      {
+        "source": "nowcoder",
+        "total": 6,
+        "inserted": 6,
+        "duplicates": 0,
+        "created_at": "2026-12-27T12:02:10"
+      },
       {
         "source": "nowcoder",
         "total": 6,
@@ -110,12 +133,16 @@
   },
   "top_tech_stack": [
     [
-      "Java",
-      9
+      "Agent",
+      13
     ],
     [
-      "Agent",
-      9
+      "Java",
+      11
+    ],
+    [
+      "RAG",
+      7
     ],
     [
       "MySQL",
@@ -126,15 +153,31 @@
       5
     ],
     [
-      "RAG",
-      5
-    ],
-    [
       "React",
       5
     ],
     [
       "LLM",
+      5
+    ],
+    [
+      "LangChain",
+      5
+    ],
+    [
+      "MCP",
+      4
+    ],
+    [
+      "Function Calling",
+      4
+    ],
+    [
+      "LangGraph",
+      4
+    ],
+    [
+      "Prompt",
       4
     ],
     [
@@ -142,12 +185,8 @@
       4
     ],
     [
-      "MCP",
-      3
-    ],
-    [
-      "Function Calling",
-      3
+      "Git",
+      4
     ],
     [
       "Python",
@@ -158,23 +197,11 @@
       3
     ],
     [
-      "LangGraph",
-      3
-    ],
-    [
-      "Prompt",
-      3
-    ],
-    [
       "限流",
       3
     ],
     [
-      "Git",
-      3
-    ],
-    [
-      "LangChain",
+      "C++",
       3
     ],
     [
@@ -184,10 +211,6 @@
     [
       "Node.js",
       2
-    ],
-    [
-      "Docker",
-      2
     ]
   ],
   "top_companies": [
@@ -196,16 +219,16 @@
       6
     ],
     [
+      "腾讯",
+      3
+    ],
+    [
       "美团",
       3
     ],
     [
       "百度",
       3
-    ],
-    [
-      "腾讯",
-      2
     ],
     [
       "滴滴",
@@ -228,7 +251,19 @@
       1
     ],
     [
+      "网易",
+      1
+    ],
+    [
+      "米哈游",
+      1
+    ],
+    [
       "华为",
+      1
+    ],
+    [
+      "小红书",
       1
     ]
   ]

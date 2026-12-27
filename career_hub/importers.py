@@ -181,7 +181,7 @@ def import_markdown(path: Path) -> list[Post]:
             first = plines[0].strip()
             title = (first[3:] if first.startswith("## ") else first.lstrip("#")).strip()[:80]
             body = "\n".join(plines[1:]).strip()
-            post = Post(title=title, content=body, source_file=path.name)
+            post = Post(title=title, content=body, content_format="markdown", source_file=path.name)
             _extract_meta_from_text(body, post)
             post.fingerprint = make_fingerprint(post)
             posts.append(post)

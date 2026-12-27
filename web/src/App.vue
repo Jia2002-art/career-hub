@@ -1,20 +1,50 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import type { Stats } from './types'
+import HubIcon from './components/HubIcon.vue'
 import PostsView from './components/PostsView.vue'
+import ProfileView from './components/ProfileView.vue'
 import StatsView from './components/StatsView.vue'
 import ResumesView from './components/ResumesView.vue'
 import GenerateView from './components/GenerateView.vue'
 import DiagnoseView from './components/DiagnoseView.vue'
+import ApplicationsView from './components/ApplicationsView.vue'
 
-type Tab = 'posts' | 'stats' | 'resumes' | 'generate' | 'diagnose'
-const TABS = ['posts', 'stats', 'resumes', 'generate', 'diagnose']
+const navigation = [
+  { title: '求职素材', links: [
+    { id: 'posts', label: '帖子库' },
+    { id: 'profile', label: '我的画像' },
+    { id: 'stats', label: '分类统计' },
+  ] },
+  { title: '简历工作台', links: [
+    { id: 'resumes', label: '简历版本' },
+    { id: 'generate', label: '按风格生成' },
+    { id: 'diagnose', label: '简历诊断' },
+  ] },
+  { title: '求职进度', links: [{ id: 'apps', label: '投递追踪' }] },
+] as const
+
+type Tab = typeof navigation[number]['links'][number]['id']
+const menuOpen = ref(false)
 function initialTab(): Tab {
   const q = new URLSearchParams(window.location.search).get('tab') || ''
-  return (TABS.includes(q) ? q : 'posts') as Tab
+  for (const group of navigation) {
+    const match = group.links.find(link => link.id === q)
+    if (match) return match.id
+  }
+  return 'posts'
 }
 const tab = ref<Tab>(initialTab())
+// 当前页签同步到地址栏（?tab=xxx），刷新/复制链接都能回到同一页
+watch(tab, (t) => {
+  menuOpen.value = false
+  window.scrollTo(0, 0)
+  const url = new URL(window.location.href)
+  if (t === 'posts') url.searchParams.delete('tab')
+  else url.searchParams.set('tab', t)
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+})
 const stats = ref<Stats>({
   posts: 0, snippets: 0, content_type: {}, job_tracks: {}, tech_stack: {},
   companies: {}, seasons: {}, season_groups: {}, favorites: 0, with_images: 0, needs_ocr: 0, recent_imports: [],
@@ -48,36 +78,55 @@ function goDiagnose(resumeId: string, version: number) {
   tab.value = 'diagnose'
 }
 
-onMounted(refreshStats)
+function onPopState() {
+  tab.value = initialTab()
+}
+onMounted(() => {
+  refreshStats()
+  window.addEventListener('popstate', onPopState)
+})
+onUnmounted(() => window.removeEventListener('popstate', onPopState))
 </script>
 
 <template>
   <div class="layout">
-    <aside class="sidebar">
+    <aside class="sidebar" @keydown.esc="menuOpen = false">
       <div class="brand">
-        <h1>career-hub</h1>
-        <span>实习 / 秋招素材与简历工作台</span>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>Career Hub</h1>
+        <button class="menu-toggle" aria-controls="navigation" :aria-expanded="menuOpen"
+                :aria-label="menuOpen ? '关闭导航' : '打开导航'" @click="menuOpen = !menuOpen">
+          <HubIcon :name="menuOpen ? 'close' : 'menu'" />
+        </button>
       </div>
-      <button class="nav-btn" :class="{ active: tab === 'posts' }" @click="tab = 'posts'">帖子库</button>
-      <button class="nav-btn" :class="{ active: tab === 'stats' }" @click="tab = 'stats'">分类统计</button>
-      <button class="nav-btn" :class="{ active: tab === 'resumes' }" @click="tab = 'resumes'">简历版本</button>
-      <button class="nav-btn" :class="{ active: tab === 'generate' }" @click="tab = 'generate'">按风格生成</button>
-      <button class="nav-btn" :class="{ active: tab === 'diagnose' }" @click="tab = 'diagnose'">简历诊断</button>
+      <nav id="navigation" :class="{ open: menuOpen }" aria-label="主要导航">
+        <section v-for="group in navigation" :key="group.title">
+          <h2>{{ group.title }}</h2>
+          <button v-for="link in group.links" :key="link.id" class="nav-btn"
+                  :aria-current="tab === link.id ? 'page' : undefined" @click="tab = link.id; menuOpen = false">
+            <HubIcon :name="link.id" />{{ link.label }}
+          </button>
+        </section>
+      </nav>
       <div class="sidebar-foot">
-        <div>库存 {{ stats.posts }} 篇 · {{ stats.snippets }} 条片段</div>
-        <div style="margin-top:4px">仅本机使用 · 公开内容整理</div>
+        <HubIcon name="folder" />
+        <div><strong>本地素材库</strong><br />{{ stats.posts }} 篇帖子 · {{ stats.snippets }} 条片段</div>
       </div>
     </aside>
+    <button v-if="menuOpen" class="nav-backdrop" aria-label="关闭导航" @click="menuOpen = false"></button>
 
     <main class="main">
-      <PostsView v-if="tab === 'posts'" :stats="stats" @refresh="refreshStats" @toast="showToast" />
+      <PostsView v-if="tab === 'posts'" :stats="stats" @refresh="refreshStats" @toast="showToast"
+                 @go-profile="tab = 'profile'" />
+      <ProfileView v-else-if="tab === 'profile'" @toast="showToast" />
       <StatsView v-else-if="tab === 'stats'" :stats="stats" />
       <ResumesView v-else-if="tab === 'resumes'" @toast="showToast" @diagnose="goDiagnose" />
       <GenerateView v-else-if="tab === 'generate'" @toast="showToast" />
-      <DiagnoseView v-else :preset-resume-id="presetResumeId" :preset-version="presetVersion"
+      <DiagnoseView v-else-if="tab === 'diagnose'" :preset-resume-id="presetResumeId" :preset-version="presetVersion"
                     @toast="showToast" />
+      <ApplicationsView v-else @toast="showToast" />
     </main>
 
-    <div v-if="toastMsg" class="toast" :class="{ error: toastErr }">{{ toastMsg }}</div>
+    <div v-if="toastMsg" role="status" class="toast" :class="{ error: toastErr }">{{ toastMsg }}</div>
   </div>
 </template>

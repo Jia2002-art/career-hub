@@ -13,7 +13,7 @@
 
 ```bash
 cd career-hub
-pip install -r requirements.txt         # 仅 Web 模式需要 fastapi / uvicorn
+pip install -r requirements.txt         # Web 模式需要 fastapi / uvicorn；上传简历 PDF 需要 pymupdf
 python run.py web                       # 启动本地 Web 界面 http://127.0.0.1:8000
 python run.py mcp                       # 启动 MCP stdio 工具层（供 Agent 调用，零依赖）
 python run.py nowcoder                  # 牛客匿名采面经（小批量：8 篇详情 / 16 次请求封顶 / 间隔 2s）
@@ -21,11 +21,17 @@ python run.py nowcoder --query "字节 后端 面经" --max-details 6 --delay 2.
 python run.py nowcoder --query "简历 项目经历" --no-tag --max-requests 5  # 不限定「面经」标签
 python run.py import path/to/posts.json # 导入小红书等外部文本（文件或目录均可）
 python run.py refresh-images            # 为库内「有图但缺链接」的帖子补原图直链（低频）
+python run.py refresh-content           # 把旧帖重抓富文本并转 Markdown（保留表格 / 代码块 / 图片位置）
+python run.py ocr --type 简历 --limit 10 # 对带图帖子做离线看图摘录（OCR，见下文「图片文字摘录」）
 python run.py styles                    # 列出简历风格档案
 python run.py build-resume draft.md --style backend-impact --role "后端开发"   # 按风格生成 Markdown
 python run.py reclassify                # 调完词典后离线重分类，不请求平台
 python run.py sample                    # 用样例数据跑通全链路
 python run.py stats                     # 查看分类统计
+python run.py profile                   # 查看用户画像与命中的帖子
+python run.py apps                      # 投递概览：漏斗 / 各版本初筛通过率 / 调整建议
+python run.py capture                   # 立即截屏识别，生成一条待确认投递草稿
+python run.py hotkey                    # 全局快捷键 Ctrl+Alt+J 截屏识别（需先启动 Web 服务）
 python run.py export                    # 仅重新导出素材库
 python run.py clear --yes               # 清空本地库
 ```
@@ -58,6 +64,7 @@ python run.py clear --yes               # 清空本地库
 - **增量策略**：以 `nc:{kind}:{key}` 作为 `note_id`，已入库的帖子自动跳过，重复运行不会重复请求详情。
 - **默认关键词**：`后端 面经`、`AI应用 面经`、`暑期实习 面经`，可用 `--query` 覆盖；默认限定「面经」标签（id=818），加 `--no-tag` 可搜简历/项目类帖子。
 - **原始数据**：每轮落盘到 `data/raw/nowcoder_*.json`，便于溯源与离线重放；详情接口失败时回退到搜索摘要并打质量标记。
+- **富文本保留为 Markdown**：讨论帖详情接口返回的是富文本 HTML（标题、表格、`<pre>` 代码块、内嵌图片、引用、列表）。采集时用 `career_hub/richtext.py` 的 `html_to_markdown` 转成 Markdown 入库（`Post.content_format = "markdown"`），不再拍平成纯文本；动态帖为纯文本，图片按顺序补在正文末尾。旧库里的纯文本讨论帖用 `python run.py refresh-content` 回填（低频、限预算、命中限流即停）。
 - **合规边界**：仅访问公开内容、仅个人学习整理，不商用、不高频请求。
 
 ## 分类体系与统计口径
@@ -76,24 +83,148 @@ python run.py clear --yes               # 清空本地库
 **已支持原图直链（只存链接，不转存文件）**：
 
 - 牛客动态帖从 `imgMoment[].src`、讨论帖从富文本 `<img src>` / `contentImageUrls` 提取；导入的 JSON / HTML / Markdown 图片链接同样解析入库（`Post.images`）。
-- 卡片以首图做封面并显示图片数，详情弹窗内嵌全部缩略图，点击可打开原图。
+- 卡片以首图做封面并显示图片数，详情正文里的图片按原比例完整显示；点击任意图片在**站内看图浮层**查看大图（点图/滚轮/± 按钮放大 100%–400%，放大后拖动平移，← → 切换，Esc 复位/关闭）。
 - 旧库升级自动补 `images` 列；对已标记 `image_count > 0` 但缺链接的帖子，用 `python run.py refresh-images` 或 Web「补原图链接」按钮增量补齐（最多 5 篇 / 8 次请求 / 间隔 2s，命中限流即停）。
 - 合规边界不变：不下载、不转存平台图片，仅在本机展示原图链接；引用请注明原作者与原文链接。
+
+## 帖子正文的 Markdown 展示
+
+`career_hub/richtext.py` 负责「富文本 HTML → Markdown → 安全 HTML」三段：
+
+- **入库**：牛客讨论帖的富文本 `<h1>-<h6>` / `<p>` / `<blockquote>` / `<ul><ol>` / `<table>` / `<pre><code>` / `<img>` / `<a>` 转成 GFM Markdown；表格转成管道表（单元格里的 `|` 会转义；**原表没有表头时用空表头占位，不把第一行数据误当表头**）；代码块保留围栏与语言标记；牛客跳转外链解包成真实地址；`<script>/<style>` 等直接丢弃。文案里 `.md` 导入的帖子本来就带 Markdown（`content_format=markdown`）。
+- **展示**：详情接口 `GET /api/posts/{fingerprint}` 额外返回 `content_html` 与 `content_markdown`，前端 `v-html` 渲染在 `.article.md` 里：标题分级、表格带边框且外层可横向滚动、代码块等宽字体不折行、引用块、行内代码、外链新窗口打开；图片按原比例完整显示（不再裁成 132px 缩略图），点击正文图片直接打开站内大图浮层并可左右切换。纯文本帖子（动态帖）走 `nl2br`，保留原有换行。
+- **安全**：渲染结果经 `bleach` 白名单清洗（标签 / 属性 / 协议），`javascript:` 等链接与脚本会被剔除。
+- **口径**：`/api/posts` 的 `content_preview` 用 `strip_markdown` 去掉语法并压成单行，卡片上不会再出现 `###`、`| --- |`、`![..]`。
+- **图片一致**：`sync_image_markdown` 保证 `images` 列表与正文图片互相补齐（正文引用的图进列表，列表里缺的图补到文末），所以详情里所有图片都能点开大图，OCR 摘录也按同一顺序。
+- **回填**：`python run.py refresh-content [--max-posts 30] [--delay 2.0] [--max-requests 40]` 只处理 `source_file=nowcoder`、`nc:discuss` 开头且还不是 Markdown 的帖子；转完会重跑分类与片段抽取并重新导出。
+
+## 图片文字摘录（离线 OCR）
+
+简历/求助类帖子常是「正文一句话 + 简历截图」。在详情弹窗点「识图摘录」，把图里的文字识别出来（RapidOCR + ONNXRuntime，CPU 本地，不上传图片），结果写入本地 `post_ocr` 表并按图片顺序展示在详情里。
+
+- 依赖装在项目内 `.pydeps/`（体积大，不入 git），不动 conda 环境：
+  `python -m pip install --no-deps --target .pydeps rapidocr_onnxruntime shapely pyclipper`
+- CLI：`python run.py ocr --type 简历 --limit 10`（按「简历优先」顺序，默认每帖最多 4 张图）；`--fingerprint` 指定单篇；`--force` 重新识别。
+- 接口：`POST /api/posts/{fingerprint}/ocr`（单篇同步，单图约 5–10 秒）；`GET /api/posts/{fingerprint}` 的返回里带 `ocr` 列表；`/api/stats` 增加 `with_ocr` / `ocr_images`。
+- 实测：1440×2244 简历截图约 50 行、置信度 0.9+；240×240 的牛客表情图返回空文本属正常。下载过的图片缓存在 `data/ocr_cache/`（可随时删）。
+- 边界：OCR 只做原文摘录，不改写、不编造；摘录文本暂不自动进 `snippets`，需人工挑选或用规则再抽。
 
 ## 本地 Web 界面与版本管理
 
 `python run.py web` 启动 FastAPI 服务（仅监听 127.0.0.1:8000），前端为 `web/` 下的 Vue3 + TypeScript + Vite，构建产物由 FastAPI 直接托管。开发调试可另起 `cd web && npm run dev`（5173 代理到 8000）。
 
-五个页面：
-1. **帖子库**：小红书风格多列笔记卡片流；按内容类型 / 招聘季（实习 / 秋招 / 春招 / 未标注）/ 技术栈 / 公司 / 关键词 / 我的收藏筛选，每类使用固定语义色（筛选栏、角标、详情三处一致）；有图帖子用首图做封面，无图帖子用文字封面；右下角为个人收藏按钮（♡/♥，落库到 `favorites` 表、与平台点赞数无关）；点击卡片看完整正文与全部原图缩略图，内置小批量采集、本地文件导入与低频「补原图链接」入口（Web 侧强制间隔 ≥ 2s、详情 ≤ 10 篇、总请求 ≤ 16 次）。
-2. **分类统计**：多维度分布、导入记录与简历表达参考片段。
-3. **简历版本**：`career_hub/resume_store.py` 用 `resumes` + `resume_versions` 两张表管理。**版本只增不改**：保存即生成新版本，回滚也会新建一版（不删历史），支持载入历史版本编辑与行级 diff 对比。
-4. **按风格生成**：`career_hub/resume_builder.py`，选风格 → 生成 Markdown → 对照逐条改写与待补清单 → 复制 / 下载 / 存为新版本。
-5. **简历诊断**：`career_hub/diagnostician.py`，规则引擎 + 素材库范例检索。
+七个页面：
+1. **帖子库**：小红书风格多列笔记卡片流；按内容类型 / 招聘季（实习 / 秋招 / 春招 / 未标注）/ 技术栈 / 公司 / 关键词 / 我的收藏筛选，每类使用固定语义色（筛选栏、角标、详情三处一致）；有图帖子用首图做封面，无图帖子用文字封面；右下角为个人收藏按钮（♡/♥，落库到 `favorites` 表、与平台点赞数无关）；点击卡片看 Markdown 渲染的完整正文（表格可横向滚动、代码块等宽字体、图片按原比例内嵌并点击看大图），内置小批量采集、本地文件导入与低频「补原图链接」入口（Web 侧强制间隔 ≥ 2s、详情 ≤ 10 篇、总请求 ≤ 16 次）。设了用户画像后，卡片会多一个「✦ 匹配 N%」徽章并高亮命中的标签，顶部画像条可「只看命中」（不改排序）。
+2. **我的画像**：手动勾选目标岗位 / 技术栈 / 目标公司 / 招聘季 / 内容类型 / 关键词，或采纳从收藏聚合出的建议；保存后帖子库立即出现匹配标记（规则与权重见下文「用户画像与帖子匹配」）。
+3. **分类统计**：多维度分布、导入记录与简历表达参考片段。
+4. **简历版本**：`career_hub/resume_store.py` 用 `resumes` + `resume_versions` 两张表管理。**版本只增不改**：保存即生成新版本，回滚也会新建一版（不删历史），支持载入历史版本编辑与行级 diff 对比。支持**上传 PDF**（`career_hub/resume_pdf.py`）：用 PyMuPDF 提取文字层写进正文，可直接诊断 / 对比 / 按风格生成；没有文字层的扫描件自动回退离线 OCR（前 3 页）。原件存 `data/resume_files/`（不入库），版本历史可「查看原件」（站内浮层，Chrome 内置 PDF 阅读器）/ 下载；回滚到带原件的版本会把 PDF 一并带过来；同一份 PDF 重复上传返回 409 不重复建版。上传方式：页面按钮 / 拖到编辑卡片，或见下方接口。
+5. **按风格生成**：`career_hub/resume_builder.py`，选风格 → 生成 Markdown → 对照逐条改写与待补清单 → 复制 / 下载 / 存为新版本。
+6. **简历诊断**：`career_hub/diagnostician.py`，规则引擎 + 素材库范例检索。
+7. **投递追踪**：`career_hub/applications.py`，记录每一笔投递与 7 个阶段里程碑，统计漏斗、每个简历版本的初筛通过率，并给出规则化调整建议；支持截屏识别 / 全局快捷键生成草稿、CSV 导入导出（详见下文「投递追踪与截屏识别」）。
 
-页面支持 `?tab=` 直达：`posts` / `stats` / `resumes` / `generate` / `diagnose`，例如 `http://127.0.0.1:8000/?tab=generate`。
+页面支持 `?tab=` 直达：`posts` / `profile` / `stats` / `resumes` / `generate` / `diagnose` / `apps`，例如 `http://127.0.0.1:8000/?tab=apps`。左侧切换页签时地址栏会同步（`history.replaceState`），刷新后停留在当前页；回到「帖子库」时不带 `tab` 参数。
 
 **版本管理覆盖两层**：项目代码已 `git init` 并分阶段提交；简历内容在应用层有独立版本表。数据库文件、原始采集产物与前端构建产物在 `.gitignore` 中排除，不进 Git。
+
+**简历 PDF 上传接口**（不依赖 python-multipart：请求体直接是 PDF 字节，`Content-Type: application/pdf`，文件名等走查询参数）：
+- `POST /api/resumes/upload?filename=xxx.pdf&title=&target_role=&note=` → 201 `{resume, extracted}`，新建简历并写入 v1；
+- `POST /api/resumes/{id}/versions/pdf?filename=xxx.pdf&note=` → 201 同上，存为该简历的新版本（同一 sha256 已在该简历任一版本 → 409）；
+- `GET /api/resumes/{id}/versions/{v}/file` → PDF 原件（`inline`；加 `?download=1` 变 `attachment`，无原件 404）。
+
+`extracted` 含 `{filename, pages, chars, ocr_used, ocr_pages, size, elapsed}`；单文件 ≤ 15 MB、≤ 30 页文字层，加密 PDF / 非 PDF / 识别不出文字返回 400。旧库启动时自动 `ALTER TABLE` 补列，历史版本不受影响。
+
+## 投递追踪与截屏识别（秋招全流程记录）
+
+`career_hub/applications.py` + `career_hub/screen_capture.py` + `career_hub/hotkey.py` + `career_hub/toast.py`，数据存在 `data/resumes.db` 的 `applications` / `application_events` 两张表（与简历库同文件，方便按版本统计）。
+
+### 阶段模型（固定 7 个里程碑）
+
+`投递 → 初筛通过 → 笔试 → 一面 → 二面 → 终面/HR面 → Offer`
+
+- 每次推进记一条 `passed` 事件（带日期），挂了记一条 `failed` 事件（发生在当前待评的下一阶段）；事件只增不删，历史可追溯。
+- 允许跳级（免笔试直接一面、直接拿 Offer），漏斗按「最高到达阶段」折算，所以跳级者会同时计入前面的阶段。
+- 结果状态：`进行中 / 已拿 Offer / 未通过 / 已放弃`；取消「未通过」会清掉 failed 事件；停滞超 14 天（进行中且未到 Offer）会被标出。
+- **投递绑定简历版本**：记录保存的是（`resume_id`, `resume_version`）快照，简历之后继续升版不影响历史统计；不指定版本时取该简历当前版本；解绑简历则版本也清空。
+- 截屏识别生成的记录先落为**草稿**（`needs_review=1`），确认前不计入任何统计；同公司+岗位的进行中记录会被提示「可能重复」。
+
+### 统计与调整建议（全部规则化、可解释）
+
+- **漏斗**：各阶段到达数、相对上一阶段转化率、相对投递总数占比；自动找出流失最大的环节（bottleneck）。
+- **按简历版本**：投递数 / 初筛通过数 / 初筛通过率 / 进面数 / Offer 数，并标出是否当前版本与版本备注。
+- **按渠道 / 按月 / 按公司**：同口径的小表。
+- **规则化建议**（每条都带数字依据与可执行动作，最多 6 条）：
+  - `version_gap`：某版本投 ≥3 份且初筛通过率比最佳版本低 ≥25 个百分点（且至少差 2 份未过）→ 建议对比两版 diff / 回诊断；
+  - `no_screening_pass`：绑定版本的投递累计 ≥3 份且初筛通过 0 份 → 问题在简历本身或岗位匹配；
+  - `version_sample`：总投递 ≥5 但各版本都不到 2 份 → 样本不足，先同版本连续投 3–5 份；
+  - `channel_gap`：某渠道投 ≥3 份且通过率比最佳渠道低 ≥30 个百分点 → 调整投递预算；
+  - `bottleneck`：某环节流失 ≥50%（且上游 ≥4 份）→ 按环节给对应动作（初筛→改简历；笔试→刷题；面试→面经/口述口径…）；
+  - `stale`：进行中且超过 14 天无进展 → 提醒跟进或标为结束，避免进行中数字虚高；
+  - `unpinned` / `small_sample` / `empty`：提示补绑版本、样本少等。
+
+### 截屏识别（Web 按钮 + 全局快捷键）
+
+- **Web 按钮「📷 截屏识别」**：点击后 3 秒倒计时（期间切到招聘页面/邮件窗口）→ 服务端用 Pillow `ImageGrab` 抓取**当前前台窗口**区域 → 本地 RapidOCR（离线、不上传）→ 启发式抽取公司/岗位/渠道/投递日期 → 生成草稿排在页面顶部核对。
+- **全局快捷键**：另开终端运行 `python run.py hotkey`（需 Web 服务在跑），在任意招聘页面按 **Ctrl+Alt+J** 即完成同样流程。截屏/识别在后台线程跑，不阻塞后续按键（识别中再按会提示「上一张还在识别中」）；进度与结果由右下角置顶小提示窗反馈（`career_hub/toast.py`：截屏中 → 已截屏识别中 → 结果摘要「已生成投递草稿 / 识别为状态更新」，点击提示窗打开「投递追踪」页），并写一行到 `data/hotkey.log`。页面每 5 秒轮询草稿，出现新草稿会提示。
+- 耗时提示：整屏文字多时 RapidOCR 识别约需半分钟到一分钟（99 行文本实测 45–75 s；小窗口 5–10 s），提示窗会一直停留到出结果或报错。
+- 字段抽取规则（`screen_capture.py`）：公司优先「公司：xxx」标签，其次内置/库内已知公司名命中，再次「xx有限公司/科技/集团/银行…」后缀；岗位优先标签，其次含「实习/工程师/开发…」的短行评分；渠道按 BOSS直聘 / 牛客 / 实习僧 / 内推 / 官网 / 邮件等关键词；日期优先「投递时间」附近，忽略未来日期（截止日期不误判），默认今天。**抽不到就留空让用户补，不硬猜。**
+- 截图缓存在 `data/captures/`（只留最近 20 张，已 gitignore）。
+- 边界：OCR 识别质量取决于截图清晰度，识别结果一律为草稿需人工确认；快捷键仅 Windows。
+
+### 状态更新识别（截图是已有投递的进展，而不是新投递）
+
+招聘邮件/进度页截图往往不是新投递，而是「之前投过的那家状态变了」。`screen_capture.detect_status_signal()` 对 OCR 文本做规则判定，命中则草稿标记 `kind='update'`（带 `signal_action`, `signal_stage`, `signal_label`）：
+
+- **未通过信号**（优先判定）：「未通过 / 很遗憾 / 感谢信 / 不合适 / 不匹配 / 人才库 / 不再推进 / 岗位关闭 / 婉拒…」→ `signal_action='fail'`。
+- **阶段推进信号**（按靠后的阶段优先，避免同时提到多轮时取低阶）：笔试/测评→`written`；一面/面试邀请/安排面试→`interview1`；二面/复试→`interview2`；终面/HR 面→`final`；Offer/录用→`offer`；「通过某轮」按下一阶段计（如「一面通过」→ 二面）。初筛/简历筛选通过→`screening`。
+- 命中后按 公司（允许包含关系）+ 岗位（包含或留空）**匹配已有投递**（进行中优先、最近投递优先），给出建议动作：推进到某阶段 / 标记「下一阶段未通过」；已到达或状态不符会提示原因而不改数据；没匹配到时可「改为新增投递」。
+- 草稿仍不进统计；在顶部「待确认草稿」里可改公司/岗位重新匹配、改动作与目标阶段；点「确认推进 / 确认未通过」才会真正写入一条事件并删除草稿（PATCH `needs_review=false` 或 `POST .../confirm` 皆可）。已处于目标状态时确认只消费草稿、不重复记事件。
+
+### 每条记录的时间线
+
+投递记录列表每行的「进度」列下方有「▾ 时间线（N）」按钮，点开在该行内展开纵向时间线（`ApplicationsView.vue` 的 `timelineOf()`，只读、不改数据）：
+
+- 节点来自 `application_events`（按日期、阶段顺序）：日期 · 阶段名 · 徽标（已投递 / 已通过 / 未通过，事件 note 如「截屏识别：一面」跟在后面）。
+- 容错兜底：没有 `applied` 事件时用投递日期补「投递」节点；`outcome=offer/rejected/withdrawn` 但事件里没有对应节点时补末尾节点（未通过 / 主动放弃 / Offer）。
+- 节点配色：通过绿点、未通过红点、放弃灰点；底部 meta 行给出记录时间、来源（手动记录 / 截屏识别 / CSV 导入）、简历版本、渠道与投递链接。
+- 编辑弹窗里的「阶段记录」仍保留，用于补录跳过的阶段。
+
+### CSV 导入导出
+
+- 导出：`GET /api/applications/export.csv`（UTF-8 带 BOM，Excel 可直接打开），列：`公司,岗位,渠道,投递日期,简历,简历版本,结果状态,阶段记录,备注,链接`；阶段记录为 `stage=result@YYYY-MM-DD; ...`，导入可完整还原事件与结果。
+- 导入：`POST /api/applications/import`（页面「导入 CSV」选文件）；按「公司+岗位+投递日期」去重跳过；简历按标题匹配库内简历，匹配不到会提示并按未绑定处理；无「阶段记录」列时可按「结果状态」重建。
+
+### 接口与命令
+
+- API：`GET /api/applications`（含 drafts）、`GET /api/applications/drafts`、`GET /api/applications/stats`、`GET /api/applications/options`、`POST /api/applications`、`PATCH /api/applications/{id}`、`DELETE /api/applications/{id}`、`POST /api/applications/{id}/advance`（可带 `stage` 跳级、`date`）、`POST /api/applications/{id}/fail`、`POST /api/applications/{id}/confirm`、`POST /api/applications/capture`（可传 `text` 跳过截屏）、`GET /api/applications/export.csv`、`POST /api/applications/import`。
+- CLI：`python run.py apps`（打印漏斗/版本表/建议）、`python run.py capture`（立即截屏生成草稿写入库）、`python run.py hotkey`（全局快捷键）。
+
+
+## 用户画像与帖子匹配
+
+`career_hub/profile.py`：在「我的画像」页手动勾选求职偏好，或采纳从收藏聚合出的建议；保存后写入 `career_hub.db` 的 `profile` 表（单行 JSON，清空帖子库不会清掉画像）。
+
+画像字段：`target_roles`（目标岗位，对应帖子 `job_tracks`）、`tech_stack`、`companies`、`seasons`（春招 / 秋招 / 实习，与 `season_group` 同口径，输入「暑期实习 / 校招」等会自动归一）、`content_types`、`keywords`（自由词，匹配标题 + 正文，大小写不敏感）。
+
+匹配按规则打分（可解释，不调模型），同类命中封顶：
+
+| 命中项 | 权重 | 上限 |
+|---|---|---|
+| 目标岗位 | +4 / 个 | 2 个 |
+| 技术栈 | +2 / 项 | 3 项 |
+| 目标公司 | +2 / 家 | 2 家 |
+| 招聘季 | +2 | 1 |
+| 内容类型 | +1 | 1 |
+| 关键词 | +1 / 个 | 3 个 |
+
+加权分 ÷ 12 折算为匹配度（封顶 100%）：≥66% 强、≥33% 中、其余弱。**只做标记与高亮，不改变帖子原有顺序**（库内仍按点赞数 + 标题排）。
+
+展示：帖子卡片显示「✦ 匹配 N%」徽章 + 前 3 个命中标签，命中的标签（岗位 / 技术栈 / 公司）紫色高亮；详情弹窗给出完整命中原因（如「目标岗位：后端开发；技术栈：MySQL；内容类型：面经」）。帖子库顶部有画像摘要条，可一键「只看命中」筛选或跳去「编辑画像」；画像为空时显示引导条。
+
+- 接口：`GET /api/profile`（画像 + 命中数 + 收藏建议 + 可选项带计数）、`PUT /api/profile`（保存，返回命中篇数）；`GET /api/posts` 每项带 `match` 字段并支持 `matched_only=true`；`GET /api/posts/{fp}` 详情同样带 `match`。
+- CLI：`python run.py profile` 查看画像摘要与命中帖榜。
+- 收藏建议：`suggest_from_favorites` 按收藏帖聚合岗位 / 技术栈 / 公司 / 招聘季 / 内容类型，只列出还没进画像的项，点击采纳或「全部采纳」；不自动写画像，避免黑箱。
+- 边界：匹配只基于分类标签与关键词，不做语义/向量匹配；画像为空时不计算 `match`（接口返回 `null`）。
+
 
 ## 简历诊断规则（可解释、不调用大模型）
 
@@ -145,7 +276,7 @@ python run.py clear --yes               # 清空本地库
 
 `career_hub/mcp_server.py` 用 Python 标准库实现 MCP stdio 协议（JSON-RPC 2.0），**不依赖 Web 服务已启动、不依赖 mcp SDK**。已在 `~/.workbuddy/mcp.json` 注册为 `career-hub`；其他 Agent 宿主可直接以 `python run.py mcp` 启动。
 
-14 个工具按读写分流：
+20 个工具按读写分流：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
@@ -153,6 +284,10 @@ python run.py clear --yes               # 清空本地库
 | 只读（可直接调用） | `diagnose_resume` / `list_resumes` / `compare_versions` | 规则诊断 + 范例检索、简历列表、行级 diff |
 | 只读（可直接调用） | `list_resume_styles` / `build_resume` | 风格档案清单、按风格生成（返回 Markdown + 变更 + 待补，不写库） |
 | 写（**两步确认**） | `nowcoder_collect` / `import_files` | 采集与导入；首次调用只返回操作预览，不发起请求 |
+| 只读（可直接调用） | `get_profile` | 读取用户画像、命中帖榜（含匹配度与命中标签）与收藏聚合建议 |
+| 写（**两步确认**） | `update_profile` | 更新用户画像：只覆盖传入的字段、传空数组清空该字段；首次只返回前后摘要预览 |
+| 只读（可直接调用） | `list_applications` / `application_stats` | 投递记录（含阶段事件与版本绑定）、漏斗/版本通过率/调整建议 |
+| 写（**两步确认**） | `add_application` / `advance_application` | 新增投递并绑定简历版本、推进阶段（可跳级）；首次只返回预览，不落库 |
 | 写（**两步确认**） | `create_resume` / `save_resume_version` / `rollback_resume` | 简历写入；首次只返回字数/目标版本预览，不落库 |
 
 **HITL 约定**：写工具第一次调用返回 `requires_confirmation: true` 与 `preview`，Agent 需把摘要展示给用户，得到明确同意后带 `confirm: true` 再次调用。确定性护栏（指纹去重、≥2s 间隔、≤16 请求、429 即停、版本只增不改）全部留在底层代码里，不交给模型判断。
@@ -161,6 +296,7 @@ python run.py clear --yes               # 清空本地库
 
 - **Agent 编排层**：在 MCP 工具层之上加分层路由与子 Agent（采集规划 / 分类复核 / 诊断 / 生成润色），带置信度阈值与 HITL；确定性逻辑仍留在代码里，模型只做意图规划、低置信复核与措辞润色。
 - **接入外部生成器**：[resume-builder](https://github.com/StoneLL1/resume-builder)（Typst 模板）、[FaceTomato](https://github.com/Infinityay/FaceTomato)（JD 匹配与面经检索）——把本项目的 `素材库.md` 与风格档案当输入。
+- **面试复盘与提醒**：在投递追踪基础上给每个阶段加日程提醒（笔试时间/面试时间）、面经题目记录与复盘笔记，并按公司自动串起「投递 → 面试 → 结果」时间线。
 - **小红书自动采集**：维持手工 / 半自动导入（合规边界见上）。
 
 无论接哪一层，底线不变：**参考写法，不照抄经历，不虚构指标**。
@@ -168,10 +304,10 @@ python run.py clear --yes               # 清空本地库
 ## 自测
 
 ```bash
-python -m unittest discover -s tests -v    # 34 项核心用例
+python -m unittest discover -s tests -v    # 80 项核心用例
 python tests/api_smoke.py                  # Web 接口冒烟（需先启动 python run.py web）
 ```
 
-核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出。
+核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出、用户画像清洗与招聘季归一、匹配打分与封顶权重、收藏聚合建议、画像存储与清空隔离、MCP 画像工具两步确认与字段合并、投递阶段推进/跳级/未通过/恢复/错误边界、版本绑定快照与升版不影响历史、草稿确认与查重、漏斗累计口径、版本/渠道/公司/月度统计、版本差距与渠道差距与瓶颈与停滞建议、CSV 往返与去重、截屏字段抽取（BOSS 页面/标签/内推/未来日期忽略/缺省值）、投递追踪 Web 接口全流程（CRUD/草稿/导出导入/选项）与 MCP 投递工具。
 
 > `api_smoke.py` 默认打 `http://127.0.0.1:8000`，可用环境变量 `CAREER_HUB_BASE` 指向其他端口。

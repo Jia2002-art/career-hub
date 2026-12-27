@@ -118,6 +118,22 @@ def season_group(seasons: list[str]) -> str:
 OCR_HINTS = ["见图", "看图", "图片", "附图", "图里", "左图", "右图", "截图", "p1", "p2", "P1", "P2", "整理成图"]
 AD_HINTS = ["加群", "私信领取", "资料包", "公众号", "付费", "报名联系", "+vx", "加V"]
 
+# 在查询时识别，兼容规则更新前已入库、尚未重新分类的帖子。
+PROMOTION_TITLE = re.compile(r"内推[｜|:：]|学员案例|训练营|付费课程", re.IGNORECASE)
+PROMOTION_BODY = re.compile(
+    r"私信.{0,40}(?:发你|领取|获取|资料|清单|题库|咨询|看匹配)"
+    r"|(?:资料包|清单|题库|课程|简历|内推).{0,35}(?:私信|加群|公众号|加微|加V|扫码)"
+    r"|(?:加群|公众号|扫码|加微|加V|\+vx).{0,40}(?:领取|获取|资料|课程|咨询)"
+    r"|(?:内推码|我们团队.{0,60}在线简历|注册送的额度|一键切换.{0,20}模板)"
+    r"|(?:付费咨询|付费课程|报名.{0,20}训练营)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def is_promotional_post(post: Post) -> bool:
+    """识别明确引流、售卖服务或内推推广，保留正常的面经和求职讨论。"""
+    return bool(PROMOTION_TITLE.search(post.title or "") or PROMOTION_BODY.search(post.content or ""))
+
 
 def _has_term(text: str, term: str) -> bool:
     """中英文混排下的稳健匹配：纯 ASCII 词避免命中长单词内部，中文词容忍空格。"""

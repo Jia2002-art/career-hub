@@ -11,6 +11,7 @@ class Post:
     note_id: str = ""
     title: str = ""
     content: str = ""
+    content_format: str = "text"  # text 纯文本 / markdown 含 Markdown 结构（富文本转换或 .md 导入）
     url: str = ""
     author: str = ""
     liked_count: int = 0

@@ -19,8 +19,8 @@ onMounted(async () => {
   <div>
     <div class="page-head">
       <div>
-        <h2>分类统计与表达参考</h2>
-        <p>多标签维度按「含该标签的帖子数」统计，可重叠；内容类型之和 = 帖子总数</p>
+        <h2>分类统计</h2>
+        <p>每篇帖子归入一种内容类型，可同时计入多个岗位、技术栈和公司。</p>
       </div>
     </div>
 
@@ -63,7 +63,7 @@ onMounted(async () => {
         </div>
         <div class="card">
           <h3 class="card-title">最近导入记录</h3>
-          <table style="width:100%;border-collapse:collapse;font-size:12px">
+          <table class="app-table import-table">
             <thead><tr style="text-align:left;color:var(--text-faint)"><th>来源</th><th>读入</th><th>入库</th><th>重复</th><th>时间</th></tr></thead>
             <tbody>
               <tr v-for="(r, i) in props.stats.recent_imports" :key="i" style="border-top:1px solid var(--border)">

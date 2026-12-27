@@ -1,2 +1,10 @@
 fastapi>=0.110
 uvicorn>=0.29
+
+# 简历 PDF 解析（上传简历提取文字）
+pymupdf>=1.24
+
+# 富文本转 Markdown / Markdown 安全渲染（帖子详情）
+beautifulsoup4>=4.12
+markdown>=3.4
+bleach>=4.1

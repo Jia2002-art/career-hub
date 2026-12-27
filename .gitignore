@@ -6,8 +6,13 @@ __pycache__/
 
 # 本地数据库与原始采集产物（含个人求职数据，不纳入版本库）
 data/*.db
+data/*.db-*
+data/*.sqlite*
 data/raw/
-data/exports/catalog.json
+data/exports/
+.env
+.env.*
+!.env.example
 
 # 前端构建产物与依赖
 web/node_modules/
@@ -19,3 +24,13 @@ web/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 项目内本地 OCR 依赖与下载缓存（体积大，不入库）
+.pydeps/
+data/ocr_cache/
+# 截屏识别缓存的屏幕截图（含个人屏幕内容，不入库）
+data/captures/
+# 上传的简历 PDF 原件（含个人信息，不入库）
+data/resume_files/
+# 快捷键进程的运行日志
+data/hotkey.log

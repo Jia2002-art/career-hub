@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS posts (
     note_id TEXT,
     title TEXT,
     content TEXT,
+    content_format TEXT DEFAULT 'text',
     url TEXT,
     author TEXT,
     liked_count INTEGER DEFAULT 0,
@@ -58,6 +59,19 @@ CREATE TABLE IF NOT EXISTS favorites (
     fingerprint TEXT PRIMARY KEY,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS post_ocr (
+    fingerprint TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    text TEXT,
+    engine TEXT,
+    created_at TEXT,
+    PRIMARY KEY (fingerprint, image_url)
+);
+CREATE TABLE IF NOT EXISTS profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    data TEXT NOT NULL,
+    updated_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_posts_type ON posts(content_type);
 CREATE INDEX IF NOT EXISTS idx_snippets_kind ON snippets(kind);
 """
@@ -81,6 +95,8 @@ class Store:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(posts)").fetchall()}
             if "images" not in cols:
                 conn.execute("ALTER TABLE posts ADD COLUMN images TEXT DEFAULT '[]'")
+            if "content_format" not in cols:
+                conn.execute("ALTER TABLE posts ADD COLUMN content_format TEXT DEFAULT 'text'")
 
     @contextmanager
     def _connection(self):
@@ -106,13 +122,14 @@ class Store:
                     inserted += 1
                 conn.execute("""
                     INSERT OR REPLACE INTO posts (
-                        fingerprint, note_id, title, content, url, author, liked_count,
+                        fingerprint, note_id, title, content, content_format, url, author, liked_count,
                         source_keyword, publish_time, image_count, images, source_file,
                         content_type, job_tracks, tech_stack, companies, seasons,
                         needs_ocr, quality_flags, updated_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, (
-                    post.fingerprint, post.note_id, post.title, post.content, post.url,
+                    post.fingerprint, post.note_id, post.title, post.content,
+                    post.content_format or "text", post.url,
                     post.author, post.liked_count, post.source_keyword, post.publish_time,
                     post.image_count, _j(post.images), post.source_file, post.content_type,
                     _j(post.job_tracks), _j(post.tech_stack), _j(post.companies),
@@ -141,6 +158,7 @@ class Store:
             rows = conn.execute("SELECT * FROM posts ORDER BY liked_count DESC, title").fetchall()
         return [Post(
             note_id=r["note_id"] or "", title=r["title"] or "", content=r["content"] or "",
+            content_format=(r["content_format"] if "content_format" in r.keys() else None) or "text",
             url=r["url"] or "", author=r["author"] or "", liked_count=r["liked_count"] or 0,
             source_keyword=r["source_keyword"] or "", publish_time=r["publish_time"] or "",
             image_count=r["image_count"] or 0, images=_lj(r["images"] if "images" in r.keys() else None),
@@ -176,6 +194,7 @@ class Store:
             "companies": dict(Counter(c for p in posts for c in p.companies)),
             "seasons": dict(Counter(s for p in posts for s in p.seasons)),
             "needs_ocr": sum(1 for p in posts if p.needs_ocr),
+            **self.ocr_stats(),
             "recent_imports": [dict(r) for r in imports],
         }
 
@@ -204,8 +223,57 @@ class Store:
             rows = conn.execute("SELECT fingerprint FROM favorites ORDER BY created_at DESC").fetchall()
         return [r["fingerprint"] for r in rows]
 
+    # --- 看图摘录（OCR）：按 (帖子指纹, 图片 URL) 幂等保存 ---
+    def save_ocr(self, fingerprint: str, image_url: str, text: str, engine: str = "") -> None:
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO post_ocr (fingerprint, image_url, text, engine, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (fingerprint, image_url, text, engine, datetime.now().isoformat(timespec="seconds")),
+            )
+
+    def get_ocr(self, fingerprint: str) -> list[dict[str, Any]]:
+        """返回某帖已摘录的图片文字，按图片在帖子中的顺序。"""
+        with self._connection() as conn:
+            post = conn.execute("SELECT images FROM posts WHERE fingerprint = ?", (fingerprint,)).fetchone()
+            rows = conn.execute(
+                "SELECT image_url, text, engine, created_at FROM post_ocr WHERE fingerprint = ?",
+                (fingerprint,),
+            ).fetchall()
+        order = _lj(post["images"] if post else None)
+        index = {u: i for i, u in enumerate(order)}
+        items = [dict(r) for r in rows]
+        items.sort(key=lambda o: index.get(o["image_url"], 1 << 30))
+        return items
+
+    def ocr_stats(self) -> dict[str, int]:
+        with self._connection() as conn:
+            posts = conn.execute("SELECT COUNT(DISTINCT fingerprint) FROM post_ocr").fetchone()[0]
+            images = conn.execute("SELECT COUNT(*) FROM post_ocr").fetchone()[0]
+        return {"with_ocr": posts, "ocr_images": images}
+
+    # --- 用户画像：单行 JSON（id 恒为 1），清空帖子库不清画像 ---
+    def load_profile(self) -> dict[str, Any]:
+        with self._connection() as conn:
+            row = conn.execute("SELECT data FROM profile WHERE id = 1").fetchone()
+        if not row:
+            return {}
+        try:
+            data = json.loads(row["data"])
+        except (json.JSONDecodeError, TypeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_profile(self, data: dict[str, Any]) -> None:
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO profile (id, data, updated_at) VALUES (1, ?, ?)",
+                (_j(data), datetime.now().isoformat(timespec="seconds")),
+            )
+
     def clear_all(self) -> None:
         with self._connection() as conn:
             conn.executescript(
                 "DELETE FROM posts; DELETE FROM snippets; DELETE FROM imports; DELETE FROM favorites;"
+                "DELETE FROM post_ocr;"
             )

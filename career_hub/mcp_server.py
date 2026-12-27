@@ -13,11 +13,15 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .applications import ApplicationStore
+from .classifier import is_promotional_post
 from .diagnostician import diagnose
 from .pipeline import run_export, run_import, run_nowcoder
+from .profile import Profile, match_post, profile_summary, suggest_from_favorites
 from .resume_builder import build_resume, list_styles
 from .resume_store import ResumeStore
 from .store import Store
@@ -69,9 +73,11 @@ class MCPServer:
         resumes: ResumeStore | None = None,
         export_dir: Path = DEFAULT_EXPORT_DIR,
         raw_dir: Path = DEFAULT_RAW_DIR,
+        apps: ApplicationStore | None = None,
     ) -> None:
         self.store = store or Store(DEFAULT_DB)
         self.resumes = resumes or ResumeStore(DEFAULT_RESUME_DB)
+        self.apps = apps or ApplicationStore(self.resumes.db_path, resumes=self.resumes)
         self.export_dir = export_dir
         self.raw_dir = raw_dir
 
@@ -201,6 +207,69 @@ class MCPServer:
                     "confirm": {"type": "boolean", "default": False},
                 }, ["resume_id", "version"]),
             },
+            {
+                "name": "get_profile",
+                "description": (
+                    "读取用户求职画像（目标岗位/技术栈/目标公司/招聘季/内容类型/关键词），"
+                    "返回画像摘要、命中的帖子榜（含匹配度与命中标签）以及从收藏聚合出的偏好建议。"
+                ),
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "update_profile",
+                "description": (
+                    "【写操作·需确认】更新用户求职画像。只覆盖传入的字段，未传的字段保持不变；"
+                    "传空数组表示清空该字段。画像只影响帖子匹配标记，不改帖子或简历数据。"
+                ),
+                "inputSchema": _schema({
+                    "target_roles": {"type": "array", "items": {"type": "string"}, "description": "目标岗位，如 后端开发、AI应用开发"},
+                    "tech_stack": {"type": "array", "items": {"type": "string"}, "description": "技术栈偏好，如 Agent、RAG、Python"},
+                    "companies": {"type": "array", "items": {"type": "string"}, "description": "目标公司"},
+                    "seasons": {"type": "array", "items": {"type": "string"}, "description": "关注招聘季：春招/秋招/实习"},
+                    "content_types": {"type": "array", "items": {"type": "string"}, "description": "想看的内容类型：面经/简历/项目经历/实习经历/秋招流程"},
+                    "keywords": {"type": "array", "items": {"type": "string"}, "description": "自由关键词（匹配标题与正文）"},
+                    "confirm": {"type": "boolean", "default": False},
+                }),
+            },
+            {
+                "name": "list_applications",
+                "description": "查询投递记录（公司、岗位、渠道、投递日期、绑定的简历版本、当前阶段与阶段事件时间线），可按状态/关键词筛选。",
+                "inputSchema": _schema({
+                    "status": {"type": "string", "description": "全部 all / 进行中 active / offer / 未通过 rejected / 已放弃 withdrawn / 草稿 draft", "default": "all"},
+                    "q": {"type": "string", "description": "按公司/岗位/渠道/备注关键词过滤", "default": ""},
+                }),
+            },
+            {
+                "name": "application_stats",
+                "description": "投递漏斗与简历版本效果统计：投递数、各阶段到达数与转化率、每个简历版本的初筛通过率/进面/Offer、渠道与月度分布，以及基于规则生成的针对性调整建议。",
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "add_application",
+                "description": "【写操作·需确认】新增一条投递记录并绑定所用简历版本；不传版本号时取该简历当前版本。",
+                "inputSchema": _schema({
+                    "company": {"type": "string", "description": "公司名称"},
+                    "position": {"type": "string", "default": "", "description": "岗位"},
+                    "channel": {"type": "string", "default": "", "description": "投递渠道：官网/内推/BOSS直聘/牛客 等"},
+                    "applied_at": {"type": "string", "default": "", "description": "投递日期 YYYY-MM-DD，默认今天"},
+                    "resume_id": {"type": "string", "default": "", "description": "投递所用简历 id"},
+                    "resume_version": {"type": "integer", "description": "投递所用简历版本号；不填取当前版本"},
+                    "note": {"type": "string", "default": ""},
+                    "url": {"type": "string", "default": "", "description": "职位/投递链接"},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["company"]),
+            },
+            {
+                "name": "advance_application",
+                "description": "【写操作·需确认】推进某条投递记录到下一阶段（或指定阶段），记录日期与事件；到达 Offer 会自动标记结果。",
+                "inputSchema": _schema({
+                    "app_id": {"type": "string", "description": "投递记录 id"},
+                    "stage": {"type": "string", "default": "", "description": "可选：screening/written/interview1/interview2/final/offer；不填则推进到下一阶段"},
+                    "date": {"type": "string", "default": "", "description": "发生日期 YYYY-MM-DD，默认今天"},
+                    "note": {"type": "string", "default": ""},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["app_id"]),
+            },
         ]
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -216,6 +285,8 @@ class MCPServer:
             q = str(a.get("q", "")).strip().lower()
             items = []
             for p in self.store.load_posts():
+                if is_promotional_post(p):
+                    continue
                 if a.get("content_type") and p.content_type != a["content_type"]:
                     continue
                 if a.get("track") and a["track"] not in p.job_tracks:
@@ -242,6 +313,59 @@ class MCPServer:
 
         if name == "get_stats":
             return _ok(self.store.stats())
+
+        if name == "get_profile":
+            posts = self.store.load_posts()
+            prof = Profile.from_dict(self.store.load_profile())
+            pairs = [(p, match_post(p, prof)) for p in posts] if not prof.is_empty else []
+            matched = [(p, m) for p, m in pairs if m["matched"]]
+            return _ok({
+                "profile": prof.to_dict(),
+                "is_empty": prof.is_empty,
+                "summary": profile_summary(prof),
+                "matched_posts": len(matched),
+                "total_posts": len(posts),
+                "top_matches": [
+                    {
+                        "fingerprint": p.fingerprint,
+                        "title": p.title,
+                        "content_type": p.content_type,
+                        "percent": m["percent"],
+                        "hits": [h["label"] for h in m["hits"]],
+                    }
+                    for p, m in sorted(matched, key=lambda x: -x[1]["score"])[:10]
+                ],
+                "suggestions": suggest_from_favorites(posts, self.store.favorites(), prof),
+            })
+
+        if name == "update_profile":
+            current = Profile.from_dict(self.store.load_profile())
+            fields = ("target_roles", "tech_stack", "companies", "seasons", "content_types", "keywords")
+            merged = current.to_dict()
+            # 只覆盖显式传入的字段；空数组表示清空该字段；未传的字段保持原值
+            for f in fields:
+                if f in a and a[f] is not None:
+                    merged[f] = a[f]
+            new_prof = Profile.from_dict(merged)
+            preview = {
+                "before": profile_summary(current),
+                "after": profile_summary(new_prof),
+                "action": "保存用户画像（仅影响帖子匹配标记与高亮，不改帖子/简历数据）",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            data = new_prof.to_dict()
+            data["updated_at"] = datetime.now().isoformat(timespec="seconds")
+            self.store.save_profile(data)
+            posts = self.store.load_posts()
+            matched_n = 0 if new_prof.is_empty else sum(
+                1 for p in posts if match_post(p, new_prof)["matched"]
+            )
+            return _ok({
+                "profile": data,
+                "summary": profile_summary(new_prof),
+                "matched_posts": matched_n,
+            })
 
         if name == "list_snippets":
             items = [s.to_dict() for s in self.store.load_snippets()]
@@ -370,6 +494,83 @@ class MCPServer:
                 return _pending(name, preview)
             data = self.resumes.rollback(a["resume_id"], int(a["version"]), a.get("note", ""))
             return _ok(data) if data else _fail("简历或版本不存在")
+
+        if name == "list_applications":
+            status = str(a.get("status") or "").strip().lower()
+            q = str(a.get("q") or "")
+            items = self.apps.list(status="" if status in ("", "all", "draft") else status, q=q)
+            if status == "draft":
+                items = [r for r in items if r["needs_review"]]
+            light = [{
+                k: r.get(k) for k in (
+                    "id", "company", "position", "channel", "applied_at", "resume_id", "resume_version",
+                    "resume_label", "outcome", "outcome_label", "highest_stage", "highest_stage_label",
+                    "stage_text", "status_label", "note", "url", "source", "needs_review",
+                    "events", "days_since_last", "stale",
+                )
+            } for r in items[:100]]
+            return _ok({"total": len(items), "drafts": len(self.apps.drafts()), "items": light})
+
+        if name == "application_stats":
+            return _ok(self.apps.stats())
+
+        if name == "add_application":
+            payload = {
+                "company": a.get("company", ""),
+                "position": a.get("position", ""),
+                "channel": a.get("channel", ""),
+                "applied_at": a.get("applied_at", ""),
+                "resume_id": a.get("resume_id", ""),
+                "resume_version": a.get("resume_version"),
+                "note": a.get("note", ""),
+                "url": a.get("url", ""),
+            }
+            preview = {
+                "company": payload["company"],
+                "position": payload["position"],
+                "channel": payload["channel"],
+                "applied_at": payload["applied_at"] or "今天",
+                "resume_id": payload["resume_id"],
+                "resume_version": payload["resume_version"] if payload["resume_version"] is not None else "（取该简历当前版本）",
+                "action": "新增一条投递记录，从「投递」阶段计入统计",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            try:
+                rec = self.apps.create(payload, source="mcp")
+            except ValueError as exc:
+                return _fail(str(exc))
+            dup = self.apps.find_similar(rec["company"], rec["position"])
+            if dup and dup["id"] == rec["id"]:
+                dup = None
+            return _ok({
+                "application": rec,
+                "possible_duplicate": ({
+                    "id": dup["id"], "company": dup["company"], "position": dup["position"],
+                    "applied_at": dup["applied_at"], "stage": dup["stage_text"],
+                } if dup else None),
+            })
+
+        if name == "advance_application":
+            rec = self.apps.get(str(a.get("app_id") or ""))
+            if not rec:
+                return _fail("投递记录不存在")
+            stage = str(a.get("stage") or "") or rec.get("next_stage") or ""
+            preview = {
+                "app_id": rec["id"],
+                "company": rec["company"],
+                "position": rec["position"],
+                "from": rec["highest_stage_label"],
+                "to": stage or "（已是最后阶段）",
+                "date": a.get("date") or "今天",
+                "action": "追加阶段事件（可跳过中间阶段）",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            try:
+                return _ok(self.apps.advance(rec["id"], stage or None, a.get("date", ""), a.get("note", "")))
+            except ValueError as exc:
+                return _fail(str(exc))
 
         return _fail(f"未知工具：{name}")
 

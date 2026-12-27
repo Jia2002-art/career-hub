@@ -68,7 +68,7 @@ onMounted(async () => {
     <div class="page-head">
       <div>
         <h2>简历诊断</h2>
-        <p>规则引擎 + 素材库范例检索 · 可解释、可回溯，不调用大模型</p>
+        <p>用本地规则检查简历，结合素材库中的范例逐条修改。</p>
       </div>
     </div>
 
@@ -109,9 +109,9 @@ onMounted(async () => {
     </div>
 
     <template v-if="report">
-      <div class="card" style="display:flex;align-items:center;gap:24px;flex-wrap:wrap">
+      <div class="card diagnosis-summary">
         <div class="score-badge"><strong>{{ report.score }}</strong><span>/ 100</span></div>
-        <div style="flex:1;min-width:220px">
+        <div class="diagnosis-note">
           <div style="font-weight:600;margin-bottom:2px">规则自检结果</div>
           <div class="muted">{{ report.score_note }}</div>
         </div>

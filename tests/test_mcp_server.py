@@ -52,7 +52,13 @@ class MCPServerTests(unittest.TestCase):
         self.assertIn("nowcoder_collect", names)
         self.assertIn("build_resume", names)
         self.assertIn("list_resume_styles", names)
-        self.assertEqual(len(names), 14)
+        self.assertIn("get_profile", names)
+        self.assertIn("update_profile", names)
+        self.assertIn("list_applications", names)
+        self.assertIn("application_stats", names)
+        self.assertIn("add_application", names)
+        self.assertIn("advance_application", names)
+        self.assertEqual(len(names), 20)
         for tool in listed["result"]["tools"]:
             if tool["name"] in ("nowcoder_collect", "create_resume", "rollback_resume"):
                 self.assertIn("confirm", tool["inputSchema"]["properties"])
@@ -131,7 +137,7 @@ class MCPServerTests(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         responses = [json.loads(ln) for ln in lines]
         self.assertEqual(responses[0]["id"], 1)
-        self.assertEqual(len(responses[1]["result"]["tools"]), 14)
+        self.assertEqual(len(responses[1]["result"]["tools"]), 20)
         self.assertFalse(responses[2]["result"]["isError"])
 
 

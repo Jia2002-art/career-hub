@@ -140,7 +140,7 @@ onMounted(async () => {
     <div class="page-head">
       <div>
         <h2>按风格生成简历</h2>
-        <p>选一种风格，把同一份草稿重排成对应的写法 · 只改结构与措辞，不新增数字、不改事实</p>
+        <p>保留原有事实与数据，按目标岗位调整结构和措辞。</p>
       </div>
     </div>
 
@@ -188,12 +188,14 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="style-grid">
-      <div v-for="s in styles" :key="s.id" class="style-card" :class="{ active: styleId === s.id }" @click="styleId = s.id">
+    <div class="style-grid" role="group" aria-label="简历风格">
+      <div v-for="s in styles" :key="s.id" class="style-card" role="button" tabindex="0"
+           :class="{ active: styleId === s.id }" :aria-pressed="styleId === s.id"
+           @click="styleId = s.id" @keydown.enter.prevent="styleId = s.id" @keydown.space.prevent="styleId = s.id">
         <span v-if="result && result.recommended_style === s.id" class="chip blue rec-badge">推荐</span>
         <h4>{{ s.name }}</h4>
         <div class="tagline">{{ s.tagline }}</div>
-        <div class="row" style="gap:0;margin-bottom:6px">
+        <div class="row" style="gap:5px;margin-bottom:6px">
           <span v-for="t in s.suitable_for.slice(0, 3)" :key="t" class="note-tag">{{ t }}</span>
         </div>
         <ul>

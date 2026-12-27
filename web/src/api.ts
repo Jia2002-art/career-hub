@@ -1,5 +1,7 @@
 import type {
-  BuildResumeResult, DiagnosisReport, Post, Resume, Snippet, Stats, StyleList, VersionDiff,
+  ApplicationOptions, ApplicationRecord, ApplicationStats, BuildResumeResult, DiagnosisReport,
+  Post, ProfileResponse, Resume, ResumeUploadResult, Snippet, Stats, StyleList, UserProfile,
+  VersionDiff,
 } from './types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -31,7 +33,14 @@ export const api = {
   },
   postDetail: (fingerprint: string) =>
     request<Post>(`/api/posts/${encodeURIComponent(fingerprint)}`),
+  runOcr: (fingerprint: string) =>
+    request<{ result: Record<string, unknown>; ocr: NonNullable<Post['ocr']> }>(
+      `/api/posts/${encodeURIComponent(fingerprint)}/ocr`, { method: 'POST' },
+    ),
   snippets: () => request<Snippet[]>('/api/snippets'),
+  getProfile: () => request<ProfileResponse>('/api/profile'),
+  saveProfile: (body: UserProfile) =>
+    request<ProfileResponse>('/api/profile', { method: 'PUT', body: JSON.stringify(body) }),
   favorites: () => request<{ fingerprints: string[] }>('/api/favorites'),
   addFavorite: (fp: string) =>
     request<{ favorited: boolean }>(`/api/favorites/${encodeURIComponent(fp)}`, { method: 'POST' }),
@@ -64,6 +73,34 @@ export const api = {
     request<VersionDiff>(`/api/resumes/${id}/compare?v1=${v1}&v2=${v2}`),
   deleteResume: (id: string) =>
     request<{ deleted: boolean }>(`/api/resumes/${id}`, { method: 'DELETE' }),
+  // 上传 PDF：原始请求体直传（application/pdf），文件名/标题等走查询参数
+  uploadResume: (
+    file: File,
+    opts: { filename?: string; title?: string; target_role?: string; note?: string } = {},
+  ) => {
+    const qs = new URLSearchParams()
+    Object.entries({ filename: file.name, ...opts }).forEach(([k, v]) => {
+      if (v) qs.set(k, String(v))
+    })
+    return request<ResumeUploadResult>(`/api/resumes/upload?${qs}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: file,
+    })
+  },
+  uploadResumeVersion: (id: string, file: File, opts: { filename?: string; note?: string } = {}) => {
+    const qs = new URLSearchParams()
+    Object.entries({ filename: file.name, ...opts }).forEach(([k, v]) => {
+      if (v) qs.set(k, String(v))
+    })
+    return request<ResumeUploadResult>(`/api/resumes/${id}/versions/pdf?${qs}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: file,
+    })
+  },
+  resumeVersionFileUrl: (id: string, version: number, download = false) =>
+    `/api/resumes/${id}/versions/${version}/file${download ? '?download=1' : ''}`,
 
   diagnose: (body: {
     content?: string | null
@@ -80,4 +117,37 @@ export const api = {
     style_id: string
     target_role?: string
   }) => request<BuildResumeResult>('/api/resumes/generate', { method: 'POST', body: JSON.stringify(body) }),
+  // ---- 投递追踪 ----
+  applications: (params: { status?: string; q?: string } = {}) => {
+    const qs = new URLSearchParams()
+    if (params.status) qs.set('status', params.status)
+    if (params.q) qs.set('q', params.q)
+    return request<{ total: number; items: ApplicationRecord[]; drafts: ApplicationRecord[] }>(
+      `/api/applications?${qs}`,
+    )
+  },
+  applicationDrafts: () =>
+    request<{ total: number; items: ApplicationRecord[] }>('/api/applications/drafts'),
+  applicationStats: () => request<ApplicationStats>('/api/applications/stats'),
+  applicationOptions: () => request<ApplicationOptions>('/api/applications/options'),
+  createApplication: (body: Record<string, unknown>) =>
+    request<ApplicationRecord>('/api/applications', { method: 'POST', body: JSON.stringify(body) }),
+  updateApplication: (id: string, body: Record<string, unknown>) =>
+    request<ApplicationRecord>(`/api/applications/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  advanceApplication: (id: string, body: { stage?: string; date?: string; note?: string } = {}) =>
+    request<ApplicationRecord>(`/api/applications/${id}/advance`, { method: 'POST', body: JSON.stringify(body) }),
+  failApplication: (id: string, body: { date?: string; note?: string } = {}) =>
+    request<ApplicationRecord>(`/api/applications/${id}/fail`, { method: 'POST', body: JSON.stringify(body) }),
+  confirmApplication: (id: string) =>
+    request<ApplicationRecord>(`/api/applications/${id}/confirm`, { method: 'POST' }),
+  deleteApplication: (id: string) =>
+    request<{ deleted: boolean }>(`/api/applications/${id}`, { method: 'DELETE' }),
+  captureApplication: () =>
+    request<{ draft: ApplicationRecord; duplicate: ApplicationRecord | null; extracted: Record<string, unknown> }>(
+      '/api/applications/capture', { method: 'POST', body: JSON.stringify({}) },
+    ),
+  importApplications: (csv_text: string) =>
+    request<{ imported: number; skipped: number; errors: string[] }>('/api/applications/import', {
+      method: 'POST', body: JSON.stringify({ csv_text }),
+    }),
 }

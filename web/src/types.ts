@@ -1,9 +1,27 @@
+export interface MatchHit {
+  kind: 'job_track' | 'tech' | 'company' | 'season' | 'content_type' | 'keyword' | string
+  kind_label: string
+  label: string
+  weight: number
+}
+
+export interface PostMatch {
+  matched: boolean
+  score: number
+  percent: number
+  level: string
+  hits: MatchHit[]
+}
+
 export interface Post {
   fingerprint: string
   note_id: string
   title: string
   content: string
+  content_format?: string
   content_preview?: string
+  content_markdown?: string
+  content_html?: string
   url: string
   author: string
   liked_count: number
@@ -19,6 +37,49 @@ export interface Post {
   seasons: string[]
   needs_ocr: boolean
   quality_flags: string[]
+  ocr?: Array<{ image_url: string; text: string; engine: string; created_at: string }>
+  match?: PostMatch | null
+}
+
+export interface UserProfile {
+  target_roles: string[]
+  tech_stack: string[]
+  companies: string[]
+  seasons: string[]
+  content_types: string[]
+  keywords: string[]
+  updated_at?: string
+}
+
+export interface ProfileOption {
+  value: string
+  count: number
+}
+
+export interface ProfileOptions {
+  target_roles: ProfileOption[]
+  tech_stack: ProfileOption[]
+  companies: ProfileOption[]
+  content_types: ProfileOption[]
+  seasons: ProfileOption[]
+}
+
+export interface ProfileSuggestions {
+  favorites_count: number
+  target_roles: ProfileOption[]
+  tech_stack: ProfileOption[]
+  companies: ProfileOption[]
+  seasons: ProfileOption[]
+  content_types: ProfileOption[]
+  keywords: ProfileOption[]
+}
+
+export interface ProfileResponse {
+  profile: UserProfile
+  is_empty: boolean
+  matched_posts?: number
+  suggestions?: ProfileSuggestions
+  options?: ProfileOptions
 }
 
 export interface Stats {
@@ -33,6 +94,8 @@ export interface Stats {
   favorites: number
   with_images: number
   needs_ocr: number
+  with_ocr?: number
+  ocr_images?: number
   recent_imports: Array<Record<string, unknown>>
 }
 
@@ -53,6 +116,12 @@ export interface ResumeVersion {
   content: string
   note: string
   created_at: string
+  source?: 'text' | 'pdf' | string
+  has_file?: boolean
+  file_name?: string
+  file_size?: number
+  file_pages?: number
+  ocr_used?: boolean
 }
 
 export interface Resume {
@@ -62,7 +131,23 @@ export interface Resume {
   current_version: number
   created_at: string
   updated_at: string
+  current_file_name?: string
   versions?: ResumeVersion[]
+}
+
+export interface ResumeUploadExtracted {
+  filename: string
+  pages: number
+  chars: number
+  ocr_used: boolean
+  ocr_pages: number
+  size: number
+  elapsed: number
+}
+
+export interface ResumeUploadResult {
+  resume: Resume
+  extracted: ResumeUploadExtracted
 }
 
 export interface DiffLine {
@@ -176,4 +261,180 @@ export interface BuildResumeResult {
   pending: BuildPending[]
   sections: Array<{ title: string; bullets: number; lines: number }>
   disclaimer: string
+}
+
+export interface ApplicationEvent {
+  id: string
+  stage: string
+  result: 'passed' | 'failed'
+  happened_at: string
+  note: string
+}
+
+export interface ApplicationProposal {
+  action: 'advance' | 'fail' | '' | string
+  stage: string
+  label: string
+  possible: boolean
+  reason: string
+  text: string
+  matched: null | {
+    id: string
+    company: string
+    position: string
+    applied_at: string
+    stage_text: string
+    highest_stage: string
+    highest_stage_label: string
+    status_label: string
+    outcome: string
+  }
+}
+
+export interface ApplicationRecord {
+  id: string
+  company: string
+  position: string
+  channel: string
+  applied_at: string
+  resume_id: string
+  resume_version: number | null
+  resume_title?: string
+  resume_label: string
+  outcome: '' | 'offer' | 'rejected' | 'withdrawn' | string
+  outcome_label: string
+  status_label: string
+  highest_stage: string
+  highest_stage_label: string
+  next_stage: string
+  next_stage_label: string
+  failed_stage: string
+  failed_stage_label: string
+  stage_text: string
+  last_activity: string
+  days_since_last: number
+  stale: boolean
+  note: string
+  url: string
+  source: string
+  needs_review: boolean
+  kind?: 'new' | 'update' | string
+  signal_action?: string
+  signal_stage?: string
+  signal_label?: string
+  proposal?: ApplicationProposal | null
+  ocr_text?: string
+  created_at: string
+  updated_at: string
+  events: ApplicationEvent[]
+}
+
+export interface ApplicationSuggestion {
+  level: 'high' | 'mid' | 'info' | string
+  kind: string
+  title: string
+  detail: string
+  actions: string[]
+}
+
+export interface FunnelRow {
+  stage: string
+  label: string
+  reached: number
+  from_prev: number
+  from_start: number
+}
+
+export interface VersionStat {
+  resume_id: string
+  resume_title: string
+  resume_target_role: string
+  version: number | null
+  label: string
+  version_note: string
+  is_current: boolean
+  applications: number
+  screening_passed: number
+  screening_rate: number
+  interview_reached: number
+  interview_rate: number
+  offer: number
+  rejected: number
+  active: number
+  withdrawn: number
+  latest_applied_at: string
+}
+
+export interface ChannelStat {
+  channel: string
+  applications: number
+  screening_passed: number
+  screening_rate: number
+  interview_reached: number
+  offer: number
+}
+
+export interface MonthStat {
+  month: string
+  applications: number
+  screening_passed: number
+  interview_reached: number
+  offer: number
+}
+
+export interface CompanyStat {
+  company: string
+  applications: number
+  screening_passed: number
+  interview_reached: number
+  offer: number
+}
+
+export interface ApplicationStats {
+  totals: {
+    applications: number
+    active: number
+    offer: number
+    rejected: number
+    withdrawn: number
+    drafts: number
+    screening_passed: number
+    interview_reached: number
+    stale: number
+  }
+  funnel: FunnelRow[]
+  bottleneck: {
+    found: boolean
+    from_stage?: string
+    from_label?: string
+    to_stage?: string
+    to_label?: string
+    reached_before?: number
+    reached_after?: number
+    dropped?: number
+    drop_rate?: number
+  }
+  by_version: VersionStat[]
+  by_channel: ChannelStat[]
+  by_month: MonthStat[]
+  by_company: CompanyStat[]
+  suggestions: ApplicationSuggestion[]
+  stages: Array<{ key: string; label: string }>
+  channels: string[]
+}
+
+export interface ApplicationResumeOption {
+  id: string
+  title: string
+  target_role: string
+  current_version: number
+  versions: Array<{ version: number; note: string; created_at: string }>
+}
+
+export interface ApplicationOptions {
+  resumes: ApplicationResumeOption[]
+  companies: string[]
+  channels: string[]
+  stages: Array<{ key: string; label: string }>
+  outcomes: Array<{ key: string; label: string }>
 }

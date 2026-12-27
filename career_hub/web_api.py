@@ -7,20 +7,27 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .classifier import season_group
+from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
+from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
-from .pipeline import run_export, run_import, run_nowcoder, run_refresh_images
+from .ocr import OcrUnavailable
+from .pipeline import run_export, run_import, run_nowcoder, run_ocr, run_refresh_images
+from .profile import Profile, match_post, options_from_posts, suggest_from_favorites
 from .resume_builder import build_resume, list_styles
+from .resume_pdf import PdfError, PdfUnavailable, extract_pdf
 from .resume_store import ResumeStore
+from .richtext import ensure_images_in_markdown, markdown_to_html, strip_markdown
+from .screen_capture import capture_and_extract
 from .store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,13 +86,70 @@ class GenerateRequest(BaseModel):
     target_role: str = ""
 
 
+class ProfileRequest(BaseModel):
+    target_roles: list[str] = Field(default_factory=list)
+    tech_stack: list[str] = Field(default_factory=list)
+    companies: list[str] = Field(default_factory=list)
+    seasons: list[str] = Field(default_factory=list)
+    content_types: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+
+
+class ApplicationCreate(BaseModel):
+    company: str = ""
+    position: str = ""
+    channel: str = ""
+    applied_at: str = ""
+    resume_id: str = ""
+    resume_version: int | None = None
+    note: str = ""
+    url: str = ""
+
+
+class ApplicationUpdate(BaseModel):
+    company: str | None = None
+    position: str | None = None
+    channel: str | None = None
+    applied_at: str | None = None
+    resume_id: str | None = None
+    resume_version: int | None = None
+    note: str | None = None
+    url: str | None = None
+    outcome: str | None = None
+    needs_review: bool | None = None
+    kind: str | None = None
+    signal_action: str | None = None
+    signal_stage: str | None = None
+
+
+class ApplicationAdvance(BaseModel):
+    stage: str | None = None
+    date: str | None = None
+    note: str = ""
+
+
+class ApplicationFail(BaseModel):
+    date: str | None = None
+    note: str = ""
+
+
+class ApplicationsImport(BaseModel):
+    csv_text: str
+
+
+class CaptureRequest(BaseModel):
+    text: str | None = None
+
+
 def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME_DB,
                export_dir: Path = DEFAULT_EXPORT_DIR, raw_dir: Path = DEFAULT_RAW_DIR) -> FastAPI:
     store = Store(db_path)
     resumes = ResumeStore(resume_db_path)
+    apps = ApplicationStore(resume_db_path, resumes=resumes)
     app = FastAPI(title="career-hub", version="1.0.0")
     app.state.store = store
     app.state.resumes = resumes
+    app.state.apps = apps
     app.state.export_dir = export_dir
     app.state.raw_dir = raw_dir
 
@@ -96,17 +160,55 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         allow_headers=["*"],
     )
 
+    def _visible_posts() -> list[Any]:
+        """查询口径统一：推广帖只在查询时隐藏，health/stats/画像/列表/详情都按同一份集合算。"""
+        return [p for p in store.load_posts() if not is_promotional_post(p)]
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"status": "ok", "posts": store.stats()["posts"]}
+        return {"status": "ok", "posts": len(_visible_posts())}
 
     @app.get("/api/stats")
     def stats() -> dict[str, Any]:
         data = store.stats()
-        data["season_groups"] = dict(Counter(season_group(p.seasons) for p in store.load_posts()))
-        data["favorites"] = len(store.favorites())
-        data["with_images"] = sum(1 for p in store.load_posts() if p.images)
+        posts = _visible_posts()
+        data["posts"] = len(posts)
+        data["content_type"] = dict(Counter(p.content_type for p in posts))
+        data["job_tracks"] = dict(Counter(t for p in posts for t in p.job_tracks))
+        data["tech_stack"] = dict(Counter(t for p in posts for t in p.tech_stack))
+        data["companies"] = dict(Counter(c for p in posts for c in p.companies))
+        data["seasons"] = dict(Counter(s for p in posts for s in p.seasons))
+        data["season_groups"] = dict(Counter(season_group(p.seasons) for p in posts))
+        data["favorites"] = len(set(store.favorites()) & {p.fingerprint for p in posts})
+        data["with_images"] = sum(1 for p in posts if p.images)
+        data["needs_ocr"] = sum(1 for p in posts if p.needs_ocr)
         return data
+
+    def _current_profile() -> Profile:
+        return Profile.from_dict(store.load_profile())
+
+    @app.get("/api/profile")
+    def get_profile() -> dict[str, Any]:
+        posts = _visible_posts()
+        profile = _current_profile()
+        matched = 0 if profile.is_empty else sum(1 for p in posts if match_post(p, profile)["matched"])
+        return {
+            "profile": profile.to_dict(),
+            "is_empty": profile.is_empty,
+            "matched_posts": matched,
+            "suggestions": suggest_from_favorites(posts, store.favorites(), profile),
+            "options": options_from_posts(posts),
+        }
+
+    @app.put("/api/profile")
+    def put_profile(req: ProfileRequest) -> dict[str, Any]:
+        data = Profile.from_dict(req.model_dump()).to_dict()
+        data["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        store.save_profile(data)
+        profile = Profile.from_dict(data)
+        posts = _visible_posts()
+        matched = 0 if profile.is_empty else sum(1 for p in posts if match_post(p, profile)["matched"])
+        return {"profile": profile.to_dict(), "is_empty": profile.is_empty, "matched_posts": matched}
 
     @app.get("/api/posts")
     def list_posts(
@@ -116,12 +218,15 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         company: str = "",
         season: str = "",
         favorites_only: bool = False,
+        matched_only: bool = False,
         q: str = "",
         limit: int = Query(50, ge=1, le=200),
         offset: int = Query(0, ge=0),
     ) -> dict[str, Any]:
-        posts = store.load_posts()
+        posts = _visible_posts()
         favs = set(store.favorites()) if favorites_only else set()
+        profile = _current_profile()
+        profile_active = not profile.is_empty
         q_low = q.strip().lower()
         filtered = []
         for p in posts:
@@ -139,24 +244,51 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                 continue
             if q_low and q_low not in (p.title + p.content).lower():
                 continue
-            filtered.append(p)
+            m = match_post(p, profile) if profile_active else None
+            if matched_only and not (m and m["matched"]):
+                continue
+            filtered.append((p, m))
         total = len(filtered)
         page = filtered[offset:offset + limit]
-        # 列表不返回超长正文，详情页单独取
+        # 列表不返回超长正文，详情页单独取；match 为画像匹配结果（未设画像时为 null）
         items = []
-        for p in page:
+        for p, m in page:
             d = p.to_dict()
-            d["content_preview"] = d["content"][:260]
+            # 预览去掉 Markdown 语法并压成单行，避免卡片上出现 ### / ![..] / | --- |
+            d["content_preview"] = " ".join(strip_markdown(d["content"]).split())[:260]
             d["content"] = ""
+            d["match"] = m
             items.append(d)
         return {"total": total, "items": items}
 
     @app.get("/api/posts/{fingerprint}")
     def post_detail(fingerprint: str) -> dict[str, Any]:
+        profile = _current_profile()
         for p in store.load_posts():
             if p.fingerprint == fingerprint:
-                return p.to_dict()
+                data = p.to_dict()
+                # 富文本/纯文本统一渲染为安全 HTML 供详情页展示；图片保证都在正文里
+                md = ensure_images_in_markdown(p.content, p.images)
+                data["content_markdown"] = md
+                data["content_html"] = markdown_to_html(md)
+                data["ocr"] = store.get_ocr(fingerprint)
+                data["match"] = None if profile.is_empty else match_post(p, profile)
+                return data
         raise HTTPException(404, "帖子不存在")
+
+    @app.post("/api/posts/{fingerprint}/ocr")
+    def post_ocr(fingerprint: str) -> dict[str, Any]:
+        """对单篇帖子的图片做离线看图摘录（同步执行，单张约 5–10 秒）。"""
+        posts = {p.fingerprint: p for p in store.load_posts()}
+        post = posts.get(fingerprint)
+        if not post:
+            raise HTTPException(404, "帖子不存在")
+        if not post.images:
+            raise HTTPException(400, "这篇帖子没有图片")
+        result = run_ocr(store, fingerprint=fingerprint, max_images=4)
+        if result.get("error") == "ocr_unavailable":
+            raise HTTPException(503, result.get("message") or "离线 OCR 不可用")
+        return {"result": result, "ocr": store.get_ocr(fingerprint)}
 
     @app.get("/api/snippets")
     def snippets() -> list[dict[str, Any]]:
@@ -228,6 +360,67 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     def create_resume(req: ResumeCreate) -> dict[str, Any]:
         return resumes.create_resume(req.title, req.content, req.target_role, req.note)
 
+    def _parse_pdf_upload(data: bytes, filename: str) -> dict[str, Any]:
+        """解析上传的 PDF 字节：缺依赖 503、文件/内容问题 400。"""
+        try:
+            return extract_pdf(data, filename)
+        except PdfUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except PdfError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def _pdf_payload(data: bytes, meta: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "data": data, "filename": meta["filename"], "sha256": meta["sha256"],
+            "pages": meta["pages"], "size": meta["size"], "ocr_used": meta["ocr_used"],
+        }
+
+    def _extracted_summary(meta: dict[str, Any]) -> dict[str, Any]:
+        return {k: meta[k] for k in ("filename", "pages", "chars", "ocr_used", "ocr_pages", "size", "elapsed")}
+
+    # 上传 PDF（原始请求体 application/pdf，不依赖 python-multipart）
+    @app.post("/api/resumes/upload", status_code=201)
+    async def upload_resume_pdf(request: Request, title: str = "", target_role: str = "",
+                                note: str = "", filename: str = "") -> dict[str, Any]:
+        data = await request.body()
+        meta = _parse_pdf_upload(data, filename)
+        stem = meta["filename"][:-4].strip() or "我的简历"
+        resume = resumes.create_resume(
+            title.strip() or stem, meta["text"], target_role.strip(),
+            note.strip() or f"上传 PDF：{meta['filename']}",
+            pdf=_pdf_payload(data, meta),
+        )
+        return {"resume": resume, "extracted": _extracted_summary(meta)}
+
+    @app.post("/api/resumes/{resume_id}/versions/pdf", status_code=201)
+    async def upload_resume_version_pdf(resume_id: str, request: Request, note: str = "",
+                                        filename: str = "") -> dict[str, Any]:
+        if not resumes.get_resume(resume_id, include_versions=False):
+            raise HTTPException(404, "简历不存在")
+        data = await request.body()
+        meta = _parse_pdf_upload(data, filename)
+        dup = resumes.version_with_sha(resume_id, meta["sha256"])
+        if dup:
+            raise HTTPException(409, f"这份 PDF 已作为该简历的 v{dup} 上传过，未重复保存")
+        resume = resumes.save_version(
+            resume_id, meta["text"],
+            note.strip() or f"上传 PDF：{meta['filename']}",
+            pdf=_pdf_payload(data, meta),
+        )
+        if not resume:
+            raise HTTPException(404, "简历不存在")
+        return {"resume": resume, "extracted": _extracted_summary(meta)}
+
+    @app.get("/api/resumes/{resume_id}/versions/{version}/file")
+    def get_resume_version_file(resume_id: str, version: int, download: int = 0):
+        got = resumes.get_version_file(resume_id, version)
+        if not got:
+            raise HTTPException(404, "该版本没有可用的 PDF 原件")
+        return FileResponse(
+            got["path"], media_type="application/pdf", filename=got["file_name"],
+            content_disposition_type="attachment" if download else "inline",
+        )
+
     # --- 按风格生成简历（只读生成，不写库；保存版本走已有接口） ---
     @app.get("/api/resume-styles")
     def resume_styles() -> dict[str, Any]:
@@ -287,6 +480,149 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.delete("/api/resumes/{resume_id}")
     def delete_resume(resume_id: str) -> dict[str, bool]:
         return {"deleted": resumes.delete_resume(resume_id)}
+
+    # --- 投递追踪：投递记录 / 阶段推进 / 漏斗统计 / 截屏识别草稿 ---
+    @app.get("/api/applications")
+    def list_applications(status: str = "", q: str = "") -> dict[str, Any]:
+        items = apps.list(status=status, q=q)
+        return {"total": len(items), "items": items, "drafts": apps.drafts()}
+
+    @app.get("/api/applications/drafts")
+    def list_application_drafts() -> dict[str, Any]:
+        drafts = apps.drafts()
+        return {"total": len(drafts), "items": drafts}
+
+    @app.get("/api/applications/stats")
+    def application_stats() -> dict[str, Any]:
+        return apps.stats()
+
+    @app.get("/api/applications/options")
+    def application_options() -> dict[str, Any]:
+        resume_list = []
+        for r in resumes.list_resumes():
+            detail = resumes.get_resume(r["id"]) or r
+            resume_list.append({
+                "id": r["id"],
+                "title": r.get("title") or "",
+                "target_role": r.get("target_role") or "",
+                "current_version": int(r.get("current_version") or 1),
+                "versions": [
+                    {"version": v["version"], "note": v.get("note", ""), "created_at": v.get("created_at", "")}
+                    for v in detail.get("versions", [])
+                ],
+            })
+        recs = apps.list(include_drafts=True)
+        companies = sorted({r["company"] for r in recs if r.get("company")})
+        used_channels = [r["channel"] for r in recs if r.get("channel")]
+        channels = list(dict.fromkeys(used_channels + CHANNELS))
+        return {
+            "resumes": resume_list,
+            "companies": companies,
+            "channels": channels,
+            "stages": [{"key": k, "label": v} for k, v in STAGES],
+            "outcomes": [{"key": k, "label": v} for k, v in OUTCOME_LABELS.items()],
+        }
+
+    @app.get("/api/applications/export.csv")
+    def export_applications_csv() -> Response:
+        content = apps.export_csv().encode("utf-8")
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="applications.csv"'},
+        )
+
+    @app.post("/api/applications/import")
+    def import_applications(req: ApplicationsImport) -> dict[str, Any]:
+        if not req.csv_text.strip():
+            raise HTTPException(400, "CSV 内容为空")
+        return apps.import_csv(req.csv_text)
+
+    @app.post("/api/applications/capture")
+    def capture_application(req: CaptureRequest) -> dict[str, Any]:
+        """截屏识别生成待确认草稿：传 text 则跳过截屏直接用文本（快捷键进程已截屏）。"""
+        known = [r["company"] for r in apps.list(include_drafts=True) if r.get("company")]
+        try:
+            data = capture_and_extract(text=req.text or None, known_companies=known)
+        except OcrUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        signal = data.get("signal") or {}
+        draft = apps.create(
+            {
+                "company": data.get("company", ""),
+                "position": data.get("position", ""),
+                "channel": data.get("channel", ""),
+                "applied_at": data.get("applied_at", ""),
+                "kind": "update" if signal.get("action") else "new",
+                "signal_action": signal.get("action", ""),
+                "signal_stage": signal.get("stage", ""),
+                "signal_label": signal.get("label", ""),
+            },
+            source="screen_ocr",
+            needs_review=True,
+            ocr_text=(data.get("text") or "")[:8000],
+        )
+        duplicate = None if signal.get("action") else apps.find_similar(
+            draft.get("company", ""), draft.get("position", "")
+        )
+        return {
+            "draft": draft,
+            "duplicate": duplicate,
+            "signal": signal,
+            "extracted": {k: data.get(k) for k in ("company", "position", "channel", "applied_at", "lines", "elapsed", "capture")},
+            "text_preview": (data.get("text") or "")[:600],
+        }
+
+    @app.post("/api/applications", status_code=201)
+    def create_application(req: ApplicationCreate) -> dict[str, Any]:
+        try:
+            return apps.create(req.model_dump(), source="manual")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/applications/{app_id}")
+    def get_application(app_id: str) -> dict[str, Any]:
+        rec = apps.get(app_id)
+        if not rec:
+            raise HTTPException(404, "投递记录不存在")
+        return rec
+
+    @app.patch("/api/applications/{app_id}")
+    def update_application(app_id: str, req: ApplicationUpdate) -> dict[str, Any]:
+        patch = {k: v for k, v in req.model_dump().items() if v is not None}
+        if "needs_review" in patch:
+            patch["needs_review"] = 1 if patch["needs_review"] else 0
+        data = apps.update(app_id, patch)
+        if not data:
+            raise HTTPException(404, "投递记录不存在")
+        return data
+
+    @app.post("/api/applications/{app_id}/advance")
+    def advance_application(app_id: str, req: ApplicationAdvance) -> dict[str, Any]:
+        try:
+            return apps.advance(app_id, req.stage or None, req.date or "", req.note or "")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/applications/{app_id}/fail")
+    def fail_application(app_id: str, req: ApplicationFail) -> dict[str, Any]:
+        try:
+            return apps.mark_failed(app_id, req.date or "", req.note or "")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/applications/{app_id}/confirm")
+    def confirm_application(app_id: str) -> dict[str, Any]:
+        data = apps.confirm(app_id)
+        if not data:
+            raise HTTPException(404, "投递记录不存在")
+        return data
+
+    @app.delete("/api/applications/{app_id}")
+    def delete_application(app_id: str) -> dict[str, bool]:
+        return {"deleted": apps.delete(app_id)}
 
     # --- 规则引擎 + 范例检索诊断 ---
     @app.post("/api/diagnose")

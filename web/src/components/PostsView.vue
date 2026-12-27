@@ -1,22 +1,38 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api'
-import type { Post, Stats } from '../types'
+import HubIcon from './HubIcon.vue'
+import type { Post, PostMatch, Stats, UserProfile } from '../types'
 
 const props = defineProps<{ stats: Stats }>()
-const emit = defineEmits<{ (e: 'refresh'): void; (e: 'toast', msg: string, err?: boolean): void }>()
+const emit = defineEmits<{
+  (e: 'refresh'): void
+  (e: 'toast', msg: string, err?: boolean): void
+  (e: 'goProfile'): void
+}>()
 
 const items = ref<Post[]>([])
 const total = ref(0)
-const loading = ref(false)
+const loading = ref(true)
+const loadError = ref(false)
+let lastRequest = 0
 const q = ref('')
 const contentType = ref('')
 const season = ref('')
 const tech = ref('')
 const company = ref('')
 const onlyFav = ref(false)
+const profile = ref<UserProfile | null>(null)
+const onlyMatched = ref(false)
 const favSet = ref<Set<string>>(new Set())
 const detail = ref<Post | null>(null)
+// 站内大图查看：当前索引（null 表示未打开），图片列表跟随详情
+const viewerIndex = ref<number | null>(null)
+const viewerImages = computed<string[]>(() => detail.value?.images || [])
+const imgEl = ref<HTMLImageElement | null>(null)
+const zoom = ref(1)
+const pan = ref({ x: 0, y: 0 })
+const drag = ref<{ active: boolean; sx: number; sy: number; ox: number; oy: number; moved: number; id: number } | null>(null)
 const showCollect = ref(false)
 const importPath = ref('')
 const busy = ref(false)
@@ -34,6 +50,48 @@ function coverStyle(p: Post): string {
   let h = 0
   for (let i = 0; i < p.title.length; i++) h = (h * 31 + p.title.charCodeAt(i)) >>> 0
   return `tone-${h % 6}`
+}
+
+// ---- 用户画像：只做标记与高亮，不改排序 ----
+const PROFILE_KEYS = ['target_roles', 'tech_stack', 'companies', 'seasons', 'content_types', 'keywords'] as const
+const profileActive = computed(() => {
+  const p = profile.value
+  return !!p && PROFILE_KEYS.some(k => (p[k]?.length || 0) > 0)
+})
+const profileText = computed(() => {
+  const p = profile.value
+  if (!p) return ''
+  const parts: string[] = []
+  if (p.target_roles?.length) parts.push(`岗位 ${p.target_roles.join(' / ')}`)
+  if (p.tech_stack?.length) parts.push(`技术栈 ${p.tech_stack.join(' / ')}`)
+  if (p.companies?.length) parts.push(`公司 ${p.companies.join(' / ')}`)
+  if (p.seasons?.length) parts.push(`招聘季 ${p.seasons.join(' / ')}`)
+  if (p.content_types?.length) parts.push(`类型 ${p.content_types.join(' / ')}`)
+  if (p.keywords?.length) parts.push(`关键词 ${p.keywords.join(' / ')}`)
+  return parts.join(' · ')
+})
+function isHit(p: Post, label: string): boolean {
+  return !!p.match?.matched && (p.match.hits || []).some(h => h.label === label)
+}
+function matchLv(m?: PostMatch | null): string {
+  const p = m?.percent || 0
+  return p >= 66 ? 'lv-strong' : p >= 33 ? 'lv-mid' : 'lv-low'
+}
+function matchBrief(m?: PostMatch | null): string {
+  if (!m?.hits?.length) return ''
+  return m.hits.slice(0, 3).map(h => h.label).join(' · ')
+}
+function matchTitle(m?: PostMatch | null): string {
+  if (!m?.hits?.length) return ''
+  return m.hits.map(h => `${h.kind_label}：${h.label}`).join('；')
+}
+async function loadProfile() {
+  try {
+    const r = await api.getProfile()
+    profile.value = r.profile
+  } catch (e) {
+    emit('toast', String(e), true)
+  }
 }
 
 function seasonGroup(p: Post): string {
@@ -74,7 +132,7 @@ function avatarChar(name: string): string {
 }
 
 function hasFilter(): boolean {
-  return Boolean(q.value.trim() || contentType.value || season.value || tech.value || company.value || onlyFav.value)
+  return Boolean(q.value.trim() || contentType.value || season.value || tech.value || company.value || onlyFav.value || onlyMatched.value)
 }
 
 function clearFilters() {
@@ -84,6 +142,7 @@ function clearFilters() {
   tech.value = ''
   company.value = ''
   onlyFav.value = false
+  onlyMatched.value = false
   load()
 }
 
@@ -113,6 +172,8 @@ async function toggleFav(fp: string) {
 }
 
 async function load() {
+  const request = ++lastRequest
+  loadError.value = false
   loading.value = true
   try {
     const res = await api.posts({
@@ -122,22 +183,154 @@ async function load() {
       tech: tech.value,
       company: company.value,
       favorites_only: onlyFav.value,
+      matched_only: onlyMatched.value,
       limit: 100,
     })
+    if (request !== lastRequest) return
     items.value = res.items
     total.value = res.total
   } catch (e) {
+    if (request !== lastRequest) return
+    loadError.value = true
     emit('toast', String(e), true)
   } finally {
-    loading.value = false
+    if (request === lastRequest) loading.value = false
   }
 }
 
 async function openDetail(fp: string) {
+  viewerIndex.value = null
   try {
     detail.value = await api.postDetail(fp)
   } catch (e) {
     emit('toast', String(e), true)
+  }
+}
+
+// 正文（Markdown 渲染后）里的图片点击 → 打开对应大图；站外链接走新窗口
+function onArticleClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  if (!target || target.tagName !== 'IMG') return
+  const img = target as HTMLImageElement
+  const src = (img.getAttribute('src') || '').split('#')[0]
+  const list = detail.value?.images || []
+  const i = list.findIndex(u => u.split('#')[0] === src)
+  if (i >= 0) openViewer(i)
+}
+
+function preloadNeighbors() {
+  const n = viewerImages.value.length
+  const i = viewerIndex.value
+  if (i === null || n < 2) return
+  for (const k of [(i + 1) % n, (i - 1 + n) % n]) {
+    const img = new Image()
+    img.src = viewerImages.value[k]
+  }
+}
+
+function prepViewer() {
+  zoom.value = 1
+  pan.value = { x: 0, y: 0 }
+  drag.value = null
+}
+
+function openViewer(i: number) {
+  viewerIndex.value = i
+  prepViewer()
+  preloadNeighbors()
+}
+
+function closeViewer() {
+  viewerIndex.value = null
+  prepViewer()
+}
+
+function stepViewer(delta: number) {
+  const n = viewerImages.value.length
+  const i = viewerIndex.value
+  if (!n || i === null) return
+  viewerIndex.value = (i + delta + n) % n
+  prepViewer()
+  preloadNeighbors()
+}
+
+function clampPan() {
+  const el = imgEl.value
+  if (!el) return
+  const maxX = Math.max(0, (el.clientWidth * (zoom.value - 1)) / 2)
+  const maxY = Math.max(0, (el.clientHeight * (zoom.value - 1)) / 2)
+  pan.value = {
+    x: Math.min(maxX, Math.max(-maxX, pan.value.x)),
+    y: Math.min(maxY, Math.max(-maxY, pan.value.y)),
+  }
+}
+
+function applyZoom(z: number) {
+  const next = Math.min(4, Math.max(1, z))
+  zoom.value = next
+  if (next === 1) pan.value = { x: 0, y: 0 }
+  else clampPan()
+}
+
+function zoomIn() { applyZoom(zoom.value + 0.5) }
+function zoomOut() { applyZoom(zoom.value - 0.5) }
+function toggleZoom() { applyZoom(zoom.value > 1.01 ? 1 : 2) }
+
+function onWheel(e: WheelEvent) {
+  applyZoom(zoom.value * (e.deltaY < 0 ? 1.2 : 1 / 1.2))
+}
+
+function onImgDown(e: PointerEvent) {
+  const el = imgEl.value
+  if (!el) return
+  drag.value = { active: zoom.value > 1, sx: e.clientX, sy: e.clientY, ox: pan.value.x, oy: pan.value.y, moved: 0, id: e.pointerId }
+  try { el.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+}
+
+function onImgMove(e: PointerEvent) {
+  const d = drag.value
+  if (!d || d.id !== e.pointerId) return
+  const dx = e.clientX - d.sx
+  const dy = e.clientY - d.sy
+  d.moved = Math.max(d.moved, Math.hypot(dx, dy))
+  if (d.active) {
+    pan.value = { x: d.ox + dx, y: d.oy + dy }
+    clampPan()
+  }
+}
+
+function onImgUp(e: PointerEvent) {
+  const d = drag.value
+  if (!d || d.id !== e.pointerId) return
+  try { imgEl.value?.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+  if (d.moved < 5) toggleZoom()
+  drag.value = null
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (viewerIndex.value === null) {
+    if (e.key === 'Escape' && detail.value) detail.value = null
+    return
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    if (zoom.value > 1) applyZoom(1)
+    else closeViewer()
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    stepViewer(-1)
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault()
+    stepViewer(1)
+  } else if (e.key === '+' || e.key === '=') {
+    e.preventDefault()
+    zoomIn()
+  } else if (e.key === '-') {
+    e.preventDefault()
+    zoomOut()
+  } else if (e.key === '0') {
+    e.preventDefault()
+    applyZoom(1)
   }
 }
 
@@ -170,6 +363,27 @@ async function runRefreshImages() {
   }
 }
 
+const ocrBusy = ref(false)
+async function runOcr() {
+  if (!detail.value) return
+  const fp = detail.value.fingerprint
+  ocrBusy.value = true
+  try {
+    const r = await api.runOcr(fp)
+    if (detail.value?.fingerprint === fp) detail.value = { ...detail.value, ocr: r.ocr }
+    const res = r.result as { images?: number; failed?: number; error?: string }
+    const msg = res.error
+      ? `看图摘录未完成：${res.error}`
+      : `看图摘录完成：${res.images ?? 0} 张图${res.failed ? '，失败 ' + res.failed : ''}`
+    emit('toast', msg, Boolean(res.error))
+    emit('refresh')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    ocrBusy.value = false
+  }
+}
+
 async function runImport() {
   const paths = importPath.value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean)
   if (!paths.length) return
@@ -188,21 +402,40 @@ async function runImport() {
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', onKeydown)
+  await loadProfile()
   await loadFavorites()
   await load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 
 <template>
   <div>
-    <div class="discover-head">
-      <div class="search-pill">
-        <span class="icon">⌕</span>
-        <input v-model="q" placeholder="搜索面经、公司、技术栈、项目经历…" @keyup.enter="load" />
-        <button class="btn sm primary" :disabled="loading" @click="load">{{ loading ? '…' : '搜索' }}</button>
+    <header class="discover-head">
+      <div class="skyline" aria-hidden="true">
+        <span class="flight-trail"></span>
+        <span class="paper-plane"></span>
       </div>
-      <button class="btn" @click="showCollect = !showCollect">{{ showCollect ? '收起' : '采集 / 导入' }}</button>
-    </div>
+      <div class="library-title">
+        <h2>帖子库</h2>
+        <span>{{ stats.posts }} 篇帖子</span>
+        <span>{{ Object.keys(stats.companies).length }} 家公司</span>
+      </div>
+      <div class="discover-tools">
+        <form class="search-pill" role="search" @submit.prevent="load">
+          <HubIcon name="search" />
+          <input v-model="q" type="search" aria-label="搜索帖子" placeholder="搜索面经、公司、技术栈…" />
+          <button class="btn primary" :disabled="loading">搜索</button>
+        </form>
+        <button class="btn import-toggle" :aria-expanded="showCollect" @click="showCollect = !showCollect">
+          <HubIcon :name="showCollect ? 'close' : 'plus'" />{{ showCollect ? '收起' : '采集 / 导入' }}
+        </button>
+      </div>
+    </header>
 
     <div v-if="showCollect" class="card" style="margin-bottom:16px">
       <h3 class="card-title">低频增量采集 / 导入</h3>
@@ -232,43 +465,70 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="filter-bar">
-      <div class="filter-tabs">
-        <button class="tab-chip tone-chip t-all" :class="{ active: !contentType }" @click="contentType = ''; load()">
+    <section class="library-filters" aria-label="筛选帖子">
+      <div class="filter-tabs" role="group" aria-label="内容类型">
+        <button class="tab-chip" :aria-pressed="!contentType" @click="contentType = ''; load()">
           全部 <span style="opacity:.6">{{ stats.posts }}</span>
         </button>
-        <button v-for="(n, k) in props.stats.content_type" :key="k" class="tab-chip tone-chip"
-                :class="[typeClass(String(k)), { active: contentType === k }]" @click="contentType = String(k); load()">
+        <button v-for="(n, k) in props.stats.content_type" :key="k" class="tab-chip"
+                :aria-pressed="contentType === k" @click="contentType = String(k); load()">
           {{ k }} <span style="opacity:.6">{{ n }}</span>
         </button>
       </div>
-      <div class="filter-extra">
-        <select v-model="tech" class="select" @change="load">
-          <option value="">技术栈</option>
-          <option v-for="(n, k) in props.stats.tech_stack" :key="k" :value="k">{{ k }} ({{ n }})</option>
-        </select>
-        <select v-model="company" class="select" @change="load">
-          <option value="">公司</option>
-          <option v-for="(n, k) in props.stats.companies" :key="k" :value="k">{{ k }} ({{ n }})</option>
-        </select>
-        <button v-if="hasFilter()" class="btn sm" @click="clearFilters">清除</button>
+      <div class="filter-bar">
+        <div class="filter-extra">
+          <select v-model="tech" class="select" aria-label="技术栈" @change="load">
+            <option value="">技术栈</option>
+            <option v-for="(n, k) in props.stats.tech_stack" :key="k" :value="k">{{ k }} ({{ n }})</option>
+          </select>
+          <select v-model="company" class="select" aria-label="公司" @change="load">
+            <option value="">公司</option>
+            <option v-for="(n, k) in props.stats.companies" :key="k" :value="k">{{ k }} ({{ n }})</option>
+          </select>
+        </div>
+        <div class="season-row" role="group" aria-label="招聘季">
+          <button class="season-chip" :aria-pressed="!season" @click="season = ''; load()">全部招聘季</button>
+          <button v-for="g in ['实习', '秋招', '春招', '未标注']" :key="g" class="season-chip"
+                  :aria-pressed="season === g" @click="season = g; load()">
+            {{ g }} <span>{{ props.stats.season_groups?.[g] || 0 }}</span>
+          </button>
+        </div>
+        <button class="btn fav-chip" :aria-pressed="onlyFav" @click="onlyFav = !onlyFav; load()">
+          <HubIcon name="bookmark" />我的收藏 {{ stats.favorites || favSet.size }}
+        </button>
       </div>
+    </section>
+
+    <div class="profile-bar">
+      <strong role="status">
+        <template v-if="loading">加载中…</template>
+        <template v-else-if="loadError">加载失败</template>
+        <template v-else>
+          {{ hasFilter() ? '筛选结果' : '全部帖子' }} · {{ total }} 篇
+          <span v-if="total > items.length">（显示前 {{ items.length }} 篇）</span>
+        </template>
+      </strong>
+      <button v-if="hasFilter()" class="text-action" @click="clearFilters">清空筛选</button>
+      <span class="profile-bar-text" :title="profileText">{{ profileText }}</span>
+      <button v-if="profileActive" class="btn sm" :aria-pressed="onlyMatched" :class="{ primary: onlyMatched }" @click="onlyMatched = !onlyMatched; load()">
+        只看匹配
+      </button>
+      <button class="text-action" @click="emit('goProfile')">
+        {{ profileActive ? '编辑画像' : '设置画像，查看匹配度' }}<HubIcon name="arrow" />
+      </button>
     </div>
 
-    <div class="season-row">
-      <span class="muted" style="margin-right:2px">招聘季</span>
-      <button class="season-chip tone-chip s-none" :class="{ active: !season }" @click="season = ''; load()">全部</button>
-      <button v-for="g in ['实习', '秋招', '春招', '未标注']" :key="g" class="season-chip tone-chip"
-              :class="[seasonClass(g), { active: season === g }]" @click="season = g; load()">
-        {{ g }} <span style="opacity:.6">{{ props.stats.season_groups?.[g] || 0 }}</span>
-      </button>
-      <button class="season-chip tone-chip s-fav fav-chip" :class="{ active: onlyFav }" @click="onlyFav = !onlyFav; load()">
-        ♥ 我的收藏 <span style="opacity:.7">{{ props.stats.favorites || favSet.size }}</span>
-      </button>
+    <div v-if="loadError" class="card empty library-empty">
+      <strong>暂时无法读取帖子</strong>
+      <button class="btn" @click="load">重新加载</button>
     </div>
-
-    <div v-if="!items.length" class="card empty">没有匹配的帖子</div>
-    <div v-else class="note-grid">
+    <div v-else-if="!items.length && !loading" class="card empty library-empty">
+      <HubIcon :name="hasFilter() ? 'search' : 'folder'" />
+      <strong>{{ hasFilter() ? '没有匹配的帖子' : '帖子库还是空的' }}</strong>
+      <button v-if="hasFilter()" class="btn" @click="clearFilters">清空筛选</button>
+      <button v-else-if="!showCollect" class="btn primary" @click="showCollect = true">导入第一篇帖子</button>
+    </div>
+    <div v-else class="note-grid" :aria-busy="loading">
       <article v-for="p in items" :key="p.fingerprint" class="note-card" @click="openDetail(p.fingerprint)">
         <div class="note-cover" :class="[coverStyle(p), { 'has-img': p.images?.length }]">
           <img v-if="p.images?.length" class="cover-img" :src="p.images[0]" alt="" loading="lazy" />
@@ -277,18 +537,25 @@ onMounted(async () => {
             <div class="cover-badges">
               <span v-if="seasonGroup(p) !== '未标注'" class="cover-season tone-chip"
                     :class="seasonClass(seasonGroup(p))">{{ seasonGroup(p) }}</span>
-              <span v-if="p.images?.length" class="cover-img-count">🖼 {{ p.images.length }}</span>
+              <span v-if="p.images?.length" class="cover-img-count">{{ p.images.length }} 张图</span>
             </div>
           </div>
-          <div v-if="!p.images?.length" class="cover-title">{{ p.title }}</div>
+          <button class="cover-title"
+                  @click.stop="openDetail(p.fingerprint)">{{ p.title || p.content_preview || '查看帖子' }}</button>
           <div class="cover-bottom">
             <span class="cover-tag">{{ coverTag(p) }}</span>
           </div>
         </div>
         <div class="note-body">
-          <div class="note-title">{{ p.images?.length ? p.title : (p.content_preview || p.title) }}</div>
+          <div v-if="p.match?.matched" class="note-match" :title="matchTitle(p.match)">
+            <span class="match-badge" :class="matchLv(p.match)">✦ 匹配 {{ p.match.percent }}%</span>
+            <span class="note-match-hint">{{ matchBrief(p.match) }}</span>
+          </div>
+          <div v-if="p.images?.length || p.content_preview" class="note-title" :class="{ headline: p.images?.length }">
+            {{ p.images?.length ? (p.title || p.content_preview) : p.content_preview }}
+          </div>
           <div class="note-tags">
-            <span v-for="t in cardTags(p)" :key="t" class="note-tag">{{ t }}</span>
+            <span v-for="t in cardTags(p)" :key="t" class="note-tag" :class="{ hit: isHit(p, t) }">{{ t }}</span>
           </div>
           <div class="note-foot">
             <div class="note-author">
@@ -296,9 +563,10 @@ onMounted(async () => {
               <span>{{ p.author || '匿名' }}</span>
             </div>
             <button class="fav-btn" :class="{ on: favSet.has(p.fingerprint) }"
+                    :aria-pressed="favSet.has(p.fingerprint)" :aria-label="`收藏 ${p.title}`"
                     :title="favSet.has(p.fingerprint) ? '取消收藏' : '收藏'"
                     @click.stop="toggleFav(p.fingerprint)">
-              {{ favSet.has(p.fingerprint) ? '♥' : '♡' }}
+              <HubIcon name="bookmark" />
             </button>
           </div>
           <div v-if="p.quality_flags.length" class="note-warn">⚠ {{ p.quality_flags.join('；') }}</div>
@@ -316,7 +584,7 @@ onMounted(async () => {
               <span class="muted">{{ detail.publish_time || '' }}</span>
               <button class="fav-btn" :class="{ on: favSet.has(detail.fingerprint) }"
                       @click.stop="toggleFav(detail.fingerprint)">
-                {{ favSet.has(detail.fingerprint) ? '♥ 已收藏' : '♡ 收藏' }}
+                <HubIcon name="bookmark" /> {{ favSet.has(detail.fingerprint) ? '已收藏' : '收藏' }}
               </button>
             </div>
             <h3>{{ detail.title }}</h3>
@@ -324,23 +592,70 @@ onMounted(async () => {
               <span class="chip tone-chip" :class="typeClass(detail.content_type)">{{ detail.content_type }}</span>
               <span v-if="seasonGroup(detail) !== '未标注'" class="chip tone-chip"
                     :class="seasonClass(seasonGroup(detail))">{{ seasonGroup(detail) }}</span>
-              <span v-for="t in detail.job_tracks" :key="'t'+t" class="chip green">{{ t }}</span>
-              <span v-for="t in detail.tech_stack" :key="'s'+t" class="chip">{{ t }}</span>
-              <span v-for="c in detail.companies" :key="'c'+c" class="chip amber">{{ c }}</span>
+              <span v-for="t in detail.job_tracks" :key="'t'+t" class="chip green" :class="{ hit: isHit(detail, t) }">{{ t }}</span>
+              <span v-for="t in detail.tech_stack" :key="'s'+t" class="chip" :class="{ hit: isHit(detail, t) }">{{ t }}</span>
+              <span v-for="c in detail.companies" :key="'c'+c" class="chip amber" :class="{ hit: isHit(detail, c) }">{{ c }}</span>
+            </div>
+            <div v-if="detail.match?.matched" class="detail-match">
+              <span class="match-badge" :class="matchLv(detail.match)">✦ 匹配 {{ detail.match.percent }}%</span>
+              <span class="muted">命中你的画像：{{ matchTitle(detail.match) }}</span>
             </div>
           </div>
           <button class="btn sm" @click="detail = null">关闭</button>
         </div>
-        <div v-if="detail.images?.length" class="detail-images">
-          <a v-for="(u, i) in detail.images" :key="u" :href="u" target="_blank" rel="noopener"
-             class="detail-img-link" :title="'查看原图 ' + (i + 1) + ' ↗'">
-            <img :src="u" :alt="'原帖图片 ' + (i + 1)" loading="lazy" />
-          </a>
+        <div v-if="detail.images?.length" class="detail-ocr-bar">
+          <span class="muted">
+            {{ detail.ocr?.length
+              ? `已摘录 ${detail.ocr.length} / ${detail.images.length} 张图的文字（本机离线 OCR）`
+              : '正文在图片里？可以把图里的文字摘录出来（本机离线 OCR，单张约 5–10 秒）' }}
+          </span>
+          <button class="btn sm" :disabled="ocrBusy" @click="runOcr">
+            {{ ocrBusy ? '识别中…' : (detail.ocr?.length ? '重新摘录' : '识图摘录') }}
+          </button>
         </div>
-        <div class="article">{{ detail.content }}</div>
+        <div v-if="detail.ocr?.length" class="detail-ocr">
+          <div class="detail-ocr-title">图片文字摘录（OCR）</div>
+          <div v-for="o in detail.ocr" :key="o.image_url" class="detail-ocr-item">
+            <div class="muted">图 {{ detail.images.indexOf(o.image_url) + 1 }}</div>
+            <pre>{{ o.text }}</pre>
+          </div>
+        </div>
+        <div v-if="detail.content_html" class="article md" v-html="detail.content_html" @click="onArticleClick"></div>
+        <div v-else class="article plain">{{ detail.content }}</div>
         <div v-if="detail.url" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
           <a :href="detail.url" target="_blank" class="btn sm">查看原文 ↗</a>
         </div>
+      </div>
+    </div>
+
+    <div v-if="viewerIndex !== null && viewerImages.length" class="lightbox" @click.self="closeViewer">
+      <div class="lightbox-top">
+        <span class="lightbox-count">{{ viewerIndex + 1 }} / {{ viewerImages.length }}</span>
+        <span class="lightbox-hint">滚轮 / 点击放大 · 放大后拖动平移 · ← → 切换 · Esc 关闭</span>
+        <div class="lightbox-tools">
+          <button type="button" class="lightbox-btn" title="缩小 (-)" :disabled="zoom <= 1" @click.stop="zoomOut">−</button>
+          <span class="lightbox-zoom">{{ Math.round(zoom * 100) }}%</span>
+          <button type="button" class="lightbox-btn" title="放大 (+)" :disabled="zoom >= 4" @click.stop="zoomIn">＋</button>
+          <button type="button" class="lightbox-btn" title="关闭 (Esc)" @click="closeViewer">✕</button>
+        </div>
+      </div>
+      <button v-if="viewerImages.length > 1" type="button" class="lightbox-nav prev"
+              title="上一张 (←)" aria-label="上一张" @click.stop="stepViewer(-1)">‹</button>
+      <img ref="imgEl" class="lightbox-img" :class="{ zoomed: zoom > 1, dragging: !!drag?.active }"
+           :src="viewerImages[viewerIndex]" :alt="'原帖图片 ' + (viewerIndex + 1)"
+           :style="{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
+           draggable="false"
+           @wheel.prevent="onWheel"
+           @pointerdown="onImgDown" @pointermove="onImgMove" @pointerup="onImgUp" @pointercancel="onImgUp"
+           @dblclick.prevent />
+      <button v-if="viewerImages.length > 1" type="button" class="lightbox-nav next"
+              title="下一张 (→)" aria-label="下一张" @click.stop="stepViewer(1)">›</button>
+      <div v-if="viewerImages.length > 1" class="lightbox-strip" @click.stop>
+        <button v-for="(u, i) in viewerImages" :key="u" type="button" class="lightbox-thumb"
+                :class="{ active: i === viewerIndex }" :title="'第 ' + (i + 1) + ' 张'"
+                @click="viewerIndex = i; prepViewer(); preloadNeighbors()">
+          <img :src="u" alt="" loading="lazy" />
+        </button>
       </div>
     </div>
   </div>

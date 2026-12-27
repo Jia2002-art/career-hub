@@ -21,6 +21,7 @@ from typing import Any
 
 from .importers import make_fingerprint
 from .models import Post
+from .richtext import ensure_images_in_markdown, html_to_markdown, markdown_image_urls
 
 SEARCH_API = "https://gw-c.nowcoder.com/api/sparta/pc/search"
 DISCUSS_DETAIL_API = "https://gw-c.nowcoder.com/api/sparta/detail/content-data/detail"
@@ -50,7 +51,7 @@ class PlatformRateLimit(Exception):
 
 
 def html_to_text(raw: str) -> str:
-    """将牛客 discussion 的富文本 HTML 转为纯文本，保留段落换行。"""
+    """将牛客 discussion 的富文本 HTML 转为纯文本，保留段落换行（旧版逻辑，保留兼容）。"""
     if not raw:
         return ""
     text = re.sub(r"<script[^>]*>.*?</script>", "", raw, flags=re.DOTALL | re.IGNORECASE)
@@ -60,6 +61,27 @@ def html_to_text(raw: str) -> str:
     text = html.unescape(text).replace("\xa0", " ")
     text = re.sub(r"[ \t]+", " ", text)
     return re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+
+_HTML_TAG_RE = re.compile(r"<[a-zA-Z][^>]*>")
+
+
+def looks_like_html(value: Any) -> bool:
+    return isinstance(value, str) and "<" in value and bool(_HTML_TAG_RE.search(value))
+
+
+def sync_image_markdown(post: Post) -> None:
+    """让正文 Markdown 图片与 images 列表一致：正文引用的图补进列表，列表里缺的图补到文末。"""
+    in_md = markdown_image_urls(post.content)
+    if not in_md and not post.images:
+        return
+    ordered: list[str] = []
+    for url in [*in_md, *[u.split("#", 1)[0] for u in post.images if u]]:
+        if url and url not in ordered:
+            ordered.append(url)
+    post.content = ensure_images_in_markdown(post.content, ordered)
+    post.images = ordered
+    post.image_count = max(post.image_count, len(ordered))
 
 
 def _format_time(value: Any) -> str:
@@ -116,6 +138,8 @@ def _extract_images(data: dict[str, Any]) -> list[str]:
 
     def add(value: Any) -> None:
         url = _url_from(value)
+        if url:
+            url = url.split("#", 1)[0]  # 去掉 #pic_center 等展示定位片段
         if url and url not in seen:
             seen.add(url)
             found.append(url)
@@ -276,11 +300,23 @@ class NowcoderCollector:
 
         src = detail or preview
         title = str(src.get("title") or item.get("title") or "").strip()
-        content = _plain_text_field(src, "content") or _plain_text_field(src, "newContent")
-        if not content and src.get("richText"):
-            content = html_to_text(str(src["richText"]))
-        if not content and isinstance(preview.get("content"), str):
-            content = html_to_text(preview["content"])
+        # 富文本 HTML 优先转 Markdown，保留标题 / 表格 / 代码块 / 图片位置；否则回退纯文本
+        content, content_format = "", "text"
+        raw_html = ""
+        for field in ("content", "richText", "newContent"):
+            if looks_like_html(src.get(field)):
+                raw_html = str(src[field])
+                break
+        if raw_html:
+            content = html_to_markdown(raw_html)
+            if content:
+                content_format = "markdown"
+        if not content:
+            content = _plain_text_field(src, "content") or _plain_text_field(src, "newContent")
+            if not content and src.get("richText"):
+                content = html_to_text(str(src["richText"]))
+            if not content and isinstance(preview.get("content"), str):
+                content = html_to_text(preview["content"])
 
         images = _extract_images(src)
         if not images and src is preview:
@@ -290,6 +326,7 @@ class NowcoderCollector:
             note_id=f"nc:{kind}:{key}",
             title=title,
             content=content,
+            content_format=content_format,
             url=url,
             author=str(user.get("nickname") or ""),
             liked_count=_like_count(src),
@@ -299,6 +336,7 @@ class NowcoderCollector:
             images=images,
             source_file="nowcoder",
         )
+        sync_image_markdown(post)
         post.fingerprint = make_fingerprint(post)
         if not detail:
             post.quality_flags.append("详情接口失败，仅含搜索摘要")

@@ -7,11 +7,17 @@
     python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
     python run.py mcp                     # 启动 MCP stdio 工具层（供 Agent 调用）
     python run.py refresh-images          # 为库内已标记有图的帖子补原图直链（低频）
+    python run.py refresh-content         # 把旧帖重抓富文本并转 Markdown（表格/代码/图片）
+    python run.py ocr --type 简历 --limit 2  # 对带图帖子做离线看图摘录（OCR，CPU 本地）
     python run.py styles                  # 列出简历风格档案
     python run.py build-resume <简历稿> --style backend-impact [--role 后端开发] [--out 路径]
     python run.py reclassify              # 按当前规则离线重分类库内帖子
     python run.py export                  # 仅重新导出素材库
     python run.py stats                   # 查看分类统计
+    python run.py profile                 # 查看用户画像与命中的帖子
+    python run.py apps                    # 投递记录概览：漏斗 / 版本通过率 / 调整建议
+    python run.py capture                 # 立即截屏识别，生成一条待确认投递草稿
+    python run.py hotkey                  # 全局快捷键 Ctrl+Alt+J 截屏识别（需 Web 服务在跑）
     python run.py clear --yes             # 清空本地库
 """
 
@@ -25,14 +31,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from career_hub.applications import ApplicationStore  # noqa: E402
 from career_hub.nowcoder import DEFAULT_QUERIES  # noqa: E402
 from career_hub.pipeline import (  # noqa: E402
-    run_export, run_import, run_nowcoder, run_reclassify, run_refresh_images,
+    run_export, run_import, run_nowcoder, run_ocr, run_reclassify, run_refresh_content,
+    run_refresh_images,
 )
+from career_hub.profile import Profile, match_post, profile_summary  # noqa: E402
 from career_hub.resume_builder import build_resume, list_styles  # noqa: E402
+from career_hub.resume_store import ResumeStore  # noqa: E402
 from career_hub.store import Store  # noqa: E402
 
 DB_PATH = ROOT / "data" / "career_hub.db"
+RESUME_DB_PATH = ROOT / "data" / "resumes.db"
 EXPORT_DIR = ROOT / "data" / "exports"
 RAW_DIR = ROOT / "data" / "raw"
 SAMPLE_DIR = ROOT / "sample_data"
@@ -66,6 +77,16 @@ def main() -> None:
     p_img.add_argument("--max-posts", type=int, default=5, help="最多补几篇（默认 5，上限 10）")
     p_img.add_argument("--delay", type=float, default=2.0, help="请求间隔秒（下限 2.0）")
     p_img.add_argument("--max-requests", type=int, default=8, help="总请求上限（默认 8，上限 16）")
+    p_rich = sub.add_parser("refresh-content", help="把旧帖重新抓取富文本并转成 Markdown（表格/代码/图片）")
+    p_rich.add_argument("--max-posts", type=int, default=30, help="最多回填几篇（默认 30）")
+    p_rich.add_argument("--delay", type=float, default=2.0, help="请求间隔秒（下限 2.0）")
+    p_rich.add_argument("--max-requests", type=int, default=40, help="总请求上限（默认 40）")
+    p_ocr = sub.add_parser("ocr", help="对带图帖子做离线看图摘录（OCR）")
+    p_ocr.add_argument("--fingerprint", default="", help="只处理指定帖子（详情页指纹）")
+    p_ocr.add_argument("--type", dest="ctype", default="", help="只处理某内容类型，如 简历")
+    p_ocr.add_argument("--limit", type=int, default=1, help="本次最多处理几篇帖子（默认 1）")
+    p_ocr.add_argument("--max-images", type=int, default=4, help="每篇最多识别几张图（默认 4）")
+    p_ocr.add_argument("--force", action="store_true", help="已摘录过的图片也重新识别")
     sub.add_parser("reclassify", help="按当前规则离线重分类并重新导出")
     sub.add_parser("styles", help="列出简历风格档案")
     p_build = sub.add_parser("build-resume", help="按风格档案生成简历 Markdown")
@@ -75,8 +96,13 @@ def main() -> None:
     p_build.add_argument("--out", default="", help="输出路径（默认 data/exports/resume_<style>.md）")
     sub.add_parser("export", help="重新导出分类索引与 Markdown 素材库")
     sub.add_parser("stats", help="打印分类统计")
+    sub.add_parser("profile", help="查看用户画像与命中的帖子")
     p_web = sub.add_parser("web", help="启动本地 Web 应用")
     p_web.add_argument("--port", type=int, default=8000)
+    sub.add_parser("apps", help="查看投递记录、漏斗、版本通过率与调整建议")
+    sub.add_parser("capture", help="立即截屏识别并生成一条待确认投递草稿")
+    p_hotkey = sub.add_parser("hotkey", help="启动全局快捷键截屏识别（Ctrl+Alt+J，需 Web 服务在跑）")
+    p_hotkey.add_argument("--port", type=int, default=8000)
     sub.add_parser("mcp", help="启动 MCP stdio 工具层")
     p_clear = sub.add_parser("clear", help="清空本地数据库")
     p_clear.add_argument("--yes", action="store_true")
@@ -87,6 +113,10 @@ def main() -> None:
         from career_hub.mcp_server import serve
         serve()
         return
+
+    if args.cmd == "hotkey":
+        from career_hub.hotkey import listen
+        sys.exit(listen(args.port))
 
     store = Store(DB_PATH)
 
@@ -132,12 +162,39 @@ def main() -> None:
             store, max_posts=args.max_posts, delay=args.delay, max_requests=args.max_requests
         )
         print("补图完成：", json.dumps(result, ensure_ascii=False))
+    elif args.cmd == "refresh-content":
+        result = run_refresh_content(
+            store, max_posts=args.max_posts, delay=args.delay, max_requests=args.max_requests
+        )
+        print("富文本回填完成：", json.dumps(result, ensure_ascii=False))
+    elif args.cmd == "ocr":
+        result = run_ocr(
+            store, fingerprint=args.fingerprint, content_type=args.ctype,
+            limit=args.limit, max_images=args.max_images, force=args.force,
+        )
+        print("看图摘录完成：", json.dumps(result, ensure_ascii=False))
+        if result.get("error"):
+            sys.exit(1)
     elif args.cmd == "reclassify":
         print("离线重分类完成：", json.dumps(run_reclassify(store), ensure_ascii=False))
     elif args.cmd == "export":
         pass
     elif args.cmd == "stats":
         print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+        return
+    elif args.cmd == "profile":
+        prof = Profile.from_dict(store.load_profile())
+        print("我的画像：", profile_summary(prof))
+        posts = store.load_posts()
+        if prof.is_empty:
+            print("画像为空：在 Web 的「我的画像」里填目标岗位/技术栈后，帖子会被标记匹配度。")
+            return
+        pairs = [(p, match_post(p, prof)) for p in posts]
+        matched = [(p, m) for p, m in pairs if m["matched"]]
+        print(f"命中 {len(matched)} / {len(posts)} 篇")
+        for p, m in sorted(matched, key=lambda x: -x[1]["score"])[:10]:
+            labels = "、".join(h["label"] for h in m["hits"])
+            print(f"  [{m['percent']:3d}] {p.content_type} | {(p.title or '(无标题)')[:34]} | {labels}")
         return
     elif args.cmd == "styles":
         data = list_styles(store)
@@ -165,6 +222,62 @@ def main() -> None:
               f" · 变更 {st['changes']} 处 · 待补 {st['pending']} 项")
         if result["recommended_style"] and result["recommended_style"] != args.style:
             print(f"  提示：按目标岗位「{args.role}」推荐风格 {result['recommended_style']}")
+        return
+
+    elif args.cmd in ("apps", "capture"):
+        resumes = ResumeStore(RESUME_DB_PATH)
+        apps = ApplicationStore(RESUME_DB_PATH, resumes=resumes)
+        if args.cmd == "capture":
+            from career_hub.screen_capture import capture_and_extract
+            known = [r["company"] for r in apps.list(include_drafts=True) if r.get("company")]
+            data = capture_and_extract(known_companies=known)
+            draft = apps.create(
+                {
+                    "company": data.get("company", ""),
+                    "position": data.get("position", ""),
+                    "channel": data.get("channel", ""),
+                    "applied_at": data.get("applied_at", ""),
+                },
+                source="screen_ocr", needs_review=True, ocr_text=(data.get("text") or "")[:8000],
+            )
+            dup = apps.find_similar(draft.get("company", ""), draft.get("position", ""))
+            print("已生成待确认草稿：", draft["id"])
+            print(f"  公司：{data.get('company') or '（未识别）'}")
+            print(f"  岗位：{data.get('position') or '（未识别）'}")
+            print(f"  渠道：{data.get('channel') or '（未识别）'}")
+            print(f"  日期：{data.get('applied_at')}")
+            print(f"  OCR：{data.get('lines')} 行，用时 {data.get('elapsed')}s，截图 {data.get('capture')}")
+            if dup:
+                print(f"  ⚠ 可能重复：{dup['company']} · {dup['position']}（{dup['applied_at']}）")
+            print("到 Web「投递追踪」页顶部核对确认。")
+            return
+        st = apps.stats()
+        t = st["totals"]
+        print(
+            f"投递 {t['applications']} 份（进行中 {t['active']} · Offer {t['offer']} · "
+            f"未通过 {t['rejected']} · 已放弃 {t['withdrawn']} · 草稿 {t['drafts']}）"
+        )
+        for row in st["funnel"]:
+            print(
+                f"  {row['label']:<6} {row['reached']:>3} 份  相对上一步 {round(row['from_prev']*100):>3}%  "
+                f"相对投递 {round(row['from_start']*100):>3}%"
+            )
+        if st["by_version"]:
+            print("按简历版本：")
+            for g in st["by_version"]:
+                rate = f"{round(g['screening_rate']*100)}%" if g["applications"] else "-"
+                print(
+                    f"  {g['label']:<28} 投 {g['applications']:>2} · 初筛通过 {g['screening_passed']:>2} ({rate})"
+                    f" · 进面 {g['interview_reached']:>2} · Offer {g['offer']}"
+                )
+        if st["suggestions"]:
+            print("调整建议：")
+            for s in st["suggestions"]:
+                tag = {"high": "高", "mid": "中", "info": "提示"}.get(s["level"], "")
+                print(f"  [{tag}] {s['title']}")
+                print(f"        {s['detail']}")
+                for act in s.get("actions", [])[:2]:
+                    print(f"        - {act}")
         return
 
     outputs = run_export(store, EXPORT_DIR)
