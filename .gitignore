@@ -40,3 +40,5 @@ data/chat.db
 data/chat.db-*
 # 一次性打包/上传临时脚本（含本机绝对路径）
 Prepare-Career-Hub-*.cmd
+# 本地工作区记忆（非开源交付内容）
+.workbuddy/
