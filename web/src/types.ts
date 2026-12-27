@@ -10,6 +10,7 @@ export interface Post {
   source_keyword: string
   publish_time: string
   image_count: number
+  images: string[]
   source_file: string
   content_type: string
   job_tracks: string[]
@@ -30,6 +31,7 @@ export interface Stats {
   seasons: Record<string, number>
   season_groups: Record<string, number>
   favorites: number
+  with_images: number
   needs_ocr: number
   recent_imports: Array<Record<string, unknown>>
 }

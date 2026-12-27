@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T10:35:36",
+  "generated_at": "2026-12-27T11:07:12",
   "statistical_note": "content_type 为单标签，各类型之和 = 帖子总数；job_tracks / tech_stack / companies / seasons 为多标签，按含该标签的帖子数统计，可重叠。",
   "stats": {
     "posts": 18,

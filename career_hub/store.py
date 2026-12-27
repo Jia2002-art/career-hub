@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS posts (
     source_keyword TEXT,
     publish_time TEXT,
     image_count INTEGER DEFAULT 0,
+    images TEXT DEFAULT '[]',
     source_file TEXT,
     content_type TEXT,
     job_tracks TEXT,
@@ -76,6 +77,10 @@ class Store:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             conn.executescript(SCHEMA)
+            # 兼容旧库：补列而不重建表，避免丢失已有收藏与数据
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(posts)").fetchall()}
+            if "images" not in cols:
+                conn.execute("ALTER TABLE posts ADD COLUMN images TEXT DEFAULT '[]'")
 
     @contextmanager
     def _connection(self):
@@ -100,13 +105,16 @@ class Store:
                 if not existed:
                     inserted += 1
                 conn.execute("""
-                    INSERT OR REPLACE INTO posts VALUES (
-                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-                    )
+                    INSERT OR REPLACE INTO posts (
+                        fingerprint, note_id, title, content, url, author, liked_count,
+                        source_keyword, publish_time, image_count, images, source_file,
+                        content_type, job_tracks, tech_stack, companies, seasons,
+                        needs_ocr, quality_flags, updated_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, (
                     post.fingerprint, post.note_id, post.title, post.content, post.url,
                     post.author, post.liked_count, post.source_keyword, post.publish_time,
-                    post.image_count, post.source_file, post.content_type,
+                    post.image_count, _j(post.images), post.source_file, post.content_type,
                     _j(post.job_tracks), _j(post.tech_stack), _j(post.companies),
                     _j(post.seasons), int(post.needs_ocr), _j(post.quality_flags), now,
                 ))
@@ -135,7 +143,8 @@ class Store:
             note_id=r["note_id"] or "", title=r["title"] or "", content=r["content"] or "",
             url=r["url"] or "", author=r["author"] or "", liked_count=r["liked_count"] or 0,
             source_keyword=r["source_keyword"] or "", publish_time=r["publish_time"] or "",
-            image_count=r["image_count"] or 0, source_file=r["source_file"] or "",
+            image_count=r["image_count"] or 0, images=_lj(r["images"] if "images" in r.keys() else None),
+            source_file=r["source_file"] or "",
             fingerprint=r["fingerprint"], content_type=r["content_type"] or "其他",
             job_tracks=_lj(r["job_tracks"]), tech_stack=_lj(r["tech_stack"]),
             companies=_lj(r["companies"]), seasons=_lj(r["seasons"]),

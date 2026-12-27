@@ -9,7 +9,10 @@ from .classifier import classify_post
 from .exporter import export_all
 from .extractor import extract_snippets
 from .importers import dedupe, import_path
-from .nowcoder import NowcoderCollector, save_raw_report
+from .nowcoder import (
+    DISCUSS_DETAIL_API, MOMENT_DETAIL_API, PlatformRateLimit, RequestBudgetExceeded,
+    NowcoderCollector, _extract_images, parse_nowcoder_url, save_raw_report,
+)
 from .store import Store
 
 
@@ -60,6 +63,48 @@ def run_nowcoder(store: Store, queries: list[str], pages: int = 1, max_details: 
     if raw_dir is not None and posts:
         report["raw_file"] = str(save_raw_report(raw_dir, report, posts))
     return report
+
+
+def run_refresh_images(store: Store, max_posts: int = 5, delay: float = 2.0,
+                       max_requests: int = 8) -> dict[str, Any]:
+    """为库内「有图但缺链接」的牛客帖子补原图直链；低频、增量、不重跑搜索。"""
+    targets = [
+        p for p in store.load_posts()
+        if p.image_count > 0 and not p.images and parse_nowcoder_url(p.url)
+    ][:max(1, min(max_posts, 10))]
+    collector = NowcoderCollector(delay=max(2.0, delay), max_requests=max(1, min(max_requests, 16)))
+    updated = 0
+    total_images = 0
+    stopped_reason = ""
+    for post in targets:
+        parsed = parse_nowcoder_url(post.url)
+        if not parsed:
+            continue
+        kind, key = parsed
+        api = f"{MOMENT_DETAIL_API}/{key}" if kind == "moment" else f"{DISCUSS_DETAIL_API}/{key}"
+        try:
+            detail = collector._request_json(api).get("data") or {}
+        except (RequestBudgetExceeded, PlatformRateLimit) as exc:
+            stopped_reason = str(exc)
+            break
+        except Exception as exc:
+            print(f"  [warn] 补图失败 {key}：{exc}")
+            continue
+        images = _extract_images(detail)
+        if not images:
+            continue
+        post.images = images
+        post.image_count = max(post.image_count, len(images))
+        store.save_posts([post], {}, record_import=False)
+        updated += 1
+        total_images += len(images)
+    return {
+        "targets": len(targets),
+        "updated": updated,
+        "images": total_images,
+        "requests": collector.request_count,
+        "stopped_reason": stopped_reason,
+    }
 
 
 def run_reclassify(store: Store) -> dict[str, Any]:

@@ -289,3 +289,37 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-weight: 600;
 }
 .cover-type.tone-chip, .cover-season.tone-chip { font-weight: 600; }
+
+/* 原图直链展示：不转存文件，首图做封面、详情内嵌缩略图 */
+.note-cover.has-img { color: #fff; }
+.note-cover.has-img::after { display: none; }
+.note-cover.has-img::before {
+  content: ""; position: absolute; inset: 0; z-index: 0;
+  background: linear-gradient(180deg, rgba(15,23,42,.52), rgba(15,23,42,.42) 45%, rgba(15,23,42,.82));
+}
+.note-cover.has-img .cover-title { text-shadow: 0 1px 8px rgba(0,0,0,.55); }
+.note-cover .cover-img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; z-index: 0;
+}
+.cover-badges { position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; }
+.cover-img-count {
+  font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+  background: rgba(15,23,42,.62); color: #fff;
+}
+.cover-bottom { position: relative; z-index: 1; display: flex; }
+.note-cover.has-img .cover-tag { background: rgba(255,255,255,.85); color: #1f2329; }
+
+.detail-images {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px; margin: 14px 0 18px;
+}
+.detail-img-link {
+  display: block; border-radius: 6px; overflow: hidden;
+  border: 1px solid var(--border); background: var(--surface-soft);
+}
+.detail-img-link img {
+  display: block; width: 100%; height: 132px; object-fit: cover;
+  transition: transform .15s, opacity .15s;
+}
+.detail-img-link:hover img { transform: scale(1.03); opacity: .9; }

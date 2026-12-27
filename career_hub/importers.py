@@ -72,16 +72,35 @@ def make_fingerprint(post: Post) -> str:
     return "hash:" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
 
 
+def _normalize_image_urls(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        url = item if isinstance(item, str) else (
+            item.get("src") or item.get("url") or item.get("imageUrl") if isinstance(item, dict) else None
+        )
+        if isinstance(url, str) and url.startswith(("http://", "https://")) and url not in out:
+            out.append(url)
+    return out
+
+
 def post_from_dict(data: dict[str, Any], source_file: str = "") -> Post | None:
     title = str(_pick(data, "title") or "").strip()
     content = str(_pick(data, "content") or "").strip()
     if not title and not content:
         return None
 
-    images = data.get("images") or data.get("image_list") or []
+    images = _normalize_image_urls(
+        data.get("images") or data.get("image_list") or data.get("contentImageUrls") or data.get("imageUrls")
+    )
+    if not images and isinstance(content, str):
+        images = _normalize_image_urls(re.findall(r"""<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']""", content, re.I))
     img_count = _pick(data, "image_count")
     if img_count is None:
-        img_count = len(images) if isinstance(images, list) else 0
+        img_count = len(images)
     try:
         img_count = int(img_count)
     except (TypeError, ValueError):
@@ -96,7 +115,8 @@ def post_from_dict(data: dict[str, Any], source_file: str = "") -> Post | None:
         liked_count=_parse_likes(_pick(data, "liked_count")),
         source_keyword=str(_pick(data, "source_keyword") or "").strip(),
         publish_time=str(_pick(data, "publish_time") or "").strip(),
-        image_count=img_count,
+        image_count=max(int(img_count), len(images)),
+        images=images,
         source_file=source_file,
     )
     post.fingerprint = make_fingerprint(post)
@@ -111,6 +131,10 @@ def _extract_meta_from_text(body: str, post: Post) -> None:
     m = re.search(r"(?:点赞|赞数|likes)[：:]\s*(\d+(?:\.\d+)?\s*[万wkK]?)", body, flags=re.IGNORECASE)
     if m and not post.liked_count:
         post.liked_count = _parse_likes(m.group(1))
+    urls = _normalize_image_urls(re.findall(r"!\[[^\]]*\]\((https?://[^)\s]+)\)", body))
+    if urls:
+        post.images = list(dict.fromkeys([*post.images, *urls]))
+        post.image_count = max(post.image_count, len(post.images))
 
 
 def _split_documents(text: str, sep: str) -> list[str]:
@@ -191,9 +215,14 @@ class _ManualHTMLParser(html.parser.HTMLParser):
         self._current_lines: list[str] = []
         self._tag = ""
         self._buffer: list[str] = []
+        self.images: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._tag = tag
+        if tag == "img":
+            src = next((v for k, v in attrs if k == "src" and v), "")
+            if src.startswith(("http://", "https://")) and src not in self.images:
+                self.images.append(src)
         if tag in ("h1", "h2", "h3", "p", "li"):
             self._buffer = []
 
@@ -229,6 +258,9 @@ def import_html(path: Path) -> list[Post]:
     for title, lines in parser.finish():
         body = "\n".join(lines)
         post = Post(title=title, content=body, source_file=path.name)
+        if parser.images:
+            post.images = list(parser.images)
+            post.image_count = max(post.image_count, len(parser.images))
         _extract_meta_from_text(body, post)
         post.fingerprint = make_fingerprint(post)
         if post.title or post.content:

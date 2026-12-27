@@ -17,6 +17,7 @@ class Post:
     source_keyword: str = ""
     publish_time: str = ""
     image_count: int = 0
+    images: list[str] = field(default_factory=list)  # 原图直链，不转存
     source_file: str = ""
     fingerprint: str = ""
 

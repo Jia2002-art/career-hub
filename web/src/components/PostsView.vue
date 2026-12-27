@@ -156,6 +156,20 @@ async function runCollect() {
   }
 }
 
+async function runRefreshImages() {
+  busy.value = true
+  try {
+    const r = await api.refreshImages()
+    emit('toast', `补图完成：待补 ${r.targets} 篇 / 已补 ${r.updated} 篇 / 链接 ${r.images} 条 / 请求 ${r.requests} 次${r.stopped_reason ? '（已停止：' + r.stopped_reason + '）' : ''}`)
+    await load()
+    emit('refresh')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function runImport() {
   const paths = importPath.value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean)
   if (!paths.length) return
@@ -212,6 +226,10 @@ onMounted(async () => {
         </div>
         <button class="btn" :disabled="busy" @click="runImport">导入</button>
       </div>
+      <div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+        <span class="muted" style="flex:1">已标记有图但缺链接的帖子，可低频补原图直链（最多 5 篇 / 8 次请求，间隔 2s）</span>
+        <button class="btn sm" :disabled="busy" @click="runRefreshImages">{{ busy ? '补图中…' : '补原图链接' }}</button>
+      </div>
     </div>
 
     <div class="filter-bar">
@@ -252,17 +270,23 @@ onMounted(async () => {
     <div v-if="!items.length" class="card empty">没有匹配的帖子</div>
     <div v-else class="note-grid">
       <article v-for="p in items" :key="p.fingerprint" class="note-card" @click="openDetail(p.fingerprint)">
-        <div class="note-cover" :class="coverStyle(p)">
+        <div class="note-cover" :class="[coverStyle(p), { 'has-img': p.images?.length }]">
+          <img v-if="p.images?.length" class="cover-img" :src="p.images[0]" alt="" loading="lazy" />
           <div class="note-cover-top">
             <span class="cover-type tone-chip" :class="typeClass(p.content_type)">{{ p.content_type }}</span>
-            <span v-if="seasonGroup(p) !== '未标注'" class="cover-season tone-chip"
-                  :class="seasonClass(seasonGroup(p))">{{ seasonGroup(p) }}</span>
+            <div class="cover-badges">
+              <span v-if="seasonGroup(p) !== '未标注'" class="cover-season tone-chip"
+                    :class="seasonClass(seasonGroup(p))">{{ seasonGroup(p) }}</span>
+              <span v-if="p.images?.length" class="cover-img-count">🖼 {{ p.images.length }}</span>
+            </div>
           </div>
-          <div class="cover-title">{{ p.title }}</div>
-          <span class="cover-tag">{{ coverTag(p) }}</span>
+          <div v-if="!p.images?.length" class="cover-title">{{ p.title }}</div>
+          <div class="cover-bottom">
+            <span class="cover-tag">{{ coverTag(p) }}</span>
+          </div>
         </div>
         <div class="note-body">
-          <div class="note-title">{{ p.content_preview || p.title }}</div>
+          <div class="note-title">{{ p.images?.length ? p.title : (p.content_preview || p.title) }}</div>
           <div class="note-tags">
             <span v-for="t in cardTags(p)" :key="t" class="note-tag">{{ t }}</span>
           </div>
@@ -306,6 +330,12 @@ onMounted(async () => {
             </div>
           </div>
           <button class="btn sm" @click="detail = null">关闭</button>
+        </div>
+        <div v-if="detail.images?.length" class="detail-images">
+          <a v-for="(u, i) in detail.images" :key="u" :href="u" target="_blank" rel="noopener"
+             class="detail-img-link" :title="'查看原图 ' + (i + 1) + ' ↗'">
+            <img :src="u" :alt="'原帖图片 ' + (i + 1)" loading="lazy" />
+          </a>
         </div>
         <div class="article">{{ detail.content }}</div>
         <div v-if="detail.url" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">

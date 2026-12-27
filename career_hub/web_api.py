@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from .classifier import season_group
 from .diagnostician import diagnose
-from .pipeline import run_export, run_import, run_nowcoder
+from .pipeline import run_export, run_import, run_nowcoder, run_refresh_images
 from .resume_store import ResumeStore
 from .store import Store
 
@@ -96,6 +96,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         data = store.stats()
         data["season_groups"] = dict(Counter(season_group(p.seasons) for p in store.load_posts()))
         data["favorites"] = len(store.favorites())
+        data["with_images"] = sum(1 for p in store.load_posts() if p.images)
         return data
 
     @app.get("/api/posts")
@@ -191,6 +192,16 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             )
         except Exception as exc:
             raise HTTPException(502, f"采集失败：{exc}") from exc
+        run_export(store, export_dir)
+        return result
+
+    @app.post("/api/refresh-images")
+    def refresh_images() -> dict[str, Any]:
+        """为已标记有图但缺链接的帖子补原图直链（低频，最多 5 篇 / 8 次请求）。"""
+        try:
+            result = run_refresh_images(store, max_posts=5, delay=2.0, max_requests=8)
+        except Exception as exc:
+            raise HTTPException(502, f"补图失败：{exc}") from exc
         run_export(store, export_dir)
         return result
 

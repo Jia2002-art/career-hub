@@ -45,6 +45,7 @@ export const api = {
   }) => request<Record<string, unknown>>('/api/nowcoder', { method: 'POST', body: JSON.stringify(body) }),
   importPaths: (paths: string[]) =>
     request<Record<string, unknown>>('/api/import', { method: 'POST', body: JSON.stringify({ paths }) }),
+  refreshImages: () => request<Record<string, unknown>>('/api/refresh-images', { method: 'POST' }),
 
   listResumes: () => request<Resume[]>('/api/resumes'),
   createResume: (body: { title: string; content: string; target_role: string; note?: string }) =>

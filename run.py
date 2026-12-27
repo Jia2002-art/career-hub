@@ -6,6 +6,7 @@
     python run.py import <文件或目录> ...  # 导入公开帖子文本并自动导出
     python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
     python run.py mcp                     # 启动 MCP stdio 工具层（供 Agent 调用）
+    python run.py refresh-images          # 为库内已标记有图的帖子补原图直链（低频）
     python run.py reclassify              # 按当前规则离线重分类库内帖子
     python run.py export                  # 仅重新导出素材库
     python run.py stats                   # 查看分类统计
@@ -23,7 +24,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from career_hub.nowcoder import DEFAULT_QUERIES  # noqa: E402
-from career_hub.pipeline import run_export, run_import, run_nowcoder, run_reclassify  # noqa: E402
+from career_hub.pipeline import (  # noqa: E402
+    run_export, run_import, run_nowcoder, run_reclassify, run_refresh_images,
+)
 from career_hub.store import Store  # noqa: E402
 
 DB_PATH = ROOT / "data" / "career_hub.db"
@@ -56,6 +59,10 @@ def main() -> None:
     p_nc.add_argument("--no-tag", action="store_true", help="不限定「面经」标签，便于搜简历/项目帖")
     p_import = sub.add_parser("import", help="导入 JSON/CSV/Markdown/TXT/HTML")
     p_import.add_argument("paths", nargs="+")
+    p_img = sub.add_parser("refresh-images", help="为库内有图但缺链接的帖子补原图直链")
+    p_img.add_argument("--max-posts", type=int, default=5, help="最多补几篇（默认 5，上限 10）")
+    p_img.add_argument("--delay", type=float, default=2.0, help="请求间隔秒（下限 2.0）")
+    p_img.add_argument("--max-requests", type=int, default=8, help="总请求上限（默认 8，上限 16）")
     sub.add_parser("reclassify", help="按当前规则离线重分类并重新导出")
     sub.add_parser("export", help="重新导出分类索引与 Markdown 素材库")
     sub.add_parser("stats", help="打印分类统计")
@@ -111,6 +118,11 @@ def main() -> None:
             sys.exit(1)
         result = run_import(store, paths)
         print("导入完成：", json.dumps(result, ensure_ascii=False))
+    elif args.cmd == "refresh-images":
+        result = run_refresh_images(
+            store, max_posts=args.max_posts, delay=args.delay, max_requests=args.max_requests
+        )
+        print("补图完成：", json.dumps(result, ensure_ascii=False))
     elif args.cmd == "reclassify":
         print("离线重分类完成：", json.dumps(run_reclassify(store), ensure_ascii=False))
     elif args.cmd == "export":

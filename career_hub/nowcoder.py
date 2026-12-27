@@ -94,6 +94,66 @@ def _like_count(data: dict[str, Any]) -> int:
         return 0
 
 
+def _url_from(value: Any) -> str:
+    if isinstance(value, str):
+        v = value.strip()
+        return v if v.startswith(("http://", "https://")) else ""
+    if isinstance(value, dict):
+        for key in ("src", "url", "imageUrl", "image_url", "link"):
+            v = value.get(key)
+            if isinstance(v, str) and v.startswith(("http://", "https://")):
+                return v
+    return ""
+
+
+IMG_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+
+
+def _extract_images(data: dict[str, Any]) -> list[str]:
+    """提取原图直链（去重保序），只存链接不转存文件。"""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: Any) -> None:
+        url = _url_from(value)
+        if url and url not in seen:
+            seen.add(url)
+            found.append(url)
+
+    img_moment = data.get("imgMoment")
+    if isinstance(img_moment, list):
+        for item in img_moment:
+            add(item)
+    elif isinstance(img_moment, dict):
+        for key in ("images", "urls", "list"):
+            items = img_moment.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    add(item)
+
+    for key in ("contentImageUrls", "images", "image_list", "imageUrls"):
+        value = data.get(key)
+        if isinstance(value, list):
+            for item in value:
+                add(item)
+        elif isinstance(value, str):
+            add(value)
+
+    for key in ("content", "richText", "newContent"):
+        value = data.get(key)
+        if isinstance(value, str):
+            for url in IMG_SRC_RE.findall(value):
+                add(html.unescape(url))
+        elif isinstance(value, dict):
+            for part in value.get("data") or []:
+                if not isinstance(part, dict):
+                    continue
+                for url in IMG_SRC_RE.findall(str(part.get("text", ""))):
+                    add(html.unescape(url))
+                add(part.get("image") or part.get("url"))
+    return found
+
+
 def _image_count(data: dict[str, Any]) -> int:
     urls = data.get("contentImageUrls")
     if isinstance(urls, list):
@@ -104,6 +164,17 @@ def _image_count(data: dict[str, Any]) -> int:
     if isinstance(img_moment, dict):
         return len(img_moment.get("images") or img_moment.get("urls") or [])
     return 0
+
+
+def parse_nowcoder_url(url: str) -> tuple[str, str] | None:
+    """从原文链接反解 (kind, key)，用于已入库帖子补图而不重跑搜索。"""
+    m = re.search(r"/feed/main/detail/([A-Za-z0-9]+)", url or "")
+    if m:
+        return "moment", m.group(1)
+    m = re.search(r"/discuss/(\d+)", url or "")
+    if m:
+        return "discuss", m.group(1)
+    return None
 
 
 class NowcoderCollector:
@@ -211,6 +282,9 @@ class NowcoderCollector:
         if not content and isinstance(preview.get("content"), str):
             content = html_to_text(preview["content"])
 
+        images = _extract_images(src)
+        if not images and src is preview:
+            images = _extract_images(detail)
         user = src.get("userBrief") or {}
         post = Post(
             note_id=f"nc:{kind}:{key}",
@@ -221,7 +295,8 @@ class NowcoderCollector:
             liked_count=_like_count(src),
             source_keyword=item.get("query", ""),
             publish_time=_format_time(src.get("createdAt") or src.get("createTime") or src.get("showTime")),
-            image_count=_image_count(src),
+            image_count=max(_image_count(src), len(images)),
+            images=images,
             source_file="nowcoder",
         )
         post.fingerprint = make_fingerprint(post)
