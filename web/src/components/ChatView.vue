@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
-import type { ChatCard, ChatConfig, ChatMessage, ChatPending, ChatResult, ChatSession } from '../types'
+import type { ChatCard, ChatConfig, ChatMessage, ChatPending, ChatResult, ChatSession, Post } from '../types'
 import HubIcon from './HubIcon.vue'
 
 const emit = defineEmits<{
@@ -25,6 +25,10 @@ const streamingText = ref('')
 const streamPhase = ref('')
 const showConfig = ref(false)
 const copiedId = ref<number | null>(null)
+const postDetail = ref<Post | null>(null)
+const postLoading = ref(false)
+const pdfPreview = ref<{ title: string; view_url: string; download_url: string } | null>(null)
+const favSet = ref<Set<string>>(new Set())
 const configForm = ref({ provider: 'deepseek', base_url: '', model: '', api_key: '', temperature: 0.2, timeout: 90 })
 const chatBody = ref<HTMLElement | null>(null)
 let abortCtrl: AbortController | null = null
@@ -284,11 +288,57 @@ function applyAssistantResult(result: ChatResult) {
   void scrollBottom(true)
 }
 
-function openCard(card: ChatCard) {
+async function openCard(card: ChatCard) {
   if (card.kind === 'post' && card.fingerprint) {
-    emit('openPost', card.fingerprint)
+    postLoading.value = true
+    try {
+      postDetail.value = await api.postDetail(card.fingerprint)
+    } catch (e) {
+      emit('toast', String(e), true)
+    } finally {
+      postLoading.value = false
+    }
   } else if (card.kind === 'pdf' && card.view_url) {
-    window.open(card.view_url, '_blank', 'noopener')
+    pdfPreview.value = {
+      title: card.title,
+      view_url: card.view_url,
+      download_url: card.download_url || `${card.view_url}?download=1`,
+    }
+  }
+}
+
+async function loadFavorites() {
+  try {
+    const r = await api.favorites()
+    favSet.value = new Set(r.fingerprints || [])
+  } catch {
+    // ignore
+  }
+}
+
+async function toggleFav(fp: string) {
+  const on = favSet.value.has(fp)
+  try {
+    if (on) {
+      await api.removeFavorite(fp)
+      const next = new Set(favSet.value)
+      next.delete(fp)
+      favSet.value = next
+    } else {
+      await api.addFavorite(fp)
+      const next = new Set(favSet.value)
+      next.add(fp)
+      favSet.value = next
+    }
+  } catch (e) {
+    emit('toast', String(e), true)
+  }
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    if (postDetail.value) postDetail.value = null
+    else if (pdfPreview.value) pdfPreview.value = null
   }
 }
 
@@ -476,10 +526,12 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadConfig(), loadSessions(true)])
+  window.addEventListener('keydown', onGlobalKeydown)
+  await Promise.all([loadConfig(), loadSessions(true), loadFavorites()])
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
   stopStream()
 })
 </script>
@@ -615,7 +667,7 @@ onBeforeUnmount(() => {
                           <span v-for="t in c.tech_stack.slice(0, 4)" :key="t">{{ t }}</span>
                         </div>
                         <div class="chat-card-foot">
-                          <span class="chat-card-go">站内查看全文 →</span>
+                          <span class="chat-card-go">{{ postLoading ? '加载中…' : '查看全文' }}</span>
                           <a v-if="c.url" class="chat-card-ext" :href="c.url" target="_blank" rel="noopener"
                              @click.stop>原文 ↗</a>
                         </div>
@@ -737,6 +789,57 @@ onBeforeUnmount(() => {
           </form>
         </div>
       </section>
+    </div>
+
+    <div v-if="postDetail" class="modal-mask" @click.self="postDetail = null">
+      <div class="modal">
+        <div class="modal-head">
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+              <strong style="font-size:13px">{{ postDetail.author || '匿名' }}</strong>
+              <span class="muted">{{ postDetail.publish_time || '' }}</span>
+              <button class="fav-btn" :class="{ on: favSet.has(postDetail.fingerprint) }"
+                      @click.stop="toggleFav(postDetail.fingerprint)">
+                <HubIcon name="bookmark" /> {{ favSet.has(postDetail.fingerprint) ? '已收藏' : '收藏' }}
+              </button>
+            </div>
+            <h3>{{ postDetail.title }}</h3>
+            <div style="margin-top:8px">
+              <span v-if="postDetail.content_type" class="chip">{{ postDetail.content_type }}</span>
+              <span v-for="t in postDetail.job_tracks" :key="'t'+t" class="chip green">{{ t }}</span>
+              <span v-for="t in postDetail.tech_stack" :key="'s'+t" class="chip">{{ t }}</span>
+              <span v-for="c in postDetail.companies" :key="'c'+c" class="chip amber">{{ c }}</span>
+            </div>
+          </div>
+          <button class="btn sm" @click="postDetail = null">关闭</button>
+        </div>
+        <div v-if="postDetail.ocr?.length" class="detail-ocr">
+          <div class="detail-ocr-title">图片文字摘录（OCR）</div>
+          <div v-for="o in postDetail.ocr" :key="o.image_url" class="detail-ocr-item">
+            <pre>{{ o.text }}</pre>
+          </div>
+        </div>
+        <div v-if="postDetail.content_html" class="article md" v-html="postDetail.content_html"></div>
+        <div v-else class="article plain">{{ postDetail.content }}</div>
+        <div class="row" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);justify-content:space-between">
+          <a v-if="postDetail.url" :href="postDetail.url" target="_blank" rel="noopener" class="btn sm">查看原文 ↗</a>
+          <button class="btn ghost sm" @click="emit('openPost', postDetail.fingerprint); postDetail = null">在帖子库中打开 →</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="pdfPreview" class="modal-mask pdf-mask" @click.self="pdfPreview = null">
+      <div class="pdf-modal">
+        <div class="pdf-modal-head">
+          <div class="pdf-modal-title"><strong>{{ pdfPreview.title }}</strong></div>
+          <div class="row" style="gap:8px">
+            <a class="btn sm" :href="pdfPreview.view_url" target="_blank" rel="noopener">新标签打开</a>
+            <a class="btn sm" :href="pdfPreview.download_url" download>下载</a>
+            <button class="btn sm" @click="pdfPreview = null">关闭（Esc）</button>
+          </div>
+        </div>
+        <iframe class="pdf-frame" :src="pdfPreview.view_url" :title="pdfPreview.title"></iframe>
+      </div>
     </div>
   </div>
 </template>
