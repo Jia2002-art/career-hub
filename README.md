@@ -14,7 +14,8 @@
 ```bash
 cd career-hub
 pip install -r requirements.txt         # Web 模式需要 fastapi / uvicorn；上传简历 PDF 需要 pymupdf
-python run.py web                       # 启动本地 Web 界面 http://127.0.0.1:8000
+python run.py web                       # 一键启动本地 Web + 自动开浏览器 + 全局快捷键 Ctrl+Alt+J（可用 --no-open / --no-hotkey / --tray）
+python run.py tray                      # 启动本地 Web + Windows 系统托盘常驻 + 全局快捷键（或直接双击 Start-Career-Hub.vbs 无黑框启动）
 python run.py desktop                   # 本机桌面窗口（可选 pywebview，未装降级浏览器）
 python run.py mcp                       # 启动 MCP stdio 工具层（供 Agent 调用，零依赖）
 python run.py nowcoder                  # 牛客匿名采面经（小批量：8 篇详情 / 16 次请求封顶 / 间隔 2s）

@@ -32,8 +32,9 @@ data/ocr_cache/
 data/captures/
 # 上传的简历 PDF 原件（含个人信息，不入库）
 data/resume_files/
-# 快捷键进程的运行日志
+# 快捷键与后台服务运行日志
 data/hotkey.log
+data/server.log
 # 对话模型配置（含 API Key）与对话历史（含个人求职数据）
 data/llm_config.json
 data/chat.db

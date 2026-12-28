@@ -26,6 +26,7 @@ MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_NOREPEAT = 0x4000
 VK_J = 0x4A
+WM_QUIT = 0x0012
 WM_HOTKEY = 0x0312
 HOTKEY_ID = 1
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,9 @@ def _log(line: str) -> None:
         pass
 
 
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _post_capture(port: int, text: str, timeout: float = 60.0) -> dict:
     body = json.dumps({"text": text}).encode("utf-8")
     req = urllib.request.Request(
@@ -52,7 +56,7 @@ def _post_capture(port: int, text: str, timeout: float = 60.0) -> dict:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as res:
+    with _NO_PROXY_OPENER.open(req, timeout=timeout) as res:
         return json.loads(res.read().decode("utf-8"))
 
 
@@ -116,45 +120,125 @@ def _process(port: int, toaster: Toaster) -> None:
         _log(f"识别失败：{exc!r}")
 
 
-def listen(port: int = 8000) -> int:
-    try:
-        user32 = ctypes.windll.user32
-    except AttributeError:
-        print("全局快捷键目前只支持 Windows。")
-        return 1
+class HotkeyListener:
+    """可嵌入 Web 进程的全局快捷键监听（Windows Ctrl+Alt+J）。
 
-    if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_J):
-        print("注册快捷键失败：Ctrl+Alt+J 可能已被其他程序（或另一个 career-hub hotkey）占用。")
-        return 1
+    在独立后台线程跑 Win32 消息循环；支持随时 trigger_capture() 主动触发与 stop() 优雅退出。
+    """
 
-    apps_url = f"http://127.0.0.1:{port}/?tab=apps"
-    toaster = Toaster(on_click=lambda: webbrowser.open(apps_url))
-    toaster.show("截屏识别已启动", "在招聘页面/邮件页按 Ctrl+Alt+J，识别结果会在这里提示", "info", 4.0)
-    print("截屏识别已启动：按 Ctrl+Alt+J 截取当前窗口并生成投递草稿（Ctrl+C 退出）", flush=True)
+    def __init__(self, port: int = 8000, show_startup_toast: bool = False):
+        self.port = port
+        self.show_startup_toast = show_startup_toast
+        self._busy = threading.Event()
+        self._ready = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._thread_id: int = 0
+        self._toaster: Toaster | None = None
+        self.ok: bool = False
+        self.error: str = ""
 
-    busy = threading.Event()
+    def start(self, timeout: float = 3.0) -> bool:
+        if self._thread and self._thread.is_alive():
+            return self.ok
+        self._ready.clear()
+        self.ok = False
+        self.error = ""
+        self._thread = threading.Thread(target=self._run, name="hotkey-listener", daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout=timeout)
+        return self.ok
 
-    def job() -> None:
+    def trigger_capture(self) -> bool:
+        """手动触发一次截屏识别（托盘菜单 / 快捷键共用）。"""
+        if self._busy.is_set():
+            if self._toaster:
+                self._toaster.show("上一张还在识别中", "稍等完成后再试", "warn", 2.0)
+            return False
+        self._busy.set()
+        toaster = self._toaster
+        if toaster is None:
+            apps_url = f"http://127.0.0.1:{self.port}/?tab=apps"
+            toaster = Toaster(on_click=lambda: webbrowser.open(apps_url))
+            self._toaster = toaster
+        toaster.show("正在截屏…", "", "busy", 0)
+
+        def job() -> None:
+            try:
+                _process(self.port, toaster)
+            finally:
+                self._busy.clear()
+
+        threading.Thread(target=job, name="capture-worker", daemon=True).start()
+        return True
+
+    def stop(self) -> None:
+        tid = self._thread_id
+        if tid and sys.platform == "win32":
+            try:
+                ctypes.windll.user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
+            except Exception:
+                pass
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+        if self._toaster:
+            self._toaster.close()
+            self._toaster = None
+
+    def _run(self) -> None:
+        if sys.platform != "win32":
+            self.error = "全局快捷键目前只支持 Windows。"
+            self._ready.set()
+            return
         try:
-            _process(port, toaster)
-        finally:
-            busy.clear()
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+        except AttributeError:
+            self.error = "全局快捷键目前只支持 Windows。"
+            self._ready.set()
+            return
 
-    msg = wintypes.MSG()
+        self._thread_id = int(kernel32.GetCurrentThreadId())
+        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_J):
+            self.error = "注册快捷键失败：Ctrl+Alt+J 可能已被其他程序（或另一个 career-hub hotkey）占用。"
+            self._ready.set()
+            return
+
+        apps_url = f"http://127.0.0.1:{self.port}/?tab=apps"
+        self._toaster = Toaster(on_click=lambda: webbrowser.open(apps_url))
+        self.ok = True
+        self._ready.set()
+        if self.show_startup_toast:
+            self._toaster.show("截屏识别已启动", "在招聘页面/邮件页按 Ctrl+Alt+J，识别结果会在这里提示", "info", 4.0)
+
+        msg = wintypes.MSG()
+        try:
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                    self.trigger_capture()
+        finally:
+            try:
+                user32.UnregisterHotKey(None, HOTKEY_ID)
+            except Exception:
+                pass
+            if self._toaster:
+                self._toaster.close()
+                self._toaster = None
+
+
+def listen(port: int = 8000) -> int:
+    listener = HotkeyListener(port=port, show_startup_toast=True)
+    if not listener.start():
+        print(listener.error)
+        return 1
+
+    print("截屏识别已启动：按 Ctrl+Alt+J 截取当前窗口并生成投递草稿（Ctrl+C 退出）", flush=True)
     try:
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
-            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
-                if busy.is_set():
-                    toaster.show("上一张还在识别中", "稍等完成后再按 Ctrl+Alt+J", "warn", 2.0)
-                    continue
-                busy.set()
-                toaster.show("正在截屏…", "", "busy", 0)
-                threading.Thread(target=job, name="capture-worker", daemon=True).start()
+        while listener._thread and listener._thread.is_alive():
+            listener._thread.join(timeout=0.5)
     except KeyboardInterrupt:
         print("\n已退出。")
     finally:
-        user32.UnregisterHotKey(None, HOTKEY_ID)
-        toaster.close()
+        listener.stop()
     return 0
 
 

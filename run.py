@@ -4,7 +4,8 @@
     python run.py sample                  # 用样例数据跑通全链路
     python run.py nowcoder                 # 牛客匿名采集面经（低频小批量，默认 8 篇 / 16 次请求上限）
     python run.py import <文件或目录> ...  # 导入公开帖子文本并自动导出
-    python run.py web                     # 启动本地 Web 界面（127.0.0.1:8000）
+    python run.py web                     # 一键启动本地 Web + 自动开浏览器 + 全局快捷键 Ctrl+Alt+J
+    python run.py tray                    # 启动本地 Web + 系统托盘常驻 + 全局快捷键（Windows）
     python run.py desktop                 # 本机桌面窗口模式（未装 pywebview 自动降级浏览器）
     python run.py mcp                     # 启动 MCP stdio 工具层（供 Agent 调用）
     python run.py refresh-images          # 为库内已标记有图的帖子补原图直链（低频）
@@ -98,8 +99,17 @@ def main() -> None:
     sub.add_parser("export", help="重新导出分类索引与 Markdown 素材库")
     sub.add_parser("stats", help="打印分类统计")
     sub.add_parser("profile", help="查看用户画像与命中的帖子")
-    p_web = sub.add_parser("web", help="启动本地 Web 应用")
+    p_web = sub.add_parser("web", help="一键启动本地 Web（自动开浏览器 + 合并全局快捷键）")
     p_web.add_argument("--port", type=int, default=8000)
+    p_web.add_argument("--tab", default="", help="默认打开的页签（如 posts/apps/chat/jobs）")
+    p_web.add_argument("--no-open", action="store_true", help="启动后不自动打开浏览器")
+    p_web.add_argument("--no-hotkey", action="store_true", help="不同时启动全局快捷键 Ctrl+Alt+J")
+    p_web.add_argument("--tray", action="store_true", help="驻留 Windows 系统托盘图标")
+    p_tray = sub.add_parser("tray", help="启动本地 Web + 系统托盘常驻 + 全局快捷键（等价于 web --tray）")
+    p_tray.add_argument("--port", type=int, default=8000)
+    p_tray.add_argument("--tab", default="", help="默认打开的页签（如 posts/apps/chat/jobs）")
+    p_tray.add_argument("--no-open", action="store_true", help="启动后不自动打开浏览器")
+    p_tray.add_argument("--no-hotkey", action="store_true", help="不同时启动全局快捷键 Ctrl+Alt+J")
     p_desktop = sub.add_parser("desktop", help="本机桌面窗口模式（可选 pywebview，未装则降级浏览器）")
     p_desktop.add_argument("--port", type=int, default=8000)
     sub.add_parser("apps", help="查看投递记录、漏斗、版本通过率与调整建议")
@@ -127,11 +137,15 @@ def main() -> None:
 
     store = Store(DB_PATH)
 
-    if args.cmd == "web":
-        import uvicorn  # 仅 Web 模式需要
-        print("启动 career-hub Web：http://127.0.0.1:%d" % args.port)
-        uvicorn.run("career_hub.web_api:app", host="127.0.0.1", port=args.port, reload=False)
-        return
+    if args.cmd in ("web", "tray"):
+        from career_hub.launcher import run_web
+        sys.exit(run_web(
+            port=args.port,
+            tab=args.tab,
+            open_browser=not args.no_open,
+            enable_hotkey=not args.no_hotkey,
+            tray=(args.cmd == "tray" or getattr(args, "tray", False)),
+        ))
 
     if args.cmd == "clear":
         if not args.yes:
