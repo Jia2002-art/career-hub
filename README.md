@@ -1,8 +1,41 @@
 # career-hub · 计算机实习 / 秋招帖子分类与简历素材库
 
-把小红书等平台上公开的计算机实习、秋招面经与简历经验帖，整理成**可检索的分类索引**、**可复用的实习 / 项目描述参考**，并提供**带版本管理的简历工作台、规则诊断与按风格生成**。核心管道零第三方依赖；Web 界面为 FastAPI + Vue3/TS，数据全部落在本机 SQLite。
+![Python](https://img.shields.io/badge/Python-3.10%2B-3458df?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Vue 3](https://img.shields.io/badge/Vue%203-TypeScript-42b883?style=flat-square&logo=vue.js&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-local--first-003b57?style=flat-square&logo=sqlite&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-22%20tools-53647d?style=flat-square)
+
+把小红书等平台上公开的计算机实习、秋招面经与简历经验帖，整理成**可检索的分类索引**、**可复用的实习 / 项目描述参考**，并提供**带版本管理的简历工作台、规则诊断与按风格生成**；再加上**投递追踪**（截屏识别进度）、**职位推荐**（多源汇总与半自动投递）和**带人工确认的 AI 对话助手**。核心管道零第三方依赖；Web 界面为 FastAPI + Vue3/TS，数据全部落在本机 SQLite。
+
+![帖子库：分类索引、匹配度徽章与卡片流](docs/screenshots/posts.png)
 
 > **合规边界**：仅用于个人学习与求职准备。只处理你自己浏览到的公开内容，不批量抓取、不商用、不传播他人隐私；引用请注明原作者与原文链接。
+
+## 界面预览
+
+截图用仓库自带样例数据 + 虚构人物生成（示例大学 / 林一舟 / 138-0000-0000 / demo@example.com），不代表任何真实简历或投递记录。
+
+| 投递追踪：截屏识别草稿 · 漏斗 · 调整建议 | 投递时间线：邀约（待参加）与阶段事件 |
+| --- | --- |
+| ![投递追踪](docs/screenshots/apps.png) | ![投递时间线](docs/screenshots/apps-timeline.png) |
+
+| 简历诊断：规则编号、原文证据与范例 | 按风格生成：逐条改写对照与待补清单 |
+| --- | --- |
+| ![简历诊断](docs/screenshots/diagnose.png) | ![按风格生成](docs/screenshots/generate.png) |
+
+| 简历版本：每次保存 / 回滚都生成新版本 | AI 对话：复用工具层，写操作先预览再确认 |
+| --- | --- |
+| ![简历版本](docs/screenshots/resumes.png) | ![AI 对话](docs/screenshots/chat.png) |
+
+职位推荐页（多源汇总、三层去重与公司屏蔽）见下方「职位推荐」一节。
+
+## 整体结构
+
+![整体结构](docs/architecture.png)
+
+- **输入 → 处理 → 存储 → 出口**：帖子、简历版本、投递事件、职位与对话各自落表（`data/*.db`，不入库）；Web、CLI、MCP 与 AI 对话共用同一套底层能力。
+- **确定性逻辑留在代码里**：去重、限频、简历版本只增不改、诊断与改写规则、写操作两步确认都由代码兜底；模型只出现在对话层，做意图理解与措辞。
 
 ## 背景：采集入口的两条路
 
@@ -115,16 +148,18 @@ python run.py clear --yes               # 清空本地库
 
 `python run.py web` 启动 FastAPI 服务（仅监听 127.0.0.1:8000），前端为 `web/` 下的 Vue3 + TypeScript + Vite，构建产物由 FastAPI 直接托管。开发调试可另起 `cd web && npm run dev`（5173 代理到 8000）。
 
-七个页面：
+九个页面：
 1. **帖子库**：小红书风格多列笔记卡片流；按内容类型 / 招聘季（实习 / 秋招 / 春招 / 未标注）/ 技术栈 / 公司 / 关键词 / 我的收藏筛选，每类使用固定语义色（筛选栏、角标、详情三处一致）；有图帖子用首图做封面，无图帖子用文字封面；右下角为个人收藏按钮（♡/♥，落库到 `favorites` 表、与平台点赞数无关）；点击卡片看 Markdown 渲染的完整正文（表格可横向滚动、代码块等宽字体、图片按原比例内嵌并点击看大图），内置小批量采集、本地文件导入与低频「补原图链接」入口（Web 侧强制间隔 ≥ 2s、详情 ≤ 10 篇、总请求 ≤ 16 次）。设了用户画像后，卡片会多一个「✦ 匹配 N%」徽章并高亮命中的标签，顶部画像条可「只看命中」（不改排序）。
 2. **我的画像**：手动勾选目标岗位 / 技术栈 / 目标公司 / 招聘季 / 内容类型 / 关键词，或采纳从收藏聚合出的建议；保存后帖子库立即出现匹配标记（规则与权重见下文「用户画像与帖子匹配」）。
 3. **分类统计**：多维度分布、导入记录与简历表达参考片段。
 4. **简历版本**：`career_hub/resume_store.py` 用 `resumes` + `resume_versions` 两张表管理。**版本只增不改**：保存即生成新版本，回滚也会新建一版（不删历史），支持载入历史版本编辑与行级 diff 对比。支持**上传 PDF**（`career_hub/resume_pdf.py`）：用 PyMuPDF 提取文字层写进正文，可直接诊断 / 对比 / 按风格生成；没有文字层的扫描件自动回退离线 OCR（前 3 页）。原件存 `data/resume_files/`（不入库），版本历史可「查看原件」（站内浮层，Chrome 内置 PDF 阅读器）/ 下载；回滚到带原件的版本会把 PDF 一并带过来；同一份 PDF 重复上传返回 409 不重复建版。上传方式：页面按钮 / 拖到编辑卡片，或见下方接口。
-5. **按风格生成**：`career_hub/resume_builder.py`，选风格 → 生成 Markdown → 对照逐条改写与待补清单 → 复制 / 下载 / 存为新版本。
+5. **按风格生成**：`career_hub/resume_builder.py`，选风格 → 生成 Markdown → 对照逐条改写与待补清单 → 复制 / 下载 / 存为新版本；生成结果与任意已保存版本都可「导出 PDF」（`career_hub/resume_pdf_export.py`：默认调用本机 XeLaTeX + `CAREER_HUB_RESUME_TEMPLATE_DIR` 指定的简历模板，未装 XeLaTeX 时回退 Edge 无头打印；模板不随仓库分发）。
 6. **简历诊断**：`career_hub/diagnostician.py`，规则引擎 + 素材库范例检索。
-7. **投递追踪**：`career_hub/applications.py`，记录每一笔投递与 7 个阶段里程碑，统计漏斗、每个简历版本的初筛通过率，并给出规则化调整建议；支持截屏识别 / 全局快捷键生成草稿、CSV 导入导出（详见下文「投递追踪与截屏识别」）。
+7. **投递追踪**：`career_hub/applications.py`，记录每一笔投递与 7 个阶段里程碑（邀约单独记为待参加、不算通过），统计漏斗、每个简历版本的初筛通过率，并给出规则化调整建议；支持截屏识别 / 全局快捷键生成草稿、CSV 导入导出（详见下文「投递追踪与截屏识别」）。
+8. **职位推荐**：`career_hub/jobs.py`，自定义信息源（链接 / 本地表格 / 腾讯文档同步）→ 三层去重、公司屏蔽、半自动投递与登记反喂（详见下文「职位推荐」）。
+9. **AI 对话**：`career_hub/agent.py`，用自然语言调用同一套 MCP 工具（检索面经、诊断简历、按风格改写并保存、看投递漏斗），写操作先出预览、由你点确认才落库（详见下文「AI 对话助手」）。
 
-页面支持 `?tab=` 直达：`posts` / `profile` / `stats` / `resumes` / `generate` / `diagnose` / `apps`，例如 `http://127.0.0.1:8000/?tab=apps`。左侧切换页签时地址栏会同步（`history.replaceState`），刷新后停留在当前页；回到「帖子库」时不带 `tab` 参数。
+页面支持 `?tab=` 直达：`posts` / `profile` / `stats` / `resumes` / `generate` / `diagnose` / `apps` / `jobs` / `chat`，例如 `http://127.0.0.1:8000/?tab=apps`。左侧切换页签时地址栏会同步（`history.replaceState`），刷新后停留在当前页；回到「帖子库」时不带 `tab` 参数。
 
 **版本管理覆盖两层**：项目代码已 `git init` 并分阶段提交；简历内容在应用层有独立版本表。数据库文件、原始采集产物与前端构建产物在 `.gitignore` 中排除，不进 Git。
 
@@ -281,13 +316,14 @@ python run.py clear --yes               # 清空本地库
 
 `career_hub/mcp_server.py` 用 Python 标准库实现 MCP stdio 协议（JSON-RPC 2.0），**不依赖 Web 服务已启动、不依赖 mcp SDK**。已在 `~/.workbuddy/mcp.json` 注册为 `career-hub`；其他 Agent 宿主可直接以 `python run.py mcp` 启动。
 
-20 个工具按读写分流：
+22 个工具按读写分流：
 
 | 类别 | 工具 | 说明 |
 |---|---|---|
 | 只读（可直接调用） | `search_posts` / `get_post_detail` / `get_stats` / `list_snippets` | 帖子检索、正文、统计、简历表达片段 |
-| 只读（可直接调用） | `diagnose_resume` / `list_resumes` / `compare_versions` | 规则诊断 + 范例检索、简历列表、行级 diff |
+| 只读（可直接调用） | `diagnose_resume` / `list_resumes` / `get_resume` / `compare_versions` | 规则诊断 + 范例检索、简历列表、按版本读取简历正文、行级 diff |
 | 只读（可直接调用） | `list_resume_styles` / `build_resume` | 风格档案清单、按风格生成（返回 Markdown + 变更 + 待补，不写库） |
+| 只读（生成文件） | `export_resume_pdf` | 把某个已保存版本按模板渲染成 PDF，并挂为该版本原件 |
 | 写（**两步确认**） | `nowcoder_collect` / `import_files` | 采集与导入；首次调用只返回操作预览，不发起请求 |
 | 只读（可直接调用） | `get_profile` | 读取用户画像、命中帖榜（含匹配度与命中标签）与收藏聚合建议 |
 | 写（**两步确认**） | `update_profile` | 更新用户画像：只覆盖传入的字段、传空数组清空该字段；首次只返回前后摘要预览 |
@@ -301,7 +337,7 @@ python run.py clear --yes               # 清空本地库
 
 `python run.py web` / `python run.py desktop` 后进入「AI 对话」页，用自然语言检索面经、诊断简历、按风格生成并保存新版本，或查看投递漏斗。
 
-- **复用 MCP 工具层**：`career_hub/agent.py` 直接实例化 `MCPServer`，把 `tools()` 转成 OpenAI 兼容的 function-calling schema；20 个工具中写操作的 `confirm` 参数对模型不可见，模型无法绕过 HITL。
+- **复用 MCP 工具层**：`career_hub/agent.py` 直接实例化 `MCPServer`，把 `tools()` 转成 OpenAI 兼容的 function-calling schema；22 个工具中写操作的 `confirm` 参数对模型不可见，模型无法绕过 HITL。
 - **写操作两步确认**：写工具首次调用只生成操作预览卡片，用户在界面点「确认执行」后才带 `confirm=true` 落库；取消则零副作用。简历仍走「版本只增不改」与 diff。
 - **确定性护栏**：单轮最多 6 轮工具调用，工具结果截断防上下文膨胀；回答只基于工具返回数据，要求带规则编号 / 统计口径出处；简历改写只走 `build_resume` / `save_resume_version` 等结构化工具，不新增数字、职责或经历。
 - **会话与存储**：`data/chat.db` 保存 `chat_sessions` / `chat_messages`（含工具轨迹与 pending 状态），与帖子库 / 简历库隔离，已 gitignore。
@@ -326,6 +362,8 @@ python run.py clear --yes               # 清空本地库
 
 进入「职位推荐」页，添加自己的信息源并按「最新优先」浏览，不必再翻在线表格。
 
+![职位推荐：信息源、去重计数与推荐列表](docs/screenshots/jobs.png)
+
 - **信息源**：支持 http(s) 链接与本地文件路径，自动识别或手动指定 JSON、CSV/TSV、XLSX（腾讯文档 / Excel 导出，标准库解析并提取单元格超链接）、Markdown 表格、HTML 表格；常见中英文列名自动映射（公司、岗位、链接、内推码、地点、行业、类型、备注），也可自定义字段映射。
 - **腾讯文档一键同步**（可选，需 `pip install playwright`）：页面顶部填入 `docs.qq.com/smartsheet/...` 分享链接，点「同步并去重」即可自动读取整张表（含内推链接与内推码），无需登录、导出或读取浏览器 Cookie。实现方式是 Playwright 打开分享页让页面 JS 生成带签名的公开只读接口请求，再解码压缩数据块；未安装 Playwright 时其余信息源不受影响。
 - **三层去重**：链接指纹 +「公司归一化 + 岗位归一化」去重；交叉比对「投递追踪」中的已有记录；点「不感兴趣」按公司屏蔽，可随时恢复。命中已投递或屏蔽的职位会带原因留痕，不计入待推荐。
@@ -347,10 +385,10 @@ python run.py clear --yes               # 清空本地库
 ## 自测
 
 ```bash
-python -m unittest discover -s tests -v    # 164 项核心用例
+python -m unittest discover -s tests -v    # 215 项核心用例
 python tests/api_smoke.py                  # Web 接口冒烟（需先启动 python run.py web）
 ```
 
-核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出、用户画像清洗与招聘季归一、匹配打分与封顶权重、收藏聚合建议、画像存储与清空隔离、MCP 画像工具两步确认与字段合并、投递阶段推进/跳级/未通过/恢复/错误边界、版本绑定快照与升版不影响历史、草稿确认与查重、漏斗累计口径、版本/渠道/公司/月度统计、版本差距与渠道差距与瓶颈与停滞建议、CSV 往返与去重、截屏字段抽取（BOSS 页面/标签/内推/未来日期忽略/缺省值）、投递追踪 Web 接口全流程（CRUD/草稿/导出导入/选项）与 MCP 投递工具、模型配置预设/掩码/环境变量优先级、对话工具循环与写操作 HITL 确认/取消、单轮轮数护栏、对话会话与 Web 接口、职位信息源解析/去重/公司屏蔽/半自动投递与登记反喂、职位推荐 Web 接口。
+核心用例覆盖：多格式导入、去重、分类与 OCR 标记、公司别名归一、招聘季归组、收藏幂等与清空、原图直链提取与旧库迁移/补图幂等、片段抽取、改写范例回退与千分位指标、重分类幂等性、牛客 HTML 解析、请求预算与 429 限流即停、简历版本创建/保存/对比/回滚、规则诊断与范例检索、风格档案与章节解析（别名/行内标题/同名合并）、不新增数字断言、S01–S09 改写规则、弱动词仅在动词前剥离、结果前置只认性能指标、四类待补清单、生成后存为新版本并可被诊断、MCP 握手/工具清单/只读调用/写操作两步确认/stdio 子进程传输、端到端样例导出、用户画像清洗与招聘季归一、匹配打分与封顶权重、收藏聚合建议、画像存储与清空隔离、MCP 画像工具两步确认与字段合并、投递阶段推进/跳级/未通过/恢复/错误边界、版本绑定快照与升版不影响历史、草稿确认与查重、漏斗累计口径、版本/渠道/公司/月度统计、版本差距与渠道差距与瓶颈与停滞建议、CSV 往返与去重、截屏字段抽取（BOSS 页面/标签/内推/未来日期忽略/缺省值）、投递追踪 Web 接口全流程（CRUD/草稿/导出导入/选项）与 MCP 投递工具、模型配置预设/掩码/环境变量优先级、对话工具循环与写操作 HITL 确认/取消、单轮轮数护栏、对话会话与 Web 接口、职位信息源解析/去重/公司屏蔽/半自动投递与登记反喂、职位推荐 Web 接口、邀约与推进信号区分/无匹配自动新建/邮件岗位抽取、AI 对话卡片与会话、简历 PDF 导出。
 
 > `api_smoke.py` 默认打 `http://127.0.0.1:8000`，可用环境变量 `CAREER_HUB_BASE` 指向其他端口。
