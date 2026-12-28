@@ -46,6 +46,15 @@ FAIL_LABELS = {
     "offer": "Offer",
 }
 
+def _reach_idx(rec: dict[str, Any]) -> int:
+    """记录「够到」的最远阶段：已通过阶段与待参加邀约阶段取较大者（用于漏斗/进面统计）。"""
+    idx = STAGE_INDEX.get(rec.get("highest_stage") or "applied", 0)
+    inv = rec.get("invited_stage") or ""
+    if inv in STAGE_INDEX:
+        idx = max(idx, STAGE_INDEX[inv])
+    return idx
+
+
 OUTCOME_LABELS = {
     "": "进行中",
     "offer": "已拿 Offer",
@@ -266,15 +275,31 @@ class ApplicationStore:
             passed.append("applied")
         highest = max(passed, key=lambda s: STAGE_INDEX[s])
         hi = STAGE_INDEX[highest]
+        # 待参加的邀约（result='invited'）：只记「约了哪一轮、什么时候」，不算通过，不影响 highest_stage
+        invited = [
+            e for e in events
+            if e["result"] == "invited" and e["stage"] in STAGE_INDEX and STAGE_INDEX[e["stage"]] > hi
+        ]
+        pending_invite = max(
+            invited,
+            key=lambda e: (STAGE_INDEX[e["stage"]], e.get("happened_at") or "", e.get("created_at") or ""),
+        ) if invited else None
         failed = [e for e in events if e["result"] == "failed" and e["stage"] in STAGE_INDEX]
         failed_event = failed[-1] if failed else None
         outcome = rec.get("outcome") or ""
         next_stage = STAGE_KEYS[hi + 1] if hi + 1 < len(STAGE_KEYS) else ""
+        if pending_invite and outcome == "":
+            next_stage = pending_invite["stage"]
 
         rec["outcome"] = outcome
         rec["outcome_label"] = OUTCOME_LABELS.get(outcome, "进行中")
         rec["highest_stage"] = highest
         rec["highest_stage_label"] = STAGE_LABELS[highest]
+        rec["invited_stage"] = pending_invite["stage"] if pending_invite else ""
+        rec["invited_label"] = (
+            (pending_invite.get("note") or f"{STAGE_LABELS[pending_invite['stage']]}邀约")
+            if pending_invite else ""
+        )
         rec["next_stage"] = next_stage
         rec["next_stage_label"] = STAGE_LABELS.get(next_stage, "")
         rec["failed_stage"] = failed_event["stage"] if failed_event else ""
@@ -312,6 +337,8 @@ class ApplicationStore:
             rec["stage_text"] = f"已放弃（曾到 {rec['highest_stage_label']}）"
         elif outcome == "offer":
             rec["stage_text"] = "已拿 Offer"
+        elif pending_invite:
+            rec["stage_text"] = f"{rec['highest_stage_label']} → {rec['invited_label']}"
         elif next_stage:
             rec["stage_text"] = f"{rec['highest_stage_label']} → 待{rec['next_stage_label']}"
         else:
@@ -345,13 +372,14 @@ class ApplicationStore:
         return cands[0]
 
     def _build_proposal(self, rec: dict[str, Any], apps: list[dict[str, Any]]) -> dict[str, Any]:
-        """状态更新草稿的「建议动作」：匹配已有投递，判断能否推进/未通过/已无需变更。"""
+        """状态更新草稿的「建议动作」：匹配已有投递，判断能否推进/记邀约/未通过；匹配不到则建议自动新建并应用。"""
         action = (rec.get("signal_action") or "").strip()
         stage = (rec.get("signal_stage") or "").strip()
         match = self._find_match(rec.get("company", ""), rec.get("position", ""), apps)
         out: dict[str, Any] = {
             "action": action, "stage": stage, "label": rec.get("signal_label") or "",
             "possible": False, "reason": "", "text": "", "matched": None,
+            "will_create": False,
         }
         if match:
             out["matched"] = {
@@ -359,14 +387,71 @@ class ApplicationStore:
                 "applied_at": match["applied_at"], "stage_text": match["stage_text"],
                 "highest_stage": match["highest_stage"],
                 "highest_stage_label": match["highest_stage_label"],
+                "invited_stage": match.get("invited_stage") or "",
+                "invited_label": match.get("invited_label") or "",
                 "status_label": match["status_label"], "outcome": match["outcome"],
             }
         if not action:
-            out["reason"] = "未指定更新动作，确认前请选择「推进阶段」或「标记未通过」"
+            out["reason"] = "未指定更新动作，确认前请选择「记录邀约」「推进阶段」或「标记未通过」"
             return out
+
+        def _who(r: dict[str, Any]) -> str:
+            co = (r.get("company") or "（未识别公司）").strip()
+            pos = (r.get("position") or "").strip()
+            return f"「{co} · {pos}」" if pos else f"「{co}」"
+
+        if action == "invite":
+            target = stage if stage in STAGE_INDEX else "interview1"
+            label = (rec.get("signal_label") or "").strip() or f"{STAGE_LABELS[target]}邀约"
+            if match:
+                hi = STAGE_INDEX[match["highest_stage"]]
+                if not stage or STAGE_INDEX.get(target, -1) <= hi:
+                    reason_stage = STAGE_LABELS.get(target, "") if stage else ""
+                    out["reason"] = (
+                        f"该投递已到「{match['highest_stage_label']}」，不需要再记录"
+                        f"「{reason_stage}邀约」" if reason_stage else
+                        f"该投递已到「{match['highest_stage_label']}」，没有更晚的阶段可记邀约"
+                    )
+                    return out
+                if match.get("invited_stage") == target and match.get("invited_label"):
+                    out["reason"] = f"已记录过「{match['invited_label']}」，无需重复记录"
+                    out["text"] = f"已记录「{match['invited_label']}」，无需重复"
+                    return out
+                out["stage"] = target
+                out["label"] = label
+                out["possible"] = True
+                out["text"] = (
+                    f"为{_who(match)}记录「{label}」，当前进度仍是「{match['stage_text']}」，"
+                    f"等这一轮结果出来再推进通过"
+                )
+                return out
+            # 匹配不到已有投递：先自动新建，再记录邀约
+            out["stage"] = target
+            out["label"] = label
+            out["possible"] = True
+            out["will_create"] = True
+            out["text"] = f"未找到已有投递：将新建{_who(rec)}并记录「{label}」"
+            return out
+
         if not match:
+            if action == "advance":
+                if stage not in STAGE_INDEX:
+                    out["reason"] = "未识别出具体阶段，请手动选择要推进到的阶段"
+                    return out
+                out["possible"] = True
+                out["will_create"] = True
+                out["label"] = STAGE_LABELS[stage]
+                out["text"] = f"未找到已有投递：将新建{_who(rec)}并推进到「{STAGE_LABELS[stage]}」"
+                return out
+            if action == "fail":
+                out["possible"] = True
+                out["will_create"] = True
+                out["label"] = "未通过"
+                out["text"] = f"未找到已有投递：将新建{_who(rec)}并标记为未通过"
+                return out
             out["reason"] = "没找到对应的已有投递记录：可修改公司/岗位重新匹配，或改为新增投递处理"
             return out
+
         label = f"「{match['company']} · {match['position']}」" if match.get("position") else f"「{match['company']}」"
         if action == "advance":
             if stage not in STAGE_INDEX:
@@ -493,7 +578,7 @@ class ApplicationStore:
         signal_label = str(payload.get("signal_label") or "").strip()
         if kind != "update":
             signal_action = signal_stage = signal_label = ""
-        elif signal_action not in ("advance", "fail"):
+        elif signal_action not in ("advance", "fail", "invite"):
             signal_action = ""
         if signal_stage not in STAGE_INDEX:
             signal_stage = ""
@@ -575,7 +660,7 @@ class ApplicationStore:
                     value = "update" if str(value or "").strip() == "update" else "new"
                 elif key == "signal_action":
                     value = str(value or "").strip()
-                    if value not in ("advance", "fail", ""):
+                    if value not in ("advance", "fail", "invite", ""):
                         continue
                 elif key == "signal_stage":
                     value = str(value or "").strip()
@@ -682,32 +767,99 @@ class ApplicationStore:
         assert result is not None
         return result
 
+    def add_invite(self, app_id: str, stage: str, happened_at: str = "",
+                   note: str = "") -> dict[str, Any]:
+        """记录一条「邀约」（面试/笔试约在何时），不改变已通过阶段；同一阶段重复记录会更新原邀约。"""
+        rec = self.get(app_id)
+        if not rec:
+            raise ValueError("投递记录不存在")
+        if not stage or stage not in STAGE_INDEX or stage == "applied":
+            raise ValueError(f"未知的邀约阶段：{stage}")
+        if rec.get("outcome") in ("rejected", "withdrawn"):
+            raise ValueError("该投递已结束（未通过/已放弃），无法记录邀约")
+        hi = STAGE_INDEX[rec["highest_stage"]]
+        if STAGE_INDEX[stage] <= hi:
+            raise ValueError("邀约阶段必须晚于当前已通过阶段")
+        when = _norm_date(happened_at, _today())
+        now = _now()
+        label = (note or "").strip() or f"{STAGE_LABELS[stage]}邀约"
+        existing = [e for e in rec.get("events", [])
+                    if e.get("result") == "invited" and e.get("stage") == stage]
+        with self._connection() as conn:
+            if existing:
+                conn.execute(
+                    "UPDATE application_events SET happened_at = ?, note = ? WHERE id = ?",
+                    (when, label, existing[-1]["id"]),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO application_events (id, application_id, stage, result, happened_at, note, created_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (uuid.uuid4().hex[:12], app_id, stage, "invited", when, label, now),
+                )
+            conn.execute("UPDATE applications SET updated_at = ? WHERE id = ?", (now, app_id))
+        result = self.get(app_id)
+        assert result is not None
+        return result
+
     def confirm(self, app_id: str) -> dict[str, Any] | None:
-        """确认草稿：新投递草稿 → 转正入库；状态更新草稿 → 把建议动作应用到已有投递，并删除草稿。"""
+        """确认草稿：新投递草稿 → 转正入库；状态更新草稿 → 应用建议动作（无匹配记录时自动新建再应用）并删除草稿。"""
         rec = self.get(app_id)
         if not rec:
             return None
         if rec.get("kind") != "update":
             return self.update(app_id, {"needs_review": False})
         prop = rec.get("proposal") or {}
+        action = prop.get("action") or ""
         match = prop.get("matched")
+        # 状态变化发生的日期：识别到的日期若在未来（例如只 OCR 到了面试日期），回退到今天
+        when = rec.get("applied_at") or _today()
+        if when > _today():
+            when = _today()
+        label = (prop.get("label") or rec.get("signal_label") or "状态更新").strip()
+        target_stage = prop.get("stage") or rec.get("signal_stage") or ""
         if not match:
-            raise ValueError("没匹配到已有投递记录：请修改公司/岗位重新匹配，或改为新增投递")
+            if not (prop.get("will_create") and prop.get("possible")):
+                raise ValueError("没匹配到已有投递记录：请修改公司/岗位重新匹配，或改为新增投递")
+            # 没有历史记录：先新建一条投递，再把识别到的进度/约面/未通过挂上去
+            created = self.create(
+                {
+                    "company": rec.get("company", ""),
+                    "position": rec.get("position", ""),
+                    "channel": rec.get("channel", ""),
+                    "applied_at": when,
+                    "note": "",
+                },
+                source=rec.get("source") or "screen_ocr",
+            )
+            new_id = created["id"]
+            try:
+                if action == "invite":
+                    result = self.add_invite(new_id, target_stage or "interview1", when, label)
+                elif action == "advance":
+                    result = self.advance(new_id, target_stage or None, when, f"截屏识别：{label}")
+                else:
+                    result = self.mark_failed(new_id, when, f"截屏识别：{label}")
+            except ValueError:
+                # 应用失败时至少保留新建的投递，不丢记录
+                self.delete(app_id)
+                return self.get(new_id)
+            self.delete(app_id)
+            return result
         target_id = match["id"]
         if not prop.get("possible"):
             # 已经处于目标状态（无需变更）：不重复记事件，只丢弃草稿
             self.delete(app_id)
             return self.get(target_id)
-        action = prop.get("action") or ""
-        if action not in ("advance", "fail"):
-            raise ValueError("请选择更新动作（推进阶段或标记未通过）")
-        when = rec.get("applied_at") or _today()
-        note = f"截屏识别：{prop.get('label') or rec.get('signal_label') or '状态更新'}"
+        if action not in ("advance", "fail", "invite"):
+            raise ValueError("请选择更新动作（记录邀约、推进阶段或标记未通过）")
         try:
-            if action == "advance":
-                result = self.advance(target_id, prop.get("stage") or None, when, note)
+            if action == "invite":
+                result = self.add_invite(target_id, target_stage, when, label)
+            elif action == "advance":
+                result = self.advance(target_id, target_stage or None, when, f"截屏识别：{label}")
             else:
-                result = self.mark_failed(target_id, when, note)
+                result = self.mark_failed(target_id, when, f"截屏识别：{label}")
         except ValueError:
             # 状态已变化等原因无法应用：删掉草稿，返回该记录当前状态
             self.delete(app_id)
@@ -907,7 +1059,7 @@ class ApplicationStore:
         funnel = []
         prev = total
         for idx, (key, label) in enumerate(STAGES):
-            reached = sum(1 for r in apps if STAGE_INDEX[r["highest_stage"]] >= idx)
+            reached = sum(1 for r in apps if _reach_idx(r) >= idx)
             funnel.append({
                 "stage": key,
                 "label": label,
@@ -988,7 +1140,7 @@ class ApplicationStore:
                         "latest_applied_at": "",
                     }
             g = groups[key]
-            hi = STAGE_INDEX[r["highest_stage"]]
+            hi = _reach_idx(r)
             g["applications"] += 1
             if hi >= STAGE_INDEX["screening"]:
                 g["screening_passed"] += 1
@@ -1017,7 +1169,7 @@ class ApplicationStore:
                 "channel": name, "applications": 0, "screening_passed": 0,
                 "interview_reached": 0, "offer": 0,
             })
-            hi = STAGE_INDEX[r["highest_stage"]]
+            hi = _reach_idx(r)
             g["applications"] += 1
             if hi >= STAGE_INDEX["screening"]:
                 g["screening_passed"] += 1
@@ -1037,7 +1189,7 @@ class ApplicationStore:
             g = month_groups.setdefault(month, {
                 "month": month, "applications": 0, "screening_passed": 0, "interview_reached": 0, "offer": 0,
             })
-            hi = STAGE_INDEX[r["highest_stage"]]
+            hi = _reach_idx(r)
             g["applications"] += 1
             if hi >= STAGE_INDEX["screening"]:
                 g["screening_passed"] += 1
@@ -1055,7 +1207,7 @@ class ApplicationStore:
                 "company": name, "applications": 0, "screening_passed": 0,
                 "interview_reached": 0, "offer": 0,
             })
-            hi = STAGE_INDEX[r["highest_stage"]]
+            hi = _reach_idx(r)
             g["applications"] += 1
             if hi >= STAGE_INDEX["screening"]:
                 g["screening_passed"] += 1

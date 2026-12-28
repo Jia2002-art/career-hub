@@ -112,7 +112,7 @@ function versionsOf(rid: string) {
 }
 
 // ---------- 每条记录的时间线 ----------
-type TlResult = 'passed' | 'failed' | 'neutral'
+type TlResult = 'passed' | 'failed' | 'invited' | 'neutral'
 interface TimelineNode {
   date: string
   label: string
@@ -144,12 +144,13 @@ function timelineOf(a: ApplicationRecord): TimelineNode[] {
   }
   for (const e of evs) {
     const failed = e.result === 'failed'
+    const invited = e.result === 'invited'
     nodes.push({
       date: e.happened_at || '',
-      label: stageLabel(e.stage),
-      result: failed ? 'failed' : 'passed',
-      tag: failed ? '未通过' : e.stage === 'applied' ? '已投递' : '已通过',
-      note: e.note || '',
+      label: invited ? (e.note || `${stageLabel(e.stage)}邀约`) : stageLabel(e.stage),
+      result: failed ? 'failed' : invited ? 'invited' : 'passed',
+      tag: failed ? '未通过' : invited ? '待参加' : e.stage === 'applied' ? '已投递' : '已通过',
+      note: invited ? '' : (e.note || ''),
     })
   }
   const lastDate = a.last_activity || a.applied_at || ''
@@ -392,12 +393,29 @@ async function doCapture() {
   }
 }
 
-// ---------- 状态更新草稿（对应已有投递） ----------
+// ---------- 状态更新草稿（对应已有投递，或自动新建后应用） ----------
 function stageOptionsFor(d: ApplicationRecord) {
-  const m = d.proposal?.matched
-  if (!m) return options.value.stages
-  const idx = stageOrder.value.indexOf(m.highest_stage)
-  return options.value.stages.slice(idx + 1)
+  const p = d.proposal
+  const all = options.value.stages
+  let list = all
+  const m = p?.matched
+  if (m) {
+    const idx = stageOrder.value.indexOf(m.highest_stage)
+    list = all.slice(idx + 1)
+  }
+  if (p?.action === 'invite') {
+    list = list.filter(s => ['written', 'interview1', 'interview2', 'final'].includes(s.key))
+  }
+  return list
+}
+
+function draftConfirmLabel(d: ApplicationRecord): string {
+  const p = d.proposal
+  if (!p) return '确认'
+  const create = !p.matched
+  if (p.action === 'fail') return create ? '新建并标记未通过' : '确认未通过'
+  if (p.action === 'invite') return create ? '新建并记邀约' : '确认记邀约'
+  return create ? '新建并推进' : '确认推进'
 }
 
 async function patchUpdateDraft(d: ApplicationRecord, patch: Record<string, unknown>) {
@@ -541,7 +559,7 @@ onBeforeUnmount(() => {
         <template v-if="d.kind === 'update' && d.proposal">
           <div class="row app-update-title">
             <span class="chip amber">状态更新</span>
-            <span class="muted">识别到「{{ d.signal_label || '状态变化' }}」，不是新投递</span>
+            <span class="muted">识别到「{{ d.signal_label || '状态变化' }}」，{{ d.proposal.action === 'invite' ? '记为待参加邀约（不算通过）' : '不是新投递' }}</span>
           </div>
           <div class="row" style="align-items:flex-end">
             <div class="field" style="min-width:150px">
@@ -558,12 +576,13 @@ onBeforeUnmount(() => {
               <label>更新动作</label>
               <select v-model="d.proposal.action" class="select"
                       @change="patchUpdateDraft(d, { signal_action: d.proposal?.action || '' })">
-                <option value="advance">推进阶段</option>
+                <option value="invite">记录邀约（待面试）</option>
+                <option value="advance">推进阶段（已通过）</option>
                 <option value="fail">标记未通过</option>
               </select>
             </div>
-            <div v-if="d.proposal.action === 'advance'" class="field" style="min-width:150px">
-              <label>推进到的阶段</label>
+            <div v-if="d.proposal.action === 'advance' || d.proposal.action === 'invite'" class="field" style="min-width:150px">
+              <label>{{ d.proposal.action === 'invite' ? '邀约的阶段' : '推进到的阶段' }}</label>
               <select v-model="d.proposal.stage" class="select"
                       @change="patchUpdateDraft(d, { signal_stage: d.proposal?.stage || '' })">
                 <option value="">请选择</option>
@@ -580,10 +599,10 @@ onBeforeUnmount(() => {
           <div class="row app-draft-actions">
             <span class="muted">来源：截屏识别 · {{ d.created_at }}</span>
             <span style="flex:1"></span>
-            <button v-if="!d.proposal.matched" class="btn sm" @click="demoteToNew(d)">改为新增投递</button>
+            <button v-if="!d.proposal.matched && !d.proposal.possible" class="btn sm" @click="demoteToNew(d)">改为新增投递</button>
             <button class="btn sm" @click="discardDraft(d)">丢弃</button>
             <button class="btn sm primary" :disabled="!d.proposal.possible" @click="confirmUpdateDraft(d)">
-              {{ d.proposal.action === 'fail' ? '确认未通过' : '确认推进' }}
+              {{ draftConfirmLabel(d) }}
             </button>
           </div>
         </template>
@@ -815,7 +834,9 @@ onBeforeUnmount(() => {
               <td><span class="chip" :class="statusClass(a)">{{ a.status_label }}</span></td>
               <td class="app-ops">
                 <template v-if="a.outcome === '' && a.next_stage">
-                  <button class="btn sm primary" @click="advance(a)">推进到{{ a.next_stage_label }}</button>
+                  <button class="btn sm primary" @click="advance(a)">
+                    {{ a.invited_stage && a.invited_stage === a.next_stage ? a.next_stage_label + '通过' : '推进到' + a.next_stage_label }}
+                  </button>
                   <button class="btn sm" @click="fail(a)">未通过</button>
                 </template>
                 <button v-else-if="a.outcome === 'rejected' || a.outcome === 'withdrawn'" class="btn sm" @click="reopen(a)">恢复进行中</button>

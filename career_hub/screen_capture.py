@@ -137,7 +137,13 @@ def grab_screen(save_dir: Path = CAPTURE_DIR, window_only: bool = True) -> Path:
 
 def _clean_company(text: str) -> str:
     cand = text.strip().strip("：:，,。.、|｜-— ")
-    cand = re.sub(r"^(欢迎加入|加入我们|加入|关于|来自|投递|应聘|所属|公司名称|企业名称|公司|企业)[:：\s]*", "", cand)
+    cand = re.sub(
+        r"^(?:感谢您?的?关注|感谢您?关注|感谢您?应聘|感谢您?投递|感谢您?申请|感谢您?选择|"
+        r"欢迎关注|欢迎加入|欢迎加入我们|加入我们|加入|关于|来自|投递|应聘|所属|公司名称|企业名称|公司|企业|致)"
+        r"[:：\s]*",
+        "",
+        cand,
+    )
     cand = re.sub(r"(招聘官网|校园招聘|社会招聘|招聘|校招|内推).*$", "", cand)
     cand = cand.strip("：:，,。.、|｜-— ")
     if len(cand) < 2 or len(cand) > 24:
@@ -172,11 +178,20 @@ def _extract_company(text: str, known: list[str]) -> str:
     for name in sorted(set(known), key=len, reverse=True):
         if name and name in text:
             return name
-    m = re.search(
+    # 邮件写法：「来自要务科技的面试邀请」「感谢关注要务科技！」
+    for pat in (
+        r"来自\s*([\u4e00-\u9fa5A-Za-z0-9（）()·]{2,20}?)\s*的\s*(?:面试|笔试|录用|测评|感谢|通知|邀请|offer)",
+        r"(?:关注|应聘|加入|推荐)\s*([\u4e00-\u9fa5A-Za-z0-9（）()·]{2,16}?(?:科技|集团|网络|信息|软件|数据|智能|电子|银行|证券|实验室|研究院|公司))",
+    ):
+        m = re.search(pat, text, re.I)
+        if m:
+            cand = _clean_company(m.group(1))
+            if cand and not any(w in cand for w in ("招聘", "求职", "面试", "简历", "实习", "岗位", "职位", "感谢", "您")):
+                return cand
+    for m in re.finditer(
         r"([\u4e00-\u9fa5A-Za-z0-9（）()·]{2,16}?(?:股份有限公司|有限责任公司|有限公司|集团|网络科技|信息技术|信息科技|软件|银行|证券|研究院|实验室|科技))",
         text,
-    )
-    if m:
+    ):
         cand = _clean_company(m.group(1))
         if cand and not any(w in cand for w in ("招聘", "求职", "面试", "简历", "实习", "岗位", "职位")):
             return cand
@@ -189,6 +204,27 @@ def _extract_position(text: str) -> str:
     ):
         cand = _clean_position(m.group(1))
         if cand and not any(w in cand for w in ("详情", "描述", "职责", "要求", "介绍")):
+            return cand
+    # 邮件/通知正文里的岗位常写成「就<岗位>职位安排面试」「<岗位>岗位的面试」，
+    # 且 OCR 会把长句折行（如「职位安\n排一次面试」），所以压掉空白在整段里找。
+    compact = re.sub(r"\s+", "", text)
+    sentence_patterns = (
+        r"(?:就|应聘|申请|投递|面试|担任|入职|录用为|加入)(?:的|了)?(?:咱们|我们|我司|公司)?"
+        r"([A-Za-z0-9\u4e00-\u9fa5+/#\-]{2,22}?)(?:职位|岗位|一职)",
+        r"(?:应聘|申请|投递)(?:了)?(?:咱们|我们|我司|公司)?([A-Za-z0-9\u4e00-\u9fa5+/#\-]{2,22}?)"
+        r"(?:职位|岗位)(?:的)?(?:面试|邀约|安排|笔试|测评|通知)",
+        r"([A-Za-z0-9\u4e00-\u9fa5+/#\-]{2,22}?)(?:职位|岗位)(?:的)?(?:面试|邀约|安排|笔试|测评)",
+    )
+    for pat in sentence_patterns:
+        for m in re.finditer(pat, compact):
+            cand = _clean_position(m.group(1))
+            low = cand.lower()
+            if not cand:
+                continue
+            if not any(w in low for w in POS_WORDS):
+                continue
+            if any(w in cand for w in ("欢迎", "感谢", "联系", "咨询", "了解", "关注", "安排", "参加", "是否", "我们", "您")):
+                continue
             return cand
     lines = [l.strip() for l in text.splitlines() if l.strip()]
     best = ""
@@ -266,6 +302,57 @@ STAGE_SIGNAL_LABELS = {
     "offer": "Offer",
 }
 
+# 邀约类信号：只代表「约你去考/面」，不代表这一轮已经通过。
+INVITE_SIGNAL_LABELS = {
+    "written": "笔试邀约",
+    "interview1": "一面邀约",
+    "interview2": "二面邀约",
+    "final": "终面邀约",
+}
+
+_DATE_FULL_RE = re.compile(r"(20\d{2})\s*[-/年.]\s*(\d{1,2})\s*[-/月.]\s*(\d{1,2})")
+_TIME_RE = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})")
+
+
+def _extract_interview_when(text: str) -> str:
+    """从邀约文本里抽面试/笔试时间，返回 'YYYY-MM-DD HH:MM'（缺哪部分就只留哪部分，全无给空串）。"""
+    compact = text or ""
+    day = ""
+    hm = ""
+    # 「面试时间：2026-12-30 14:00」或「面试日期：2026年12月29日」
+    for m in re.finditer(r"面试(?:日期|时间|安排)?\s*[:：]\s*", compact):
+        tail = compact[m.end():m.end() + 40]
+        d = _DATE_FULL_RE.search(tail[:16])
+        if d and not day:
+            try:
+                day = date(int(d.group(1)), int(d.group(2)), int(d.group(3))).isoformat()
+            except ValueError:
+                pass
+        t = re.match(r"(?:20\d{2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}[日号]?\s*)?(\d{1,2})\s*[:：]\s*(\d{2})", tail)
+        if t and not hm:
+            hh, mm = int(t.group(1)), int(t.group(2))
+            if 0 <= hh < 24 and 0 <= mm < 60:
+                hm = f"{hh:02d}:{mm:02d}"
+    if not day:
+        # 日历行「12月29日 (周二) 16:00 - 16:30」
+        m = re.search(r"(\d{1,2})\s*[-/月.]\s*(\d{1,2})\s*[日号]?", compact)
+        if m and re.search(r"\d{1,2}:\d{2}", compact):
+            year = date.today().year
+            try:
+                candidate = date(year, int(m.group(1)), int(m.group(2)))
+                if (date.today() - candidate).days > 180:  # 明显是去年的日期 → 顺延到明年
+                    candidate = candidate.replace(year=year + 1)
+                day = candidate.isoformat()
+            except ValueError:
+                pass
+    if not hm:
+        m = re.search(r"(\d{1,2})\s*[:：]\s*(\d{2})\s*(?:[-~—–至]\s*\d{1,2}\s*[:：]\s*\d{2})?", compact)
+        if m and ("面试" in compact or "笔试" in compact or "测评" in compact):
+            hh, mm = int(m.group(1)), int(m.group(2))
+            if 0 <= hh < 24 and 0 <= mm < 60:
+                hm = f"{hh:02d}:{mm:02d}"
+    return " ".join(x for x in (day, hm) if x)
+
 
 def _pass_round(round_pat: str) -> str:
     """「通过/过了 + 某轮」或「某轮 + 通过」两种语序。"""
@@ -287,33 +374,47 @@ _REJECT_RE = re.compile(
     r"婉拒|未能进入下一轮|未能进入|止步"
 )
 
-# 阶段推进类：按「越靠后的阶段越优先」排序，避免同时提到多轮时取低阶；
-# 每一阶段内按从具体到宽泛排列，第一个命中的片段作为 keyword 展示。
+# 结果推进类：已确认通过/拿到。阶段语义 = 「已通过该阶段」，
+# 所以「一面通过」推进到一面，不是二面；「进入二面」属于邀约，不在这里。
 _ADVANCE_RULES: list[tuple[str, list[str]]] = [
     ("offer", [
-        r"offer",
-        r"录用(?:通知|函|意向)|已录用|同意录用|拟录用",
-        r"意向书",
-        _pass_round(r"终面|hr\s*面|综合面|总监面|合伙人面|boss\s*面|终试"),
+        r"(?:获得|拿到|收到|荣获|已获取)[^。！？\n]{0,10}?(?:offer|录用|意向书|意向函)",
+        r"录用(?:通知|函|意向)|已录用|同意录用|拟录用|录用你|正式录用|意向书|"
+        r"(?:接受|签|发放|确认)[^。！？\n]{0,4}offer|offer\s*(?:letter|已发|已批|已确认)",
     ]),
     ("final", [
-        _pass_round(r"二面|复试|二轮面试|第二轮(?:技术)?面试"),
+        _pass_round(r"终面|终试|hr\s*面|综合面|总监面|合伙人面|boss\s*面"),
+    ]),
+    ("interview2", [
+        _pass_round(r"二面|复试|二轮面试|第二轮(?:技术)?面试|交叉面"),
+    ]),
+    ("interview1", [
+        _pass_round(r"一面|初试|第一轮(?:技术)?面试|技术面|专业面"),
+    ]),
+    ("written", [
+        _pass_round(r"笔试|在线测评|测评|在线考试|机考|(?<![A-Za-z])OA(?![A-Za-z])"),
+    ]),
+    ("screening", [
+        r"初筛|简历(?:已)?(?:筛选|评估)?通过|通过简历|通过筛选|筛选通过|简历合格|进入下一轮",
+    ]),
+]
+
+# 邀约类：对方约你参加下一轮（尚未发生），不改变已通过阶段。
+# 同样按越靠后的阶段越优先；具体轮次优先于泛泛的「面试」。
+_INVITE_RULES: list[tuple[str, list[str]]] = [
+    ("final", [
         r"终面|终试|hr\s*面|hr\s*面试|综合面|总监面|合伙人面|boss\s*面",
     ]),
     ("interview2", [
-        _pass_round(r"一面|初试|第一轮(?:技术)?面试|技术面|专业面"),
         r"二面|复试|第二轮(?:技术)?面试|二轮面试|交叉面",
     ]),
-    ("interview1", [
-        _pass_round(r"笔试|在线测评|在线考试|机考"),
-        r"一面|初试|第一轮(?:技术)?面试|技术面|专业面|面试邀请|面试通知",
-        r"(?:邀请|安排|预约|进入).{0,8}面试",
-    ]),
     ("written", [
-        r"笔试|在线测评|测评邀请|测评通知|在线考试|机考|\bOA\b",
+        r"笔试邀[请约]|测评邀[请约]|测评通知|笔试通知|在线笔试|在线测评|在线考试|"
+        r"(?:参加|安排|邀[请约])[^。！？\n]{0,8}?(?:笔试|测评|机考)|(?<![A-Za-z])OA(?![A-Za-z])",
     ]),
-    ("screening", [
-        r"初筛|简历(?:筛选|评估)?通过|通过简历|筛选通过|简历合格|进入下一轮",
+    ("interview1", [
+        r"面试邀[请约]|面试通知|面试安排|"
+        r"(?:邀[请约]|安排|预约|进入|参加)[^。！？\n]{0,10}?面试",
     ]),
 ]
 
@@ -321,26 +422,39 @@ _ADVANCE_RULES: list[tuple[str, list[str]]] = [
 def detect_status_signal(text: str) -> dict[str, str]:
     """从识别文本里判断是否是「已有投递的状态变化」。
 
-    返回 {action, stage, label, keyword}：
-    - action: 'advance'（进入下一阶段）/ 'fail'（未通过）/ ''（没识别到状态变化，按新投递处理）
-    - stage: action='advance' 时的目标阶段 key（与 applications.STAGE_KEYS 一致）
-    - label: 给人看的信号文案；keyword: 命中的原文片段
+    返回 {action, stage, label, keyword, when}：
+    - action: 'advance'（已通过/拿到 → 推进阶段）/ 'invite'（邀约，记一条待办，不改已通过阶段）
+      / 'fail'（未通过）/ ''（没识别到状态变化，按新投递处理）
+    - stage: action 为 advance/invite 时的目标阶段 key（与 applications.STAGE_KEYS 一致）
+    - label: 给人看的信号文案；keyword: 命中的原文片段；when: 邀约时间（无则空串）
     """
-    raw = text or ""
-    m = _REJECT_RE.search(raw)
+    compact = re.sub(r"\s+", "", text or "")
+    m = _REJECT_RE.search(compact)
     if m:
-        return {"action": "fail", "stage": "", "label": "未通过", "keyword": m.group(0)}
+        return {"action": "fail", "stage": "", "label": "未通过", "keyword": m.group(0), "when": ""}
     for stage, patterns in _ADVANCE_RULES:
         for pat in patterns:
-            mm = re.search(pat, raw, re.I)
+            mm = re.search(pat, compact, re.I)
             if mm:
                 return {
                     "action": "advance",
                     "stage": stage,
                     "label": STAGE_SIGNAL_LABELS[stage],
                     "keyword": mm.group(0),
+                    "when": "",
                 }
-    return {"action": "", "stage": "", "label": "", "keyword": ""}
+    for stage, patterns in _INVITE_RULES:
+        for pat in patterns:
+            mm = re.search(pat, compact, re.I)
+            if mm:
+                return {
+                    "action": "invite",
+                    "stage": stage,
+                    "label": INVITE_SIGNAL_LABELS[stage],
+                    "keyword": mm.group(0),
+                    "when": _extract_interview_when(text or ""),
+                }
+    return {"action": "", "stage": "", "label": "", "keyword": "", "when": ""}
 
 
 def extract_fields(text: str, known_companies: list[str] | None = None,

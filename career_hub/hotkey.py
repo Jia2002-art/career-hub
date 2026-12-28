@@ -65,12 +65,17 @@ def describe_capture(res: dict) -> dict:
     if d.get("kind") == "update":
         action = d.get("signal_action")
         label = d.get("signal_label") or d.get("signal_stage") or ""
+        prop = d.get("proposal") or {}
         if action == "fail":
             advice = "未通过，确认后结束该投递"
+        elif action == "invite":
+            advice = f"记录「{label or '邀约'}」（待面试，不算通过）"
         elif action == "advance":
             advice = f"推进到「{label or '下一阶段'}」"
         else:
             advice = "有状态变化，待核对"
+        if prop.get("will_create"):
+            advice = "未找到已有记录，确认后自动新建并" + advice
         return {
             "title": "识别为状态更新",
             "detail": f"{company} · {position}\n建议：{advice}",

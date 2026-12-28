@@ -852,6 +852,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 }
 .app-tl-item.is-failed .app-tl-dot { background: var(--red); }
 .app-tl-item.is-neutral .app-tl-dot { background: var(--text-faint); }
+.app-tl-item.is-invited .app-tl-dot { background: var(--amber); }
 .app-tl-body { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: 13px; }
 .app-tl-label { font-weight: 600; }
 .app-tl-tag {
@@ -860,6 +861,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 }
 .app-tl-item.is-failed .app-tl-tag { background: var(--red-soft); color: var(--red); }
 .app-tl-item.is-neutral .app-tl-tag { background: var(--surface-soft); color: var(--text-muted); }
+.app-tl-item.is-invited .app-tl-tag { background: var(--amber-soft); color: #b45309; }
 .app-tl-note { font-size: 12px; color: var(--text-muted); }
 .app-tl-meta { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--text-muted); }
 

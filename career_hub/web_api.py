@@ -646,6 +646,9 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         except RuntimeError as exc:
             raise HTTPException(500, str(exc)) from exc
         signal = data.get("signal") or {}
+        sig_label = signal.get("label", "")
+        if sig_label and signal.get("when"):
+            sig_label = f"{sig_label}（{signal['when']}）"
         draft = apps.create(
             {
                 "company": data.get("company", ""),
@@ -655,7 +658,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                 "kind": "update" if signal.get("action") else "new",
                 "signal_action": signal.get("action", ""),
                 "signal_stage": signal.get("stage", ""),
-                "signal_label": signal.get("label", ""),
+                "signal_label": sig_label,
             },
             source="screen_ocr",
             needs_review=True,

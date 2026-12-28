@@ -266,18 +266,19 @@ export interface BuildResumeResult {
 export interface ApplicationEvent {
   id: string
   stage: string
-  result: 'passed' | 'failed'
+  result: 'passed' | 'failed' | 'invited'
   happened_at: string
   note: string
 }
 
 export interface ApplicationProposal {
-  action: 'advance' | 'fail' | '' | string
+  action: 'advance' | 'fail' | 'invite' | '' | string
   stage: string
   label: string
   possible: boolean
   reason: string
   text: string
+  will_create?: boolean
   matched: null | {
     id: string
     company: string
@@ -286,6 +287,8 @@ export interface ApplicationProposal {
     stage_text: string
     highest_stage: string
     highest_stage_label: string
+    invited_stage?: string
+    invited_label?: string
     status_label: string
     outcome: string
   }
@@ -306,6 +309,8 @@ export interface ApplicationRecord {
   status_label: string
   highest_stage: string
   highest_stage_label: string
+  invited_stage?: string
+  invited_label?: string
   next_stage: string
   next_stage_label: string
   failed_stage: string
