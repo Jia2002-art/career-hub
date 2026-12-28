@@ -223,13 +223,14 @@ onMounted(loadAll)
             <option value="auto">自动识别</option>
             <option value="json">JSON</option>
             <option value="csv">CSV / TSV</option>
+            <option value="xlsx">Excel (.xlsx)</option>
             <option value="markdown">Markdown 表格</option>
             <option value="html">HTML 表格</option>
           </select>
         </label>
         <label class="wide">
           <span>地址（http(s) 链接或本地文件路径）</span>
-          <input v-model="sourceForm.url" type="text" placeholder="https://example.com/jobs.json 或 data/jobs/export.csv" />
+          <input v-model="sourceForm.url" type="text" placeholder="https://example.com/jobs.json 或 data/jobs/export.xlsx" />
         </label>
       </div>
       <div class="row" style="margin-top: 10px">

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +43,26 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(parse_rows(md)[0]["referral_code"], "HW26")
         html = "<table><tr><th>公司</th><th>岗位</th></tr><tr><td>小米</td><td>前端</td></tr></table>"
         self.assertEqual(parse_rows(html)[0]["company"], "小米")
+
+    def test_xlsx_with_shared_strings_and_hyperlinks(self) -> None:
+        data = _build_xlsx([
+            ["公司", "岗位", "招聘推文", "内推码"],
+            ["字节跳动", "AI 应用开发", "2027 届校招正式批", "BD26"],
+        ], hyperlink=("C2", "https://jobs.bytedance.com/campus/ai"))
+        rows = parse_rows(data, "auto")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company"], "字节跳动")
+        self.assertEqual(rows[0]["position"], "AI 应用开发")
+        self.assertEqual(rows[0]["referral_code"], "BD26")
+        self.assertEqual(rows[0]["url"], "https://jobs.bytedance.com/campus/ai")
+
+    def test_xlsx_url_column_hyperlink_overrides_text(self) -> None:
+        data = _build_xlsx([
+            ["公司", "岗位", "投递链接"],
+            ["腾讯", "后端开发", "点击投递"],
+        ], hyperlink=("C2", "https://join.qq.com/job/2"))
+        rows = parse_rows(data, "xlsx")
+        self.assertEqual(rows[0]["url"], "https://join.qq.com/job/2")
 
     def test_field_map_and_normalization(self) -> None:
         rows = parse_rows(json.dumps([{"企业名": "某厂", "职位名": "研发"}], ensure_ascii=False),
@@ -114,6 +136,19 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual(self.jobs.recommendations()["total"], 2)
         self.assertEqual(self.jobs.recommendations()["stats"]["dedup_applied"], 1)
 
+    def test_fetch_xlsx_source(self) -> None:
+        p = Path(self.tmp.name) / "export.xlsx"
+        p.write_bytes(_build_xlsx([
+            ["公司", "岗位", "投递链接", "内推码"],
+            ["字节跳动", "AI 应用开发", "点击投递", "BD26"],
+        ], hyperlink=("C2", "https://jobs.bytedance.com/ai")))
+        src = self.jobs.add_source({"name": "腾讯文档导出", "url": str(p)})
+        res = self.jobs.fetch_source(src["id"])
+        self.assertEqual((res["status"], res["added"]), ("ok", 1))
+        rec = self.jobs.recommendations()["items"][0]
+        self.assertEqual(rec["url"], "https://jobs.bytedance.com/ai")
+        self.assertEqual(rec["referral_code"], "BD26")
+
     def test_read_source_missing_file(self) -> None:
         with self.assertRaises(FileNotFoundError):
             read_source("data/jobs/not_exist.csv")
@@ -163,6 +198,57 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(reg.json()["application"]["company"], "字节跳动")
         self.assertEqual(self.client.get("/api/jobs/recommendations").json()["total"], 0)
         self.assertTrue(self.client.delete(f"/api/jobs/sources/{sid}").json()["deleted"])
+
+
+def _build_xlsx(rows: list[list[str]], hyperlink: tuple[str, str] | None = None) -> bytes:
+    """构造最小 XLSX（共享字符串 + 单元格超链接），供离线解析测试。"""
+    from html import escape
+    strings: list[str] = []
+    index: dict[str, int] = {}
+
+    def sid(value: str) -> int:
+        if value not in index:
+            index[value] = len(strings)
+            strings.append(value)
+        return index[value]
+
+    sheet_rows = []
+    for r, row in enumerate(rows, 1):
+        cells = "".join(f'<c r="{chr(65 + c)}{r}" t="s"><v>{sid(str(v))}</v></c>'
+                        for c, v in enumerate(row))
+        sheet_rows.append(f'<row r="{r}">{cells}</row>')
+    hl_xml = ""
+    rels_xml = ""
+    if hyperlink:
+        ref, target = hyperlink
+        hl_xml = f'<hyperlinks><hyperlink ref="{ref}" r:id="rId1"/></hyperlinks>'
+        rels_xml = (
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+            f'Target="{escape(target, quote=True)}" TargetMode="External"/></Relationships>'
+        )
+    ss = ('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          + "".join(f"<si><t>{escape(s)}</t></si>" for s in strings) + "</sst>")
+    sheet = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+             f'<sheetData>{"".join(sheet_rows)}</sheetData>{hl_xml}</worksheet>')
+    wb = ('<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+          '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+    wb_rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               '<Relationship Id="rId1" '
+               'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+               'Target="worksheets/sheet1.xml"/></Relationships>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/workbook.xml", wb)
+        z.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        z.writestr("xl/sharedStrings.xml", ss)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+        if rels_xml:
+            z.writestr("xl/worksheets/_rels/sheet1.xml.rels", rels_xml)
+    return buf.getvalue()
 
 
 if __name__ == "__main__":

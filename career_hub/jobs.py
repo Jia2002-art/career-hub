@@ -1,8 +1,9 @@
 """职位推荐：可配置信息源、URL/本地文件拉取、已投递去重、公司屏蔽与半自动投递辅助。
 
 设计要点：
-- 信息源只做「静态内容拉取 + 结构化解析」（JSON / CSV / Markdown 表格 / HTML 表格），
-  动态渲染页面需先导出为静态文件或公开接口，不绕过登录态与站点权限。
+- 信息源只做「静态内容拉取 + 结构化解析」（JSON / CSV / XLSX / Markdown 表格 / HTML 表格），
+  动态渲染页面需先导出为静态文件或公开接口，不绕过登录态与站点权限；
+  XLSX 解析使用标准库 zipfile + ElementTree，并提取单元格超链接。
 - 去重优先按链接指纹，其次按「公司归一化 + 岗位归一化」；同时交叉比对已投递记录，
   登记投递后自动反喂去重。
 - 屏蔽按公司维度持久化，点「不感兴趣」后可随时恢复。
@@ -16,10 +17,13 @@ import csv
 import hashlib
 import io
 import json
+import posixpath
 import re
 import sqlite3
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -161,7 +165,7 @@ class JobStore:
         if not (url.startswith(("http://", "https://")) or url.startswith("file://") or "://" not in url):
             raise ValueError("地址需是 http(s) 链接或本地文件路径")
         kind = _s(payload.get("kind") or "auto").lower()
-        if kind not in ("auto", "json", "csv", "markdown", "html"):
+        if kind not in ("auto", "json", "csv", "xlsx", "markdown", "html"):
             raise ValueError("不支持的解析格式")
         sid = uuid.uuid4().hex[:10]
         now = _now()
@@ -217,8 +221,8 @@ class JobStore:
             raise KeyError("信息源不存在")
         now = _now()
         try:
-            text = read_source(src["url"], timeout=timeout)
-            rows = parse_rows(text, src["kind"], src["field_map"])
+            data = read_source_bytes(src["url"], timeout=timeout)
+            rows = parse_rows(data, src["kind"], src["field_map"])
             stats = self.ingest_rows(rows, source_id=source_id, source_name=src["name"], discovered_at=now)
             self._set_source_status(source_id, now, "ok", "")
             return {"source": src["name"], "status": "ok", "error": "", **stats}
@@ -438,8 +442,8 @@ def _matches_applied(cn: str, pn: str, un: str, applied: list[tuple[str, str, st
     return False
 
 
-def read_source(url: str, *, timeout: float = 20.0) -> str:
-    """拉取 http(s) 或本地文件（相对项目根/绝对路径）内容。"""
+def read_source_bytes(url: str, *, timeout: float = 20.0) -> bytes:
+    """拉取 http(s) 或本地文件（相对项目根/绝对路径）的原始字节。"""
     if url.startswith("file://"):
         path = Path(url[7:])
     elif "://" not in url:
@@ -451,45 +455,166 @@ def read_source(url: str, *, timeout: float = 20.0) -> str:
             raise ValueError("仅支持 http(s) 链接或本地文件路径")
         req = urllib.request.Request(url, headers={"User-Agent": "career-hub/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8-sig", errors="replace")
+            return resp.read()
     if not path.is_file():
         raise FileNotFoundError(f"本地文件不存在：{path}")
-    return path.read_text(encoding="utf-8-sig", errors="replace")
+    return path.read_bytes()
 
 
-def parse_rows(text: str, kind: str = "auto", field_map: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """把 JSON / CSV / Markdown 表格 / HTML 表格解析成标准职位字段列表。"""
-    text = (text or "").lstrip("\ufeff").strip()
-    if not text:
-        return []
+def read_source(url: str, *, timeout: float = 20.0) -> str:
+    """拉取 http(s) 或本地文本内容。"""
+    return read_source_bytes(url, timeout=timeout).decode("utf-8-sig", errors="replace")
+
+
+def parse_rows(data: str | bytes, kind: str = "auto",
+               field_map: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """把 JSON / CSV / XLSX / Markdown 表格 / HTML 表格解析成标准职位字段列表。"""
     kind = (kind or "auto").lower()
-    if kind == "auto":
-        if text.startswith(("[", "{")):
-            kind = "json"
-        elif "<table" in text.lower():
-            kind = "html"
-        elif re.search(r"^\s*\|.*\|\s*$", text, re.M):
-            kind = "markdown"
-        else:
-            kind = "csv"
-    raw: list[dict[str, Any]] = []
+    is_xlsx = kind == "xlsx" or (
+        kind == "auto" and isinstance(data, (bytes, bytearray)) and data[:4] == b"PK\x03\x04"
+    )
+    if is_xlsx:
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError("XLSX 解析需要文件原始字节，请指定本地 .xlsx 文件或二进制链接")
+        raw = _parse_xlsx_table(bytes(data))
+    else:
+        text = (data.decode("utf-8-sig", errors="replace")
+                if isinstance(data, (bytes, bytearray)) else (data or "")).lstrip("\ufeff").strip()
+        if not text:
+            return []
+        if kind == "auto":
+            if text.startswith(("[", "{")):
+                kind = "json"
+            elif "<table" in text.lower():
+                kind = "html"
+            elif re.search(r"^\s*\|.*\|\s*$", text, re.M):
+                kind = "markdown"
+            else:
+                kind = "csv"
+        raw = _parse_text_rows(text, kind)
+    return [_normalize_row(r, field_map or {}) for r in raw]
+
+
+def _parse_text_rows(text: str, kind: str) -> list[dict[str, Any]]:
     if kind == "json":
         data = json.loads(text)
         if isinstance(data, dict):
             data = next((v for v in data.values() if isinstance(v, list)), [])
         if not isinstance(data, list):
             raise ValueError("JSON 职位数据应为数组，或包含数组字段的对象")
-        raw = [dict(x) for x in data if isinstance(x, dict)]
-    elif kind == "csv":
+        return [dict(x) for x in data if isinstance(x, dict)]
+    if kind == "csv":
         dialect = "excel-tab" if "\t" in text.splitlines()[0] else "excel"
-        raw = [dict(r) for r in csv.DictReader(io.StringIO(text), dialect=dialect)]
-    elif kind == "markdown":
-        raw = _parse_markdown_table(text)
-    elif kind == "html":
-        raw = _parse_html_table(text)
-    else:
-        raise ValueError("不支持的解析格式")
-    return [_normalize_row(r, field_map or {}) for r in raw]
+        return [dict(r) for r in csv.DictReader(io.StringIO(text), dialect=dialect)]
+    if kind == "markdown":
+        return _parse_markdown_table(text)
+    if kind == "html":
+        return _parse_html_table(text)
+    raise ValueError("不支持的解析格式")
+
+
+_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_URL_HEADER_HINTS = ("链接", "网址", "url", "link", "href")
+
+
+def _xlsx_col_index(ref: str) -> int:
+    """Excel 列引用（如 A / AA）转 0 基列号。"""
+    m = re.match(r"([A-Za-z]+)", ref or "")
+    if not m:
+        return 0
+    n = 0
+    for ch in m.group(1).upper():
+        n = n * 26 + ord(ch) - 64
+    return max(0, n - 1)
+
+
+def _parse_xlsx_table(data: bytes) -> list[dict[str, Any]]:
+    """零依赖解析 XLSX 首张工作表（含共享字符串与单元格超链接）。"""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("XLSX 文件损坏或不是有效的 Excel 文件") from exc
+    with zf:
+        names = set(zf.namelist())
+        ns = {"m": _NS_MAIN}
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            shared = ["".join(t.text or "" for t in si.findall(".//m:t", ns))
+                      for si in root.findall("m:si", ns)]
+
+        # 定位第一张工作表（优先按 workbook.xml 的关系表）
+        sheet_path = "xl/worksheets/sheet1.xml"
+        if "xl/workbook.xml" in names:
+            wb = ET.fromstring(zf.read("xl/workbook.xml"))
+            sheets = wb.findall(".//m:sheet", ns)
+            rid = sheets[0].get(f"{{{_NS_REL}}}id") if sheets else None
+            rels_path = "xl/_rels/workbook.xml.rels"
+            if rid and rels_path in names:
+                for rel in ET.fromstring(zf.read(rels_path)):
+                    if rel.get("Id") == rid:
+                        target = (rel.get("Target") or "").lstrip("/")
+                        sheet_path = target if target.startswith("xl/") else posixpath.normpath(posixpath.join("xl", target))
+                        break
+        if sheet_path not in names:
+            raise ValueError("XLSX 中找不到工作表")
+
+        # 读取工作表超链接关系（腾讯文档导出的招聘链接常以单元格超链接形式存在）
+        link_targets: dict[str, str] = {}
+        sheet_rels = posixpath.join(posixpath.dirname(sheet_path), "_rels",
+                                    posixpath.basename(sheet_path) + ".rels")
+        if sheet_rels in names:
+            for rel in ET.fromstring(zf.read(sheet_rels)):
+                if rel.get("Target"):
+                    link_targets[rel.get("Id", "")] = rel.get("Target", "")
+
+        sheet = ET.fromstring(zf.read(sheet_path))
+        hyperlinks_by_row: dict[int, list[tuple[int, str]]] = {}
+        for hl in sheet.findall(".//m:hyperlink", ns):
+            rid = hl.get(f"{{{_NS_REL}}}id")
+            target = link_targets.get(rid, "")
+            if not target:
+                continue
+            ref = hl.get("ref", "")
+            m = re.search(r"(\d+)$", ref)
+            line_no = int(m.group(1)) if m else 0
+            hyperlinks_by_row.setdefault(line_no, []).append((_xlsx_col_index(ref), target))
+
+        raw_rows: list[tuple[dict[int, str], list[tuple[int, str]]]] = []
+        for row in sheet.findall(".//m:sheetData/m:row", ns):
+            cells: dict[int, str] = {}
+            for c in row.findall("m:c", ns):
+                idx = _xlsx_col_index(c.get("r", ""))
+                ctype = c.get("t")
+                if ctype == "inlineStr":
+                    val = "".join(t.text or "" for t in c.findall(".//m:t", ns))
+                else:
+                    v = c.find("m:v", ns)
+                    raw = (v.text or "") if v is not None else ""
+                    val = shared[int(raw)] if ctype == "s" and raw.isdigit() else raw
+                if val:
+                    cells[idx] = val.strip()
+            line_no = int(row.get("r") or 0) or len(raw_rows) + 1
+            raw_rows.append((cells, hyperlinks_by_row.get(line_no, [])))
+
+        if not raw_rows:
+            return []
+        header_cells = raw_rows[0][0]
+        width = max(header_cells.keys(), default=-1) + 1
+        headers = [header_cells.get(i, "") for i in range(width)]
+        out: list[dict[str, Any]] = []
+        for cells, links in raw_rows[1:]:
+            row = {headers[i]: cells.get(i, "") for i in range(width) if headers[i]}
+            for idx, target in links:
+                header = headers[idx] if idx < len(headers) else ""
+                if header and any(h in header.lower() for h in _URL_HEADER_HINTS):
+                    row[header] = target
+                elif not row.get("链接"):
+                    row["链接"] = target
+            if any(row.values()):
+                out.append(row)
+        return out
 
 
 def _parse_markdown_table(text: str) -> list[dict[str, Any]]:
