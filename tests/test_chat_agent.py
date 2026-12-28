@@ -325,6 +325,40 @@ class ChatApiTests(unittest.TestCase):
         self.assertEqual(self.client.patch(f"/api/chat/sessions/{s['id']}", json={"title": "   "}).status_code, 400)
         self.assertEqual(self.client.patch("/api/chat/sessions/not-exist", json={"title": "x"}).status_code, 404)
 
+    def test_extract_cards_from_tools_merges_and_prioritizes(self) -> None:
+        from career_hub.agent import extract_cards_from_tools
+        tool_msgs = [
+            {
+                "tool_name": "search_posts",
+                "tool_result": json.dumps({
+                    "items": [
+                        {
+                            "fingerprint": "id:nc:1", "title": "字节一面凉经", "content_type": "面经",
+                            "companies": ["字节跳动"], "tech_stack": ["Java", "Redis"], "url": "https://nowcoder.com/1",
+                        },
+                        {
+                            "fingerprint": "id:nc:2", "title": "字节AI Agent二面", "content_type": "面经",
+                            "companies": ["字节跳动"], "tech_stack": ["LangGraph"], "url": "https://nowcoder.com/2",
+                        },
+                    ],
+                }, ensure_ascii=False),
+            },
+            {
+                "tool_name": "get_profile",
+                "tool_result": json.dumps({
+                    "top_matches": [
+                        {"fingerprint": "id:nc:2", "title": "字节AI Agent二面", "content_type": "面经", "percent": 100},
+                    ],
+                }, ensure_ascii=False),
+            },
+        ]
+        cards = extract_cards_from_tools(tool_msgs, "推荐先看 字节AI Agent二面 (id:nc:2)，再看 id:nc:1")
+        self.assertEqual(len(cards), 2)
+        self.assertEqual(cards[0]["fingerprint"], "id:nc:2")
+        self.assertEqual(cards[0]["percent"], 100)
+        self.assertEqual(cards[0]["url"], "https://nowcoder.com/2")
+        self.assertEqual(cards[1]["fingerprint"], "id:nc:1")
+
 
 if __name__ == "__main__":
     unittest.main()

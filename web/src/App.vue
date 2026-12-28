@@ -57,6 +57,7 @@ const toastMsg = ref('')
 const toastErr = ref(false)
 const presetResumeId = ref<string | null>(null)
 const presetVersion = ref<number | null>(null)
+const presetPostFingerprint = ref<string | null>(null)
 let toastTimer: number | undefined
 
 async function refreshStats() {
@@ -80,6 +81,12 @@ function goDiagnose(resumeId: string, version: number) {
   presetResumeId.value = resumeId
   presetVersion.value = version
   tab.value = 'diagnose'
+}
+
+function goPost(fingerprint: string) {
+  presetPostFingerprint.value = null
+  presetPostFingerprint.value = fingerprint
+  tab.value = 'posts'
 }
 
 function isValidTab(id: string): id is Tab {
@@ -146,8 +153,9 @@ onUnmounted(() => {
     <button v-if="menuOpen" class="nav-backdrop" aria-label="关闭导航" @click="menuOpen = false"></button>
 
     <main class="main">
-      <PostsView v-if="tab === 'posts'" :stats="stats" @refresh="refreshStats" @toast="showToast"
-                 @go-profile="tab = 'profile'" />
+      <PostsView v-if="tab === 'posts'" :stats="stats" :preset-post-fingerprint="presetPostFingerprint"
+                 @refresh="refreshStats" @toast="showToast" @go-profile="tab = 'profile'"
+                 @consumed-preset="presetPostFingerprint = null" />
       <ProfileView v-else-if="tab === 'profile'" @toast="showToast" />
       <StatsView v-else-if="tab === 'stats'" :stats="stats" />
       <ResumesView v-else-if="tab === 'resumes'" @toast="showToast" @diagnose="goDiagnose" />
@@ -156,7 +164,7 @@ onUnmounted(() => {
                     @toast="showToast" />
       <ApplicationsView v-else-if="tab === 'apps'" @toast="showToast" />
       <JobsView v-else-if="tab === 'jobs'" @toast="showToast" />
-      <ChatView v-else @toast="showToast" />
+      <ChatView v-else @toast="showToast" @open-post="goPost" />
     </main>
 
     <div v-if="toastMsg" role="status" class="toast" :class="{ error: toastErr }">{{ toastMsg }}</div>

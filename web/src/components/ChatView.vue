@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
-import type { ChatConfig, ChatMessage, ChatPending, ChatResult, ChatSession } from '../types'
+import type { ChatCard, ChatConfig, ChatMessage, ChatPending, ChatResult, ChatSession } from '../types'
 import HubIcon from './HubIcon.vue'
 
-const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
+const emit = defineEmits<{
+  toast: [msg: string, err?: boolean]
+  openPost: [fingerprint: string]
+}>()
 
 const config = ref<ChatConfig | null>(null)
 const sessions = ref<ChatSession[]>([])
@@ -272,12 +275,26 @@ function applyAssistantResult(result: ChatResult) {
   messages.value.push({
     id: Date.now() + Math.random(), session_id: currentId.value, role: 'assistant',
     content: result.reply, content_html: result.content_html, tool_name: '', tool_args: null,
-    tool_result: null, pending: result.pending, status: result.pending ? 'pending' : (result.error ? 'error' : ''),
+    tool_result: null, pending: result.pending, cards: result.cards || [],
+    status: result.pending ? 'pending' : (result.error ? 'error' : ''),
     created_at: new Date().toISOString().slice(0, 19),
   })
   pending.value = result.pending
   void loadSessions()
   void scrollBottom(true)
+}
+
+function openCard(card: ChatCard) {
+  if (card.kind === 'post' && card.fingerprint) {
+    emit('openPost', card.fingerprint)
+  } else if (card.kind === 'pdf' && card.view_url) {
+    window.open(card.view_url, '_blank', 'noopener')
+  }
+}
+
+function fmtCardSize(n?: number): string {
+  if (!n) return ''
+  return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
 function stopStream() {
@@ -582,6 +599,40 @@ onBeforeUnmount(() => {
                         <button class="btn primary sm" :disabled="busy" @click="confirm(true)">确认执行</button>
                         <button class="btn ghost sm" :disabled="busy" @click="confirm(false)">取消</button>
                       </div>
+                    </div>
+                  </div>
+                  <div v-if="m.cards && m.cards.length" class="chat-cards">
+                    <div v-for="(c, ci) in m.cards" :key="c.fingerprint || c.view_url || ci"
+                         class="chat-card" :class="`chat-card-${c.kind}`" @click="openCard(c)">
+                      <template v-if="c.kind === 'post'">
+                        <div class="chat-card-head">
+                          <span v-if="c.content_type" class="chat-card-type">{{ c.content_type }}</span>
+                          <span v-for="co in (c.companies || []).slice(0, 2)" :key="co" class="chat-card-co">{{ co }}</span>
+                          <span v-if="c.percent" class="chat-card-match">✦ {{ c.percent }}%</span>
+                        </div>
+                        <div class="chat-card-title">{{ c.title }}</div>
+                        <div v-if="c.tech_stack && c.tech_stack.length" class="chat-card-tags">
+                          <span v-for="t in c.tech_stack.slice(0, 4)" :key="t">{{ t }}</span>
+                        </div>
+                        <div class="chat-card-foot">
+                          <span class="chat-card-go">站内查看全文 →</span>
+                          <a v-if="c.url" class="chat-card-ext" :href="c.url" target="_blank" rel="noopener"
+                             @click.stop>原文 ↗</a>
+                        </div>
+                      </template>
+                      <template v-else-if="c.kind === 'pdf'">
+                        <div class="chat-card-head">
+                          <span class="chat-card-type">PDF 简历</span>
+                          <span v-if="c.pages" class="chat-card-co">{{ c.pages }} 页</span>
+                          <span v-if="c.size" class="chat-card-co">{{ fmtCardSize(c.size) }}</span>
+                        </div>
+                        <div class="chat-card-title">{{ c.title }}</div>
+                        <div class="chat-card-foot">
+                          <span class="chat-card-go">预览 PDF →</span>
+                          <a v-if="c.download_url" class="chat-card-ext" :href="c.download_url" download
+                             @click.stop>下载 ↓</a>
+                        </div>
+                      </template>
                     </div>
                   </div>
                   <div v-if="m.status !== 'pending' && m.content" class="msg-actions">

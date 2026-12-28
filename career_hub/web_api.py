@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .agent import ChatAgent, WRITE_TOOLS
+from .agent import ChatAgent, WRITE_TOOLS, attach_cards_to_messages
 from .apply_browser import ApplyBrowser, BrowserUnavailable
 from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
 from .autofill import (
@@ -1009,6 +1009,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         for msg in items:
             if msg["role"] == "assistant" and msg.get("content"):
                 msg["content_html"] = markdown_to_html(msg["content"])
+        attach_cards_to_messages(items)
         return {"session": session, "messages": items}
 
     @app.delete("/api/chat/sessions/{session_id}")

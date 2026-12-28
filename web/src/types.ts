@@ -481,6 +481,23 @@ export interface ChatPending {
   message_id?: number
 }
 
+export interface ChatCard {
+  kind: 'post' | 'pdf'
+  fingerprint?: string
+  title: string
+  content_type?: string
+  companies?: string[]
+  tech_stack?: string[]
+  url?: string
+  percent?: number
+  resume_id?: string
+  version?: number
+  pages?: number
+  size?: number
+  view_url?: string
+  download_url?: string
+}
+
 export interface ChatMessage {
   id: number
   session_id: string
@@ -491,6 +508,7 @@ export interface ChatMessage {
   tool_args: Record<string, unknown> | null
   tool_result: unknown
   pending: ChatPending | null
+  cards?: ChatCard[]
   status: string
   created_at: string
 }
@@ -499,6 +517,7 @@ export interface ChatResult {
   reply: string
   content_html: string
   pending: ChatPending | null
+  cards?: ChatCard[]
   error?: string
   events?: Array<{ kind: string; data: Record<string, unknown> }>
 }

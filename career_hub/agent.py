@@ -39,6 +39,117 @@ WRITE_TOOLS = {
 EventCallback = Callable[[str, dict[str, Any]], None]
 
 
+def _parse_json_safe(raw: Any) -> Any:
+    if isinstance(raw, (dict, list)):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+def extract_cards_from_tools(
+    tool_messages: list[dict[str, Any]],
+    reply_text: str = "",
+    max_posts: int = 6,
+) -> list[dict[str, Any]]:
+    """从本轮工具返回中提取可点击跳转的结构化卡片（帖子 / 简历 PDF）。"""
+    posts_by_fp: dict[str, dict[str, Any]] = {}
+    post_order: list[str] = []
+    pdf_cards: list[dict[str, Any]] = []
+
+    def upsert_post(item: dict[str, Any]) -> None:
+        fp = str(item.get("fingerprint") or "").strip()
+        if not fp:
+            return
+        if fp not in posts_by_fp:
+            posts_by_fp[fp] = {
+                "kind": "post",
+                "fingerprint": fp,
+                "title": str(item.get("title") or "(无标题)").strip(),
+                "content_type": str(item.get("content_type") or "").strip(),
+                "companies": list(item.get("companies") or [])[:3],
+                "tech_stack": list(item.get("tech_stack") or [])[:4],
+                "url": str(item.get("url") or "").strip(),
+                "percent": int(item.get("percent") or 0),
+            }
+            post_order.append(fp)
+        else:
+            cur = posts_by_fp[fp]
+            if not cur["url"] and item.get("url"):
+                cur["url"] = str(item["url"]).strip()
+            if not cur["companies"] and item.get("companies"):
+                cur["companies"] = list(item["companies"])[:3]
+            if not cur["tech_stack"] and item.get("tech_stack"):
+                cur["tech_stack"] = list(item["tech_stack"])[:4]
+            if item.get("percent") and int(item["percent"]) > cur["percent"]:
+                cur["percent"] = int(item["percent"])
+
+    for tm in tool_messages:
+        name = str(tm.get("tool_name") or "")
+        data = _parse_json_safe(tm.get("tool_result"))
+        if not isinstance(data, dict):
+            continue
+        if name == "search_posts":
+            for it in (data.get("items") or []):
+                if isinstance(it, dict):
+                    upsert_post(it)
+        elif name == "get_post_detail":
+            if data.get("fingerprint"):
+                upsert_post(data)
+        elif name == "get_profile":
+            for it in (data.get("top_matches") or []):
+                if isinstance(it, dict):
+                    upsert_post(it)
+        elif name == "export_resume_pdf" and data.get("view_url"):
+            pdf_cards.append({
+                "kind": "pdf",
+                "resume_id": str(data.get("resume_id") or ""),
+                "version": int(data.get("version") or 1),
+                "title": str(data.get("file_name") or "简历.pdf"),
+                "pages": int(data.get("pages") or 1),
+                "size": int(data.get("size") or 0),
+                "view_url": str(data.get("view_url") or ""),
+                "download_url": str(data.get("download_url") or ""),
+            })
+
+    # 优先排入正文里明确提到的帖子（按出现顺序），其余按原顺序补齐到上限
+    reply_low = (reply_text or "").lower()
+    mentioned: list[tuple[int, str]] = []
+    others: list[str] = []
+    for fp in post_order:
+        card = posts_by_fp[fp]
+        pos = reply_low.find(fp.lower())
+        if pos < 0 and card["title"] and len(card["title"]) >= 4:
+            pos = reply_low.find(card["title"][:12].lower())
+        if pos >= 0:
+            mentioned.append((pos, fp))
+        else:
+            others.append(fp)
+    mentioned.sort(key=lambda x: x[0])
+    ordered_fps = [fp for _, fp in mentioned] + others
+    cards = [posts_by_fp[fp] for fp in ordered_fps[:max_posts]]
+    cards.extend(pdf_cards)
+    return cards
+
+
+def attach_cards_to_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """为历史消息列表中的每条 assistant 消息补齐本轮工具产出的可点击卡片。"""
+    turn_tools: list[dict[str, Any]] = []
+    for msg in messages:
+        role = msg.get("role")
+        if role == "user":
+            turn_tools = []
+        elif role == "tool":
+            turn_tools.append(msg)
+        elif role == "assistant":
+            msg["cards"] = extract_cards_from_tools(turn_tools, str(msg.get("content") or ""))
+            turn_tools = []
+    return messages
+
+
 class ChatAgent:
     def __init__(
         self,
@@ -57,6 +168,7 @@ class ChatAgent:
         self.max_rounds = max_rounds
         self.max_result_chars = max_result_chars
         self.history_limit = history_limit
+        self._turn_tools: list[dict[str, Any]] = []
         self.llm_tools = [_strip_confirm(t) for t in self.mcp.tools()]
 
     @staticmethod
@@ -78,6 +190,7 @@ class ChatAgent:
                 "pending": pending["pending"],
                 "events": [{"kind": "reply", "data": {"content": "请先处理待确认操作"}}],
             }
+        self._turn_tools = []
         self.store.append_message(session_id, "user", text)
         messages = self._history_messages(session_id)
         return self._run(session_id, messages, on_event)
@@ -100,6 +213,7 @@ class ChatAgent:
             self._emit(on_event, "reply", {"content": reply})
             return {"reply": reply, "pending": None, "events": [{"kind": "reply", "data": {"content": reply}}]}
 
+        self._turn_tools = []
         events: list[dict[str, Any]] = []
         self._emit(on_event, "tool_start", {"name": tool, "arguments": args, "confirmed": True})
         resp = self.mcp.call_tool(tool, {**args, "confirm": True})
@@ -108,6 +222,7 @@ class ChatAgent:
             session_id, "tool", "", tool_name=tool, tool_args=args,
             tool_result=_clip(raw_text, self.max_result_chars), status="confirmed",
         )
+        self._turn_tools.append({"tool_name": tool, "tool_result": raw_text})
         self._emit(on_event, "tool_end", {
             "name": tool, "confirmed": True, "is_error": bool(resp.get("isError")),
             "summary": _clip(raw_text, 400),
@@ -152,8 +267,9 @@ class ChatAgent:
                 if not calls:
                     reply = resp.get("content") or "（模型未返回内容，请重试或换个问法）"
                     self.store.append_message(session_id, "assistant", reply)
+                    cards = extract_cards_from_tools(self._turn_tools, reply)
                     emit("reply", {"content": reply})
-                    return {"reply": reply, "pending": None, "events": events}
+                    return {"reply": reply, "pending": None, "cards": cards, "events": events}
 
                 tool_notes: list[str] = []
                 for call in calls:
@@ -190,6 +306,7 @@ class ChatAgent:
                         emit("pending", pending)
                         return {"reply": reply, "pending": pending, "events": events}
 
+                    self._turn_tools.append({"tool_name": name, "tool_result": raw_text})
                     self.store.append_message(
                         session_id, "tool", "", tool_name=name, tool_args=args,
                         tool_result=_clip(raw_text, self.max_result_chars),

@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import HubIcon from './HubIcon.vue'
 import type { Post, PostMatch, PostsSchedule, Stats, UserProfile } from '../types'
 
-const props = defineProps<{ stats: Stats }>()
+const props = defineProps<{ stats: Stats; presetPostFingerprint?: string | null }>()
 const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'toast', msg: string, err?: boolean): void
   (e: 'goProfile'): void
+  (e: 'consumedPreset'): void
 }>()
 
 const items = ref<Post[]>([])
@@ -482,12 +483,23 @@ async function runImport() {
   }
 }
 
+watch(() => props.presetPostFingerprint, (fp) => {
+  if (fp) {
+    void openDetail(fp)
+    emit('consumedPreset')
+  }
+})
+
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   await loadProfile()
   await loadFavorites()
   await load()
   loadSchedule()
+  if (props.presetPostFingerprint) {
+    void openDetail(props.presetPostFingerprint)
+    emit('consumedPreset')
+  }
 })
 
 onBeforeUnmount(() => {
