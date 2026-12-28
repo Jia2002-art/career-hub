@@ -22,6 +22,13 @@ from pydantic import BaseModel, Field
 from .agent import ChatAgent, WRITE_TOOLS
 from .apply_browser import ApplyBrowser, BrowserUnavailable
 from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
+from .autofill import (
+    DEFAULT_PROFILE_PATH as DEFAULT_AUTOFILL_PROFILE_PATH,
+    PROFILE_FIELDS,
+    load_profile as load_autofill_profile,
+    profile_ready,
+    save_profile as save_autofill_profile,
+)
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
@@ -196,11 +203,33 @@ class JobRegisterRequest(BaseModel):
     note: str | None = None
 
 
+class AutofillProfileRequest(BaseModel):
+    name: str = ""
+    gender: str = ""
+    phone: str = ""
+    email: str = ""
+    birthday: str = ""
+    political_status: str = ""
+    school: str = ""
+    major: str = ""
+    degree: str = ""
+    graduation_year: str = ""
+    target_city: str = ""
+    current_city: str = ""
+    target_position: str = ""
+    referral_code: str = ""
+    available_time: str = ""
+    github: str = ""
+    resume_id: str = ""
+    custom_fields: dict[str, str] = Field(default_factory=dict)
+
+
 def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME_DB,
                export_dir: Path = DEFAULT_EXPORT_DIR, raw_dir: Path = DEFAULT_RAW_DIR,
                chat_db_path: Path = DEFAULT_CHAT_DB,
                llm_config_path: Path = DEFAULT_CONFIG_PATH,
-               jobs_db_path: Path = DEFAULT_JOBS_DB) -> FastAPI:
+               jobs_db_path: Path = DEFAULT_JOBS_DB,
+               autofill_profile_path: Path = DEFAULT_AUTOFILL_PROFILE_PATH) -> FastAPI:
     store = Store(db_path)
     resumes = ResumeStore(resume_db_path)
     apps = ApplicationStore(resume_db_path, resumes=resumes)
@@ -217,6 +246,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     app.state.apply_browser = apply_browser
     app.state.mcp = mcp
     app.state.llm_config_path = llm_config_path
+    app.state.autofill_profile_path = autofill_profile_path
     app.state.export_dir = export_dir
     app.state.raw_dir = raw_dir
 
@@ -891,6 +921,74 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                             offset: int = Query(0, ge=0)) -> dict[str, Any]:
         return jobs.recommendations(q=q, limit=limit, offset=offset)
 
+    # --- 一键填表：个人投递资料 ---
+    @app.get("/api/jobs/autofill-profile")
+    def get_autofill_profile() -> dict[str, Any]:
+        profile = load_autofill_profile(app.state.autofill_profile_path)
+        return {"profile": profile, "fields": PROFILE_FIELDS, "ready": profile_ready(profile)}
+
+    @app.put("/api/jobs/autofill-profile")
+    def put_autofill_profile(req: AutofillProfileRequest) -> dict[str, Any]:
+        data = req.model_dump()
+        if data.get("resume_id") and not resumes.get_resume(data["resume_id"], include_versions=False):
+            raise HTTPException(400, "所选简历不存在")
+        profile = save_autofill_profile(data, app.state.autofill_profile_path)
+        return {"profile": profile, "fields": PROFILE_FIELDS, "ready": profile_ready(profile)}
+
+    def _resume_file_for_autofill(profile: dict[str, Any]) -> tuple[str, str]:
+        """为填表选择简历 PDF：优先所选简历，未选则取最新一份；当前版本无原件时回退最近带 PDF 的版本。"""
+        rid = (profile or {}).get("resume_id") or ""
+        if not rid:
+            all_resumes = resumes.list_resumes()
+            rid = all_resumes[0]["id"] if all_resumes else ""
+        if not rid:
+            return "", ""
+        res = resumes.get_resume(rid)
+        if not res:
+            return "", ""
+        versions = sorted(res.get("versions") or [], key=lambda v: int(v.get("version") or 0), reverse=True)
+        for v in versions:
+            if not v.get("has_file"):
+                continue
+            info = resumes.get_version_file(rid, int(v["version"]))
+            if info:
+                return str(info["path"]), str(info.get("file_name") or "")
+        return "", ""
+
+    def _autofill_context(job_id: str) -> dict[str, Any]:
+        """组装填表资料（个人资料 + 职位 + 简历附件）；HTTP 接口与页面内浮窗共用。"""
+        job = jobs.get_job(job_id) if job_id else None
+        profile = load_autofill_profile(app.state.autofill_profile_path)
+        if not profile_ready(profile):
+            raise ValueError("请先在 Career Hub 的「填表资料」里填写并保存姓名、手机号或邮箱")
+        resume_path, _ = _resume_file_for_autofill(profile)
+        return {"profile": profile, "job": job or {}, "resume_file": resume_path}
+
+    # 页面内浮窗按钮（Alt+Q）点击时，由内置浏览器线程回调这里取填表资料
+    apply_browser.set_autofill_context(_autofill_context)
+
+    @app.post("/api/jobs/{job_id}/autofill")
+    def autofill_job(job_id: str) -> dict[str, Any]:
+        job = jobs.get_job(job_id)
+        if not job:
+            raise HTTPException(404, "职位不存在")
+        try:
+            ctx = _autofill_context(job_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        url = (job.get("url") or "").strip()
+        try:
+            report = app.state.apply_browser.autofill(
+                job_id, url=url, profile=ctx["profile"], job=ctx["job"], resume_file=ctx["resume_file"],
+            )
+        except BrowserUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"自动填表失败：{exc}") from exc
+        return {**report, "job_id": job_id, "company": job["company"], "position": job["position"]}
+
     @app.get("/api/jobs/blocked")
     def list_blocked_companies() -> dict[str, Any]:
         return {"items": jobs.list_blocked()}
@@ -906,9 +1004,12 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.get("/api/jobs/{job_id}/apply-assist")
     def job_apply_assist(job_id: str, resume_id: str = "", resume_version: int | None = None) -> dict[str, Any]:
         try:
-            return jobs.apply_assist(job_id, resume_id=resume_id, resume_version=resume_version)
+            out = jobs.apply_assist(job_id, resume_id=resume_id, resume_version=resume_version)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
+        profile = load_autofill_profile(app.state.autofill_profile_path)
+        out["autofill_ready"] = profile_ready(profile)
+        return out
 
     @app.get("/api/jobs/browser/status")
     def job_browser_status() -> dict[str, Any]:

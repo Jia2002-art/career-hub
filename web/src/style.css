@@ -1012,6 +1012,17 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 .checklist { padding-left: 18px; color: var(--text-muted); }
 .assist-box { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
 .assist-box pre { margin: 6px 0 8px; white-space: pre-wrap; font-size: 12px; }
+.modal-wide { width: min(760px, 96vw); }
+.form-grid textarea {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--surface); color: inherit; font: inherit; font-size: 12px; resize: vertical;
+}
+.autofill-tip { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-soft); color: var(--text-muted); }
+.autofill-report { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.autofill-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
+.autofill-list li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.autofill-group { margin-top: 10px; }
+.autofill-group-title { margin-bottom: 4px; font-weight: 600; }
 @media (max-width: 850px) {
   .source-item { flex-direction: column; align-items: flex-start; }
   .jobs-search { width: 160px; }

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>网申表单（填表自测夹具）</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    .form-item, .ant-form-item { margin: 8px 0; }
+    .ant-select {
+      display: inline-block; min-width: 160px; border: 1px solid #ccc; padding: 4px 8px;
+      cursor: pointer; position: relative;
+    }
+    .ant-select-dropdown {
+      position: absolute; background: #fff; border: 1px solid #ccc; list-style: none;
+      margin: 2px 0 0; padding: 4px 0; min-width: 160px; z-index: 10;
+    }
+    .ant-select-item-option { padding: 4px 10px; cursor: pointer; }
+    .ant-select-item-option:hover { background: #eee; }
+  </style>
+</head>
+<body>
+<form id="apply-form">
+  <div class="form-item"><label for="xm">姓名</label><input id="xm" name="name" autocomplete="name" /></div>
+  <div class="form-item"><div class="label">手机号</div><input name="mobile" placeholder="请输入手机号" /></div>
+  <div class="form-item"><label>邮箱<input name="email" type="email" /></label></div>
+  <div class="form-item"><label>毕业院校</label><input name="school" /></div>
+  <div class="form-item"><input placeholder="请输入所学专业" name="major_x" /></div>
+  <div class="form-item"><label>紧急联系人电话</label><input name="emg_phone" /></div>
+  <div class="form-item">
+    <label>最高学历</label>
+    <select name="degree">
+      <option value="">请选择</option>
+      <option value="b">本科</option>
+      <option value="m">硕士研究生</option>
+      <option value="d">博士</option>
+    </select>
+  </div>
+  <div class="form-item">
+    <div class="label">性别</div>
+    <div class="radio-group">
+      <label><input type="radio" name="gender" value="male" />男</label>
+      <label><input type="radio" name="gender" value="female" />女</label>
+    </div>
+  </div>
+  <div class="ant-form-item">
+    <div class="ant-form-item-label"><label>意向城市</label></div>
+    <div class="ant-select" id="citySelect">
+      <span class="ant-select-selection-item">请选择</span>
+      <input role="combobox" readonly />
+    </div>
+  </div>
+  <div class="form-item"><label>上传简历</label><input type="file" id="resume" name="resume" style="display:none" /></div>
+  <div class="form-item"><label>出生年月</label><input name="birthday" readonly /></div>
+  <label><input type="checkbox" name="agree" />我已阅读并同意隐私政策</label>
+  <iframe id="inner" srcdoc="<div class='form-item'><label>内推码</label><input name='referral' /></div>"></iframe>
+</form>
+<script>
+  // 模拟 Ant Design Select：点击触发器后在浮层里渲染选项
+  const city = document.getElementById('citySelect');
+  city.addEventListener('click', () => {
+    if (document.querySelector('.ant-select-dropdown')) return;
+    const dd = document.createElement('ul');
+    dd.className = 'ant-select-dropdown';
+    ['上海', '北京', '苏州'].forEach((name) => {
+      const li = document.createElement('li');
+      li.className = 'ant-select-item-option';
+      li.textContent = name;
+      li.addEventListener('click', (e) => {
+        e.stopPropagation();
+        city.querySelector('.ant-select-selection-item').textContent = name;
+        dd.remove();
+      });
+      dd.appendChild(li);
+    });
+    city.appendChild(dd);
+  });
+</script>
+</body>
+</html>

@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
-import type { BlockedCompany, JobApplyAssist, JobItem, JobRecommendations, JobSource } from '../types'
+import type {
+  AutofillProfile, AutofillProfileField, AutofillResult, BlockedCompany, JobApplyAssist, JobItem,
+  JobRecommendations, JobSource, Resume,
+} from '../types'
 import HubIcon from './HubIcon.vue'
 
 const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
@@ -20,6 +23,40 @@ const docsUrl = ref('https://docs.qq.com/smartsheet/DZkdPVGtGb1ZvaG5R?tab=t00i2h
 const assist = ref<JobApplyAssist | null>(null)
 const registerForm = ref({ channel: '官网', applied_at: '', note: '' })
 const openingBrowser = ref(false)
+const filling = ref(false)
+const autofillResult = ref<AutofillResult | null>(null)
+
+// 填表资料
+const profile = ref<AutofillProfile | null>(null)
+const profileFields = ref<AutofillProfileField[]>([])
+const profileReady = ref(false)
+const showProfile = ref(false)
+const profileForm = ref<Record<string, any>>(emptyProfile())
+const customText = ref('')
+const resumes = ref<Resume[]>([])
+const savingProfile = ref(false)
+
+function emptyProfile(): AutofillProfile {
+  return {
+    name: '', gender: '', phone: '', email: '', birthday: '', political_status: '',
+    school: '', major: '', degree: '', graduation_year: '', target_city: '', current_city: '',
+    target_position: '', referral_code: '', available_time: '', github: '',
+    resume_id: '', custom_fields: {},
+  }
+}
+
+const groupedFields = computed(() => {
+  const out: Array<{ name: string; fields: AutofillProfileField[] }> = []
+  for (const f of profileFields.value) {
+    let g = out.find(x => x.name === f.group)
+    if (!g) {
+      g = { name: f.group, fields: [] }
+      out.push(g)
+    }
+    g.fields.push(f)
+  }
+  return out
+})
 
 function today(): string {
   return new Date().toISOString().slice(0, 10)
@@ -40,6 +77,71 @@ async function loadAll() {
     blocked.value = b.items
   } catch (e) {
     emit('toast', String(e), true)
+  }
+}
+
+async function loadProfile() {
+  try {
+    const res = await api.autofillProfile()
+    profileFields.value = res.fields
+    profile.value = res.profile
+    profileReady.value = res.ready
+  } catch {
+    // 资料读取失败不影响职位列表
+  }
+}
+
+function parseCustomFields(text: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim()
+    if (!t) continue
+    const m = t.match(/^([^=:：]+)[=:：](.*)$/)
+    if (!m) continue
+    const k = m[1].trim()
+    const v = m[2].trim()
+    if (k && v) out[k] = v
+  }
+  return out
+}
+
+function formatCustomFields(cf: Record<string, string> | undefined): string {
+  return Object.entries(cf || {}).map(([k, v]) => `${k}=${v}`).join('\n')
+}
+
+async function openProfile() {
+  const src = profile.value || emptyProfile()
+  profileForm.value = { ...src, custom_fields: { ...(src.custom_fields || {}) } }
+  customText.value = formatCustomFields(src.custom_fields)
+  showProfile.value = true
+  if (!resumes.value.length) {
+    try {
+      resumes.value = await api.listResumes()
+    } catch {
+      // 简历列表失败不阻塞资料填写
+    }
+  }
+}
+
+async function saveProfile() {
+  if (savingProfile.value) return
+  savingProfile.value = true
+  try {
+    const payload = {
+      ...profileForm.value,
+      custom_fields: parseCustomFields(customText.value),
+    }
+    const res = await api.saveAutofillProfile(payload)
+    profile.value = res.profile
+    profileFields.value = res.fields
+    profileReady.value = res.ready
+    if (assist.value) assist.value = { ...assist.value, autofill_ready: res.ready }
+    showProfile.value = false
+    emit('toast', res.ready ? '填表资料已保存' : '已保存，但至少填写姓名/手机号/邮箱才能一键填表')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    savingProfile.value = false
   }
 }
 
@@ -159,6 +261,7 @@ async function unblock(cn: string) {
 async function openAssist(job: JobItem) {
   try {
     assist.value = await api.jobApplyAssist(job.id)
+    autofillResult.value = null
     registerForm.value = { channel: '官网', applied_at: today(), note: '' }
   } catch (e) {
     emit('toast', String(e), true)
@@ -186,12 +289,44 @@ async function openInBrowser() {
   openingBrowser.value = true
   try {
     const res = await api.openJobInBrowser(assist.value.job.id)
-    emit('toast', `已在内置浏览器打开：${res.title || res.url}`)
+    emit('toast', `已在内置浏览器打开：${res.title || res.url}（进入填写页后点右下角「一键填表」或按 Alt+Q）`)
   } catch (e) {
     emit('toast', `${String(e)}，已改用系统浏览器打开`, true)
     if (assist.value.url) window.open(assist.value.url, '_blank', 'noopener')
   } finally {
     openingBrowser.value = false
+  }
+}
+
+function noForm(r: AutofillResult): boolean {
+  const controls = r.controls ?? 0
+  return controls <= 1 || (r.entries.length === 0 && r.filled === 0 && r.manual.length <= 1)
+}
+
+async function autofill() {
+  if (!assist.value || filling.value) return
+  if (!assist.value.autofill_ready) {
+    emit('toast', '请先填写「填表资料」（姓名/手机/邮箱）', true)
+    await openProfile()
+    return
+  }
+  filling.value = true
+  autofillResult.value = null
+  emit('toast', '正在打开招聘页并尝试填表…')
+  try {
+    const res = await api.autofillJob(assist.value.job.id)
+    autofillResult.value = res
+    if (noForm(res)) {
+      emit('toast', '已打开招聘页；当前还不是填写页，进入职位填写页后点右下角浮窗或按 Alt+Q')
+    } else {
+      const extra = res.manual.length ? `，${res.manual.length} 项需手动` : ''
+      const failed = res.failed ? `，${res.failed} 项未成功` : ''
+      emit('toast', `已填 ${res.filled} 项${failed}${extra}；请核对后自行提交`)
+    }
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    filling.value = false
   }
 }
 
@@ -218,7 +353,10 @@ async function register() {
   }
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  loadAll()
+  loadProfile()
+})
 </script>
 
 <template>
@@ -230,6 +368,7 @@ onMounted(loadAll)
       </div>
       <div class="row">
         <button class="btn ghost" :disabled="busy" @click="fetchAll"><HubIcon name="download" /> 拉取全部</button>
+        <button class="btn ghost" @click="openProfile"><HubIcon name="profile" /> 填表资料</button>
         <button class="btn primary" @click="showAdd = !showAdd"><HubIcon name="plus" /> 添加信息源</button>
       </div>
     </div>
@@ -359,7 +498,7 @@ onMounted(loadAll)
     <div v-if="assist" class="modal-mask" @click.self="assist = null">
       <div class="card modal-card">
         <div class="side-head">
-          <strong>半自动投递助手 · {{ assist.job.company }}</strong>
+          <strong>投递助手 · {{ assist.job.company }}</strong>
           <button class="btn ghost sm" @click="assist = null">关闭</button>
         </div>
         <p class="muted tiny">{{ assist.job.company }} · {{ assist.job.position }}</p>
@@ -371,14 +510,57 @@ onMounted(loadAll)
           <pre>{{ assist.clipboard }}</pre>
           <button class="btn ghost sm" @click="copyText(assist.clipboard)">复制备用信息</button>
         </div>
+
+        <div v-if="!assist.autofill_ready" class="autofill-tip tiny">
+          还没有填「填表资料」，一键填表前请先补全姓名 / 手机号 / 邮箱。
+          <button class="link-btn" @click="openProfile">去填写</button>
+        </div>
+
         <div class="row" style="margin: 12px 0">
-          <button class="btn primary sm" :disabled="openingBrowser" @click="openInBrowser">
+          <button class="btn primary sm" :disabled="filling" @click="autofill">
+            <HubIcon name="generate" /> {{ filling ? '正在填表…' : '一键填表' }}
+          </button>
+          <button class="btn ghost sm" :disabled="openingBrowser" @click="openInBrowser">
             <HubIcon name="arrow" /> {{ openingBrowser ? '正在打开…' : '在内置浏览器打开' }}
           </button>
+          <button class="btn ghost sm" @click="openProfile">填表资料</button>
           <button class="btn ghost sm" @click="openUrl(assist.url)">用系统浏览器</button>
-          <span class="muted tiny">内置窗口由应用托管，登录态单独保存，后续可自动填表</span>
         </div>
-        <div class="form-grid">
+        <p class="muted tiny" style="margin-top: -4px">
+          一键填表会自动打开招聘页并填写个人信息、上传简历附件；只填写不提交，验证码与协议勾选需手动完成。
+          招聘页常先落到列表 / 详情页：进入填写页后，点浏览器右下角的「一键填表」浮窗或按 <strong>Alt+Q</strong> 即可。
+        </p>
+
+        <div v-if="autofillResult" class="autofill-report">
+          <div v-if="noForm(autofillResult)" class="autofill-tip tiny">
+            当前页面没有发现可填写的表单。请在浏览器里进入「填写职位申请」页面，再点右下角「一键填表」浮窗或按 Alt+Q。
+          </div>
+          <template v-else>
+            <div class="row">
+              <strong class="tiny">填表结果</strong>
+              <span class="tag tag-ok">已填 {{ autofillResult.filled }}</span>
+              <span v-if="autofillResult.failed" class="tag tag-bad">未成功 {{ autofillResult.failed }}</span>
+              <span v-if="autofillResult.manual.length" class="tag tag-muted">需手动 {{ autofillResult.manual.length }}</span>
+              <span v-if="autofillResult.resume_file" class="muted tiny">简历：{{ autofillResult.resume_file }}</span>
+            </div>
+            <ul v-if="autofillResult.entries.length" class="autofill-list">
+              <li v-for="(e, i) in autofillResult.entries" :key="i">
+                <span class="tag" :class="e.status === 'filled' ? 'tag-ok' : 'tag-bad'">
+                  {{ e.status === 'filled' ? '已填' : '失败' }}
+                </span>
+                <strong>{{ e.label || e.field }}</strong>
+                <span class="muted tiny">{{ e.value }}</span>
+                <span v-if="e.message" class="tiny tag-bad">{{ e.message }}</span>
+              </li>
+            </ul>
+            <div v-if="autofillResult.manual.length" class="tiny muted" style="margin-top: 6px">
+              需手动填写：{{ autofillResult.manual.join('、') }}
+            </div>
+            <p class="tiny muted" style="margin: 6px 0 0">请到浏览器窗口核对后自行点击提交；提交完成后再回来登记。</p>
+          </template>
+        </div>
+
+        <div class="form-grid" style="margin-top: 12px">
           <label>
             <span>投递渠道</span>
             <select v-model="registerForm.channel">
@@ -397,6 +579,48 @@ onMounted(loadAll)
         <div class="row" style="margin-top: 12px">
           <button class="btn primary sm" :disabled="busy" @click="register">已投递，登记并去重</button>
           <button class="btn ghost sm" @click="assist = null">稍后再说</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showProfile" class="modal-mask" @click.self="showProfile = false">
+      <div class="card modal-card modal-wide">
+        <div class="side-head">
+          <strong>填表资料</strong>
+          <button class="btn ghost sm" @click="showProfile = false">关闭</button>
+        </div>
+        <p class="muted tiny" style="margin-top: 0">
+          用于一键填表，只保存在本机 data/autofill_profile.json，不会上传到任何服务器。留空的字段不会被填写。
+        </p>
+        <div v-for="g in groupedFields" :key="g.name" class="autofill-group">
+          <div class="autofill-group-title tiny muted">{{ g.name }}</div>
+          <div class="form-grid">
+            <label v-for="f in g.fields" :key="f.key">
+              <span>{{ f.label }}</span>
+              <input v-model="profileForm[f.key]" type="text" :placeholder="f.placeholder" />
+            </label>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-top: 12px">
+          <label>
+            <span>简历附件（自动上传到「简历 / 附件」字段）</span>
+            <select v-model="profileForm.resume_id">
+              <option value="">自动（最新一份简历）</option>
+              <option v-for="r in resumes" :key="r.id" :value="r.id">
+                {{ r.title }}（v{{ r.current_version }}）
+              </option>
+            </select>
+          </label>
+          <label class="wide">
+            <span>其他字段（每行「字段名=值」，可匹配网站上的任意自定义问题，值支持 {company} / {position} 占位符）</span>
+            <textarea v-model="customText" rows="3" placeholder="期望薪资=面议&#10;是否接受调剂=是"></textarea>
+          </label>
+        </div>
+        <div class="row" style="margin-top: 12px">
+          <button class="btn primary sm" :disabled="savingProfile" @click="saveProfile">
+            {{ savingProfile ? '保存中…' : '保存填表资料' }}
+          </button>
+          <span class="muted tiny">一键填表只填写不提交；验证码、协议勾选、复杂日期/级联控件需手动完成。</span>
         </div>
       </div>
     </div>

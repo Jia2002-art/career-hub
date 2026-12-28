@@ -556,4 +556,62 @@ export interface JobApplyAssist {
   resume: { id: string; title: string; version: number | null; label: string } | null
   clipboard: string
   checklist: string[]
+  autofill_ready?: boolean
+}
+
+export interface AutofillProfileField {
+  key: string
+  label: string
+  placeholder: string
+  group: string
+}
+
+export interface AutofillProfile {
+  name: string
+  gender: string
+  phone: string
+  email: string
+  birthday: string
+  political_status: string
+  school: string
+  major: string
+  degree: string
+  graduation_year: string
+  target_city: string
+  current_city: string
+  target_position: string
+  referral_code: string
+  available_time: string
+  github: string
+  resume_id: string
+  custom_fields: Record<string, string>
+}
+
+export interface AutofillProfileResponse {
+  profile: AutofillProfile
+  fields: AutofillProfileField[]
+  ready: boolean
+}
+
+export interface AutofillEntry {
+  field: string
+  label: string
+  value: string
+  status: 'filled' | 'failed' | string
+  message: string
+}
+
+export interface AutofillResult {
+  job_id: string
+  company: string
+  position: string
+  url: string
+  title: string
+  entries: AutofillEntry[]
+  manual: string[]
+  filled: number
+  failed: number
+  skipped: number
+  controls?: number
+  resume_file: string
 }

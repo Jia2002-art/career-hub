@@ -1,8 +1,8 @@
 import type {
-  ApplicationOptions, ApplicationRecord, ApplicationStats, BlockedCompany, BuildResumeResult, ChatConfig,
-  ChatMessage, ChatResult, ChatSession, DiagnosisReport, JobApplyAssist, JobItem, JobRecommendations,
-  JobSource, Post, ProfileResponse, Resume, ResumeUploadResult, Snippet, Stats, StyleList,
-  UserProfile, VersionDiff,
+  ApplicationOptions, ApplicationRecord, ApplicationStats, AutofillProfileResponse, AutofillResult,
+  BlockedCompany, BuildResumeResult, ChatConfig, ChatMessage, ChatResult, ChatSession, DiagnosisReport,
+  JobApplyAssist, JobItem, JobRecommendations, JobSource, Post, ProfileResponse, Resume,
+  ResumeUploadResult, Snippet, Stats, StyleList, UserProfile, VersionDiff,
 } from './types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -259,6 +259,14 @@ export const api = {
     request<{ running: boolean; pages: Array<{ url: string; title: string }> }>('/api/jobs/browser/status'),
   closeJobBrowser: () =>
     request<{ closed: boolean }>('/api/jobs/browser/close', { method: 'POST' }),
+  autofillProfile: () =>
+    request<AutofillProfileResponse>('/api/jobs/autofill-profile'),
+  saveAutofillProfile: (body: Record<string, unknown>) =>
+    request<AutofillProfileResponse>('/api/jobs/autofill-profile', {
+      method: 'PUT', body: JSON.stringify(body),
+    }),
+  autofillJob: (id: string) =>
+    request<AutofillResult>(`/api/jobs/${encodeURIComponent(id)}/autofill`, { method: 'POST' }),
   registerJobApplication: (id: string, body: Record<string, unknown> = {}) =>
     request<{ application: ApplicationRecord }>(`/api/jobs/${encodeURIComponent(id)}/register`, {
       method: 'POST', body: JSON.stringify(body),
