@@ -33,6 +33,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_snippets: '检索简历表达片段',
   diagnose_resume: '规则诊断简历',
   list_resumes: '列出简历与版本',
+  get_resume: '读取简历原文',
   compare_versions: '对比简历版本差异',
   list_resume_styles: '查看简历风格档案',
   build_resume: '按风格生成简历',
@@ -82,7 +83,7 @@ const scenarioCards = [
 
 const quickChips = [
   { label: '诊断我的简历', prompt: '帮我诊断当前简历，指出最需要改的 3 个问题' },
-  { label: '按后端风改写', prompt: '按 backend-impact 风格帮我生成一版简历，并列出待补指标' },
+  { label: '直接润色简历', prompt: '请读取我当前的简历，帮我逐条润色项目/实习描述（不编造指标），给出改前改后对照，确认后存为新版本' },
   { label: '投递漏斗复盘', prompt: '分析我的投递漏斗和各版本通过率，告诉我下一步重点改什么' },
   { label: '查看我的画像', prompt: '查看我当前的求职画像，看看库里最匹配的前 5 篇帖子是什么' },
   { label: '查高频面经', prompt: '搜一下库里最近的高频面经，总结常问的技术点' },
@@ -470,70 +471,13 @@ onBeforeUnmount(() => {
     <div class="chat-topbar">
       <div class="chat-topbar-left">
         <h2>AI 对话助手</h2>
-        <span class="chat-cap-pill">20 项本地工具 · 写操作需确认</span>
-      </div>
-      <div class="row">
-        <button class="model-pill" :class="{ ready: config?.ready }" @click="showConfig = !showConfig">
-          <span class="status-dot" :class="config?.ready ? 'ok' : 'warn'" />
-          <span>{{ modelBadge }}</span>
-          <span class="model-pill-action">{{ showConfig ? '收起' : '配置' }}</span>
-        </button>
+        <span class="chat-cap-pill">21 项本地工具 · 支持直读/润色简历 · 写操作需确认</span>
       </div>
     </div>
 
     <div v-if="config && !config.ready && !showConfig" class="banner warn chat-warn">
       尚未配置模型 API Key，对话不可用。
-      <button class="link-btn" @click="showConfig = true">立即配置</button>
-    </div>
-
-    <div v-if="showConfig && config" class="card config-card">
-      <div class="config-head">
-        <h3>模型配置（仅存本机 data/llm_config.json，不进 git）</h3>
-        <button class="btn ghost sm" @click="showConfig = false">收起</button>
-      </div>
-      <div class="form-grid">
-        <label>
-          <span>服务商预设</span>
-          <select v-model="configForm.provider" @change="onProviderChange">
-            <option v-for="(info, key) in config.providers" :key="key" :value="key">{{ info.label }}</option>
-          </select>
-        </label>
-        <label>
-          <span>API Key</span>
-          <input v-model="configForm.api_key" type="password" autocomplete="off"
-                 :placeholder="config.has_api_key ? `已配置 ${config.api_key_mask}（留空保持不变）` : '粘贴 API Key'" />
-        </label>
-        <label class="wide">
-          <span>Base URL（OpenAI 兼容）</span>
-          <input v-model="configForm.base_url" type="text" placeholder="https://api.deepseek.com/v1" />
-        </label>
-        <label>
-          <span>模型名</span>
-          <input v-model="configForm.model" type="text" placeholder="deepseek-chat" />
-        </label>
-        <label>
-          <span>温度</span>
-          <input v-model.number="configForm.temperature" type="number" min="0" max="1" step="0.1" />
-        </label>
-        <label>
-          <span>超时（秒）</span>
-          <input v-model.number="configForm.timeout" type="number" min="10" max="300" step="10" />
-        </label>
-      </div>
-      <div class="config-foot">
-        <span class="muted">
-          当前：{{ modelBadge }}
-          <template v-if="config.source === 'env'">（密钥来自环境变量）</template>
-        </span>
-        <div class="row">
-          <button v-if="config.has_api_key" class="btn ghost sm" @click="clearKey">清除密钥</button>
-          <button class="btn primary sm" @click="saveConfig">保存配置</button>
-        </div>
-      </div>
-      <p class="muted tiny">
-        隐私提示：对话时，相关帖子片段、简历正文或投递记录会发送给你所配置的模型服务；也可用环境变量
-        <code>CAREER_HUB_LLM_API_KEY</code> 覆盖本机配置。
-      </p>
+      <button class="link-btn" @click="showConfig = true">在下方输入框配置</button>
     </div>
 
     <div class="chat-layout">
@@ -669,18 +613,75 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="composer-wrap">
+          <div v-if="showConfig && config" class="composer-config">
+            <div class="config-head">
+              <h3>模型配置（仅存本机 data/llm_config.json）</h3>
+              <button class="btn ghost sm" type="button" @click="showConfig = false">收起</button>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span>服务商预设</span>
+                <select v-model="configForm.provider" @change="onProviderChange">
+                  <option v-for="(info, key) in config.providers" :key="key" :value="key">{{ info.label }}</option>
+                </select>
+              </label>
+              <label>
+                <span>API Key</span>
+                <input v-model="configForm.api_key" type="password" autocomplete="off"
+                       :placeholder="config.has_api_key ? `已配置 ${config.api_key_mask}（留空保持不变）` : '粘贴 API Key'" />
+              </label>
+              <label class="wide">
+                <span>Base URL（OpenAI 兼容）</span>
+                <input v-model="configForm.base_url" type="text" placeholder="https://api.deepseek.com/v1" />
+              </label>
+              <label>
+                <span>模型名</span>
+                <input v-model="configForm.model" type="text" placeholder="deepseek-chat" />
+              </label>
+              <label>
+                <span>温度</span>
+                <input v-model.number="configForm.temperature" type="number" min="0" max="1" step="0.1" />
+              </label>
+              <label>
+                <span>超时（秒）</span>
+                <input v-model.number="configForm.timeout" type="number" min="10" max="300" step="10" />
+              </label>
+            </div>
+            <div class="config-foot">
+              <span class="muted tiny">
+                当前：{{ modelBadge }}
+                <template v-if="config.source === 'env'">（密钥来自环境变量）</template>
+              </span>
+              <div class="row">
+                <button v-if="config.has_api_key" class="btn ghost sm" type="button" @click="clearKey">清除密钥</button>
+                <button class="btn primary sm" type="button" @click="saveConfig">保存配置</button>
+              </div>
+            </div>
+          </div>
+
           <div class="quick-chips">
             <button v-for="chip in quickChips" :key="chip.label" class="quick-chip" :disabled="busy"
                     @click="send(chip.prompt)">
               {{ chip.label }}
             </button>
           </div>
-          <form class="composer" @submit.prevent="send()">
+          <form class="composer-box" @submit.prevent="send()">
             <textarea ref="textareaEl" v-model="input" rows="1"
-                      :placeholder="busy ? '助手正在回答，可随时点击右侧停止…' : '输入问题，Enter 发送，Shift+Enter 换行'"
+                      :placeholder="busy ? '助手正在回答，可随时点击停止…' : '输入问题，Enter 发送，Shift+Enter 换行'"
                       :disabled="busy" @keydown="onKeydown" />
-            <button v-if="streaming" class="btn stop-btn" type="button" @click="stopStream">停止</button>
-            <button v-else class="btn primary send-btn" type="submit" :disabled="busy || !input.trim()">发送</button>
+            <div class="composer-bar">
+              <button class="model-pill" :class="{ active: showConfig, ready: config?.ready }" type="button"
+                      @click="showConfig = !showConfig">
+                <span class="status-dot" :class="config?.ready ? 'ok' : 'warn'" />
+                <span>{{ modelBadge }}</span>
+                <span class="model-pill-action">{{ showConfig ? '收起 ▲' : '切换/配置 ▾' }}</span>
+              </button>
+              <div class="row">
+                <span class="muted tiny composer-hint">Enter 发送 · Shift+Enter 换行</span>
+                <button v-if="streaming" class="btn stop-btn sm" type="button" @click="stopStream">停止</button>
+                <button v-else class="btn primary send-btn sm" type="submit" :disabled="busy || !input.trim()">发送</button>
+              </div>
+            </div>
           </form>
         </div>
       </section>

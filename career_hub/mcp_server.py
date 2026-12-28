@@ -129,6 +129,14 @@ class MCPServer:
                 "inputSchema": _schema({}),
             },
             {
+                "name": "get_resume",
+                "description": "读取指定简历某版本的完整正文内容（不传 version 默认读当前版本），用于逐条审阅或润色修改。",
+                "inputSchema": _schema({
+                    "resume_id": {"type": "string", "description": "简历 id（先通过 list_resumes 获取）"},
+                    "version": {"type": "integer", "minimum": 1, "description": "版本号，可选，默认当前版本"},
+                }, ["resume_id"]),
+            },
+            {
                 "name": "list_resume_styles",
                 "description": "列出可用的简历风格档案（章节顺序、改写规则、篇幅上限、素材库范例引用）。",
                 "inputSchema": _schema({}),
@@ -394,6 +402,25 @@ class MCPServer:
 
         if name == "list_resumes":
             return _ok({"items": self.resumes.list_resumes()})
+
+        if name == "get_resume":
+            r = self.resumes.get_resume(a["resume_id"])
+            if not r:
+                return _fail("简历不存在")
+            ver_no = a.get("version") or r["current_version"]
+            ver = next((v for v in r["versions"] if v["version"] == ver_no), None)
+            if not ver:
+                return _fail(f"版本 v{ver_no} 不存在")
+            return _ok({
+                "resume_id": r["id"],
+                "title": r["title"],
+                "target_role": r["target_role"],
+                "current_version": r["current_version"],
+                "version": ver["version"],
+                "note": ver.get("note", ""),
+                "content": ver["content"],
+                "chars": len(ver["content"]),
+            })
 
         if name == "list_resume_styles":
             return _ok(list_styles(self.store))
