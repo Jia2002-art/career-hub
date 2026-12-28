@@ -80,6 +80,15 @@ function fmtTime(s: string | null | undefined): string {
   return s.replace('T', ' ').slice(0, 16)
 }
 
+/** 信息源地址展示：http(s) 原样显示；本地文件只显示文件名（完整路径放 title，截图/投屏时不暴露本机目录）。 */
+function sourceUrlLabel(url: string): string {
+  const raw = (url || '').trim()
+  if (!raw) return ''
+  if (/^(https?:|file:)/i.test(raw)) return raw
+  const parts = raw.split(/[\\/]/).filter(Boolean)
+  return parts.length ? `本地文件 · ${parts[parts.length - 1]}` : raw
+}
+
 function fmtInterval(min: number): string {
   if (min >= 1440 && min % 1440 === 0) return `每 ${min / 1440} 天`
   if (min >= 60 && min % 60 === 0) return `每 ${min / 60} 小时`
@@ -545,7 +554,7 @@ onMounted(() => {
                 {{ s.last_status === 'ok' ? '正常' : '拉取失败' }}
               </span>
             </div>
-            <div class="muted tiny source-url" :title="s.url">{{ s.url }}</div>
+            <div class="muted tiny source-url" :title="s.url">{{ sourceUrlLabel(s.url) }}</div>
             <div v-if="s.last_error" class="tiny tag-bad">{{ s.last_error }}</div>
             <div class="muted tiny">上次拉取：{{ fmtTime(s.last_fetched_at) }}</div>
           </div>
