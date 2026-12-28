@@ -512,15 +512,24 @@ async function onCsvFile(e: Event) {
   }
 }
 
+function onRemoteNavigate(ev: Event) {
+  const detail = (ev as CustomEvent<{ tab?: string }>).detail
+  if (detail?.tab === 'apps') {
+    loadAll()
+  }
+}
+
 onMounted(async () => {
   await loadOptions()
   await loadAll()
   pollTimer = window.setInterval(pollDrafts, 5000)
+  window.addEventListener('career-hub:navigate', onRemoteNavigate)
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(pollTimer)
   window.clearInterval(cdTimer)
+  window.removeEventListener('career-hub:navigate', onRemoteNavigate)
 })
 </script>
 

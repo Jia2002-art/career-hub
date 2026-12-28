@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import socket
 import sys
@@ -16,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from ctypes import wintypes
 from pathlib import Path
 
 from .hotkey import HotkeyListener
@@ -59,6 +61,81 @@ def is_career_hub_running(port: int, host: str = "127.0.0.1", timeout: float = 0
         return False
 
 
+def focus_career_hub_window() -> bool:
+    """Windows 下查找当前标题包含 Career Hub 的浏览器窗口并置前。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        found: list[int] = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _cb(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+            low = title.lower()
+            if ("career-hub" in low or "career hub" in low) and "tray" not in low and "local web" not in low:
+                found.append(int(hwnd))
+                return False
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        if not found:
+            return False
+        hwnd = found[0]
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        # 允许后台进程将目标窗口置前（Windows 前台锁兜底）
+        fg = user32.GetForegroundWindow()
+        fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+        attached = False
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(cur_tid, fg_tid, False)
+        return True
+    except Exception:
+        return False
+
+
+def open_or_focus_tab(port: int, tab: str = "") -> str:
+    """优先在已打开的 Career Hub 标签页内跳转并置前；没有已开标签页时再新开浏览器标签。
+
+    返回 'reused'（复用已有标签页）或 'opened'（新开标签页）。
+    """
+    target_tab = (tab or "").strip().lower()
+    if target_tab not in VALID_TABS:
+        target_tab = "posts"
+    try:
+        body = json.dumps({"tab": target_tab}).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/ui/navigate",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with _NO_PROXY_OPENER.open(req, timeout=1.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if int(data.get("delivered") or 0) > 0:
+                focus_career_hub_window()
+                return "reused"
+    except Exception:
+        pass
+    webbrowser.open(build_url(port, target_tab))
+    return "opened"
+
+
 def wait_until_ready(
     port: int,
     server_thread: threading.Thread,
@@ -100,11 +177,11 @@ def run_web(
     _ensure_stdio(SERVER_LOG_PATH)
     url = build_url(port, tab)
 
-    # 1. 端口检测：已运行 Career Hub 则直接打开浏览器；被其他程序占用则明确提示
+    # 1. 端口检测：已运行 Career Hub 则直接复用/打开浏览器；被其他程序占用则明确提示
     if is_career_hub_running(port):
         print(f"Career Hub 已在运行：{url}", flush=True)
         if open_browser:
-            webbrowser.open(url)
+            open_or_focus_tab(port, tab)
         return 0
     if is_port_open(port):
         print(f"端口 {port} 已被其他程序占用，请关闭占用进程或改用 --port 8001。", flush=True)
@@ -160,10 +237,10 @@ def run_web(
                 tray_app.stop()
 
         actions = [
-            TrayAction("打开 Career Hub", lambda: webbrowser.open(url), default=True),
-            TrayAction("投递追踪", lambda: webbrowser.open(build_url(port, "apps"))),
-            TrayAction("AI 对话", lambda: webbrowser.open(build_url(port, "chat"))),
-            TrayAction("职位推荐", lambda: webbrowser.open(build_url(port, "jobs"))),
+            TrayAction("打开 Career Hub", lambda: open_or_focus_tab(port, tab), default=True),
+            TrayAction("投递追踪", lambda: open_or_focus_tab(port, "apps")),
+            TrayAction("AI 对话", lambda: open_or_focus_tab(port, "chat")),
+            TrayAction("职位推荐", lambda: open_or_focus_tab(port, "jobs")),
             TrayAction("-"),
             TrayAction("截屏识别投递 (Ctrl+Alt+J)", _trigger_capture),
             TrayAction("-"),
@@ -172,7 +249,7 @@ def run_web(
         tray_app = TrayApp(
             tooltip=f"Career Hub ({url})",
             actions=actions,
-            on_activate=lambda: webbrowser.open(url),
+            on_activate=lambda: open_or_focus_tab(port, tab),
             on_quit=_shutdown,
         )
         try:

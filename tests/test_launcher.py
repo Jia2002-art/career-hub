@@ -26,9 +26,26 @@ def _free_port() -> int:
 
 
 class _FakeCareerHubHandler(http.server.BaseHTTPRequestHandler):
+    delivered = 0
+
     def do_GET(self) -> None:
         if self.path == "/api/stats":
             body = json.dumps({"posts": 12, "snippets": 5}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self) -> None:
+        if self.path == "/api/ui/navigate":
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b"{}"
+            payload = json.loads(raw.decode("utf-8"))
+            body = json.dumps({"delivered": self.delivered, "tab": payload.get("tab", "posts")}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -115,6 +132,24 @@ class LauncherTests(unittest.TestCase):
             finally:
                 sys.stdout, sys.stderr = orig_out, orig_err
             self.assertIn("hello launcher log", log_path.read_text(encoding="utf-8"))
+
+    def test_open_or_focus_tab_reuses_existing_without_new_tab(self) -> None:
+        port = _free_port()
+        _FakeCareerHubHandler.delivered = 1
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), _FakeCareerHubHandler)
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            with mock.patch("career_hub.launcher.webbrowser.open") as m_open, \
+                 mock.patch("career_hub.launcher.focus_career_hub_window", return_value=True) as m_focus:
+                mode = launcher.open_or_focus_tab(port, "apps")
+                self.assertEqual(mode, "reused")
+                m_open.assert_not_called()
+                m_focus.assert_called_once()
+        finally:
+            _FakeCareerHubHandler.delivered = 0
+            httpd.shutdown()
+            httpd.server_close()
 
     def test_tray_app_init(self) -> None:
         app = TrayApp(

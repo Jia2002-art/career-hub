@@ -82,14 +82,40 @@ function goDiagnose(resumeId: string, version: number) {
   tab.value = 'diagnose'
 }
 
+function isValidTab(id: string): id is Tab {
+  return navigation.some(group => group.links.some(link => link.id === id))
+}
+
 function onPopState() {
   tab.value = initialTab()
 }
+
+let uiEvents: EventSource | null = null
 onMounted(() => {
   refreshStats()
   window.addEventListener('popstate', onPopState)
+  if (typeof EventSource !== 'undefined') {
+    uiEvents = new EventSource('/api/ui/events')
+    uiEvents.addEventListener('navigate', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data || '{}')
+        const next = String(data.tab || 'posts')
+        if (isValidTab(next)) {
+          tab.value = next
+          window.dispatchEvent(new CustomEvent('career-hub:navigate', { detail: { tab: next } }))
+          window.focus()
+        }
+      } catch {
+        // ignore malformed event
+      }
+    })
+  }
 })
-onUnmounted(() => window.removeEventListener('popstate', onPopState))
+onUnmounted(() => {
+  window.removeEventListener('popstate', onPopState)
+  uiEvents?.close()
+  uiEvents = null
+})
 </script>
 
 <template>

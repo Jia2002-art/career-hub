@@ -120,6 +120,11 @@ def _process(port: int, toaster: Toaster) -> None:
         _log(f"识别失败：{exc!r}")
 
 
+def _open_apps_page(port: int) -> None:
+    from .launcher import open_or_focus_tab
+    open_or_focus_tab(port, "apps")
+
+
 class HotkeyListener:
     """可嵌入 Web 进程的全局快捷键监听（Windows Ctrl+Alt+J）。
 
@@ -157,8 +162,7 @@ class HotkeyListener:
         self._busy.set()
         toaster = self._toaster
         if toaster is None:
-            apps_url = f"http://127.0.0.1:{self.port}/?tab=apps"
-            toaster = Toaster(on_click=lambda: webbrowser.open(apps_url))
+            toaster = Toaster(on_click=lambda: _open_apps_page(self.port))
             self._toaster = toaster
         toaster.show("正在截屏…", "", "busy", 0)
 
@@ -203,8 +207,7 @@ class HotkeyListener:
             self._ready.set()
             return
 
-        apps_url = f"http://127.0.0.1:{self.port}/?tab=apps"
-        self._toaster = Toaster(on_click=lambda: webbrowser.open(apps_url))
+        self._toaster = Toaster(on_click=lambda: _open_apps_page(self.port))
         self.ok = True
         self._ready.set()
         if self.show_startup_toast:

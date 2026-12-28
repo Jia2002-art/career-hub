@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import queue
 import threading
@@ -317,6 +318,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     app.state.apply_browser = apply_browser
     app.state.mcp = mcp
     app.state.scheduler = scheduler
+    app.state.ui_clients: set[asyncio.Queue[dict[str, Any]]] = set()
     app.state.llm_config_path = llm_config_path
     app.state.autofill_profile_path = autofill_profile_path
     app.state.export_dir = export_dir
@@ -336,6 +338,46 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "posts": len(_visible_posts())}
+
+    @app.get("/api/ui/events")
+    async def ui_events(request: Request) -> StreamingResponse:
+        """前端页签保活与远程导航通道（用于快捷键悬浮窗 / 托盘在已有标签页内跳转）。"""
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=16)
+        app.state.ui_clients.add(q)
+
+        async def stream():
+            try:
+                yield "event: ready\ndata: {}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        payload = await asyncio.wait_for(q.get(), timeout=25.0)
+                        ev = payload.get("event") or "navigate"
+                        data = json.dumps(payload.get("data") or {}, ensure_ascii=False)
+                        yield f"event: {ev}\ndata: {data}\n\n"
+                    except asyncio.TimeoutError:
+                        yield ": ping\n\n"
+            finally:
+                app.state.ui_clients.discard(q)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/ui/navigate")
+    async def ui_navigate(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        tab = str((payload or {}).get("tab") or "posts").strip().lower()
+        delivered = 0
+        for q in list(app.state.ui_clients):
+            try:
+                q.put_nowait({"event": "navigate", "data": {"tab": tab}})
+                delivered += 1
+            except asyncio.QueueFull:
+                pass
+        return {"delivered": delivered, "tab": tab}
 
     @app.get("/api/stats")
     def stats() -> dict[str, Any]:
