@@ -420,7 +420,7 @@ class JobStore:
                        "label": resume_label} if resume else None,
             "clipboard": "\n".join(parts),
             "checklist": [
-                "打开招聘链接，确认岗位与工作地点",
+                "在内置浏览器打开招聘链接，确认岗位与工作地点",
                 "填写内推码（如有）并上传对应简历版本",
                 "提交后点「已投递登记」，自动回填并反喂去重",
             ],

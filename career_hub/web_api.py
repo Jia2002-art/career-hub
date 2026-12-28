@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agent import ChatAgent, WRITE_TOOLS
+from .apply_browser import ApplyBrowser, BrowserUnavailable
 from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
@@ -205,6 +206,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     apps = ApplicationStore(resume_db_path, resumes=resumes)
     chat_store = ChatStore(chat_db_path)
     jobs = JobStore(jobs_db_path, applications=apps, resumes=resumes)
+    apply_browser = ApplyBrowser()
     mcp = MCPServer(store=store, resumes=resumes, export_dir=export_dir, raw_dir=raw_dir)
     app = FastAPI(title="career-hub", version="1.0.0")
     app.state.store = store
@@ -212,6 +214,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     app.state.apps = apps
     app.state.chat_store = chat_store
     app.state.jobs = jobs
+    app.state.apply_browser = apply_browser
     app.state.mcp = mcp
     app.state.llm_config_path = llm_config_path
     app.state.export_dir = export_dir
@@ -906,6 +909,30 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             return jobs.apply_assist(job_id, resume_id=resume_id, resume_version=resume_version)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
+
+    @app.get("/api/jobs/browser/status")
+    def job_browser_status() -> dict[str, Any]:
+        return app.state.apply_browser.status()
+
+    @app.post("/api/jobs/browser/close")
+    def close_job_browser() -> dict[str, Any]:
+        return app.state.apply_browser.close()
+
+    @app.post("/api/jobs/{job_id}/open-browser")
+    def open_job_in_browser(job_id: str) -> dict[str, Any]:
+        job = jobs.get_job(job_id)
+        if not job:
+            raise HTTPException(404, "职位不存在")
+        url = (job.get("url") or "").strip()
+        if not url:
+            raise HTTPException(400, "该职位没有招聘链接")
+        try:
+            info = app.state.apply_browser.open(url, job_id=job_id)
+        except BrowserUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, f"打开招聘页失败：{exc}") from exc
+        return {"job_id": job_id, "company": job["company"], "position": job["position"], **info}
 
     @app.post("/api/jobs/{job_id}/register")
     def register_job_application(job_id: str, req: JobRegisterRequest | None = None) -> dict[str, Any]:

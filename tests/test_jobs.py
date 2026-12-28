@@ -217,6 +217,44 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/jobs/recommendations").json()["total"], 0)
         self.assertTrue(self.client.delete(f"/api/jobs/sources/{sid}").json()["deleted"])
 
+    def test_open_job_in_builtin_browser(self) -> None:
+        from career_hub.apply_browser import ApplyBrowser, BrowserUnavailable
+        self.assertEqual(ApplyBrowser().status()["running"], False)
+
+        src = self.client.post("/api/jobs/sources",
+                               json={"name": "测试源", "url": str(self.csv_path)}).json()
+        self.client.post(f"/api/jobs/sources/{src['id']}/fetch")
+        jid = self.client.get("/api/jobs/recommendations").json()["items"][0]["id"]
+
+        class FakeBrowser:
+            def __init__(self) -> None:
+                self.opened: list[tuple[str, str]] = []
+                self.fail: Exception | None = None
+
+            def open(self, url: str, job_id: str = "") -> dict:
+                if self.fail:
+                    raise self.fail
+                self.opened.append((url, job_id))
+                return {"url": url, "title": "招聘页", "pages": 1}
+
+        fake = FakeBrowser()
+        self.app.state.apply_browser = fake
+        r = self.client.post(f"/api/jobs/{jid}/open-browser")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["title"], "招聘页")
+        self.assertEqual(r.json()["job_id"], jid)
+        self.assertEqual(fake.opened, [("https://a.com/1", jid)])
+
+        fake.fail = BrowserUnavailable("pip install playwright")
+        self.assertEqual(self.client.post(f"/api/jobs/{jid}/open-browser").status_code, 503)
+
+        self.assertEqual(self.client.post("/api/jobs/not-exist/open-browser").status_code, 404)
+        no_url = self.app.state.jobs.ingest_rows(
+            [{"company": "无链接公司", "position": "岗位"}], source_id="s", source_name="表")
+        self.assertEqual(no_url["added"], 1)
+        bare = next(x for x in self.app.state.jobs.recommendations()["items"] if x["company"] == "无链接公司")
+        self.assertEqual(self.client.post(f"/api/jobs/{bare['id']}/open-browser").status_code, 400)
+
 
 def _build_xlsx(rows: list[list[str]], hyperlink: tuple[str, str] | None = None) -> bytes:
     """构造最小 XLSX（共享字符串 + 单元格超链接），供离线解析测试。"""

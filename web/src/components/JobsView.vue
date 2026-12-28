@@ -19,6 +19,7 @@ const sourceForm = ref({ name: '', url: '', kind: 'auto' })
 const docsUrl = ref('https://docs.qq.com/smartsheet/DZkdPVGtGb1ZvaG5R?tab=t00i2h')
 const assist = ref<JobApplyAssist | null>(null)
 const registerForm = ref({ channel: '官网', applied_at: '', note: '' })
+const openingBrowser = ref(false)
 
 function today(): string {
   return new Date().toISOString().slice(0, 10)
@@ -178,6 +179,20 @@ async function copyText(text: string) {
     ta.remove()
   }
   emit('toast', '已复制到剪贴板')
+}
+
+async function openInBrowser() {
+  if (!assist.value || openingBrowser.value) return
+  openingBrowser.value = true
+  try {
+    const res = await api.openJobInBrowser(assist.value.job.id)
+    emit('toast', `已在内置浏览器打开：${res.title || res.url}`)
+  } catch (e) {
+    emit('toast', `${String(e)}，已改用系统浏览器打开`, true)
+    if (assist.value.url) window.open(assist.value.url, '_blank', 'noopener')
+  } finally {
+    openingBrowser.value = false
+  }
 }
 
 function openUrl(url: string) {
@@ -357,10 +372,11 @@ onMounted(loadAll)
           <button class="btn ghost sm" @click="copyText(assist.clipboard)">复制备用信息</button>
         </div>
         <div class="row" style="margin: 12px 0">
-          <button class="btn primary sm" @click="openUrl(assist.url)">
-            <HubIcon name="arrow" /> 打开招聘页
+          <button class="btn primary sm" :disabled="openingBrowser" @click="openInBrowser">
+            <HubIcon name="arrow" /> {{ openingBrowser ? '正在打开…' : '在内置浏览器打开' }}
           </button>
-          <span class="muted tiny">将在浏览器打开，填写并提交由你完成</span>
+          <button class="btn ghost sm" @click="openUrl(assist.url)">用系统浏览器</button>
+          <span class="muted tiny">内置窗口由应用托管，登录态单独保存，后续可自动填表</span>
         </div>
         <div class="form-grid">
           <label>

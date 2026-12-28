@@ -43,6 +43,8 @@ data/jobs.db
 data/jobs.db-*
 # 腾讯文档自动同步使用的浏览器临时配置目录
 data/browser_profile/
+# 内置投递浏览器的用户目录（含招聘站点登录态，不入库）
+data/apply_profile/
 # 一次性打包/上传临时脚本（含本机绝对路径）
 Prepare-Career-Hub-*.cmd
 # 本地工作区记忆（非开源交付内容）

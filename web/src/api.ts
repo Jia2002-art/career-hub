@@ -251,6 +251,14 @@ export const api = {
     request<JobApplyAssist>(
       `/api/jobs/${encodeURIComponent(id)}/apply-assist?resume_id=${encodeURIComponent(resumeId)}`,
     ),
+  openJobInBrowser: (id: string) =>
+    request<{ job_id: string; company: string; position: string; url: string; title: string; pages: number }>(
+      `/api/jobs/${encodeURIComponent(id)}/open-browser`, { method: 'POST' },
+    ),
+  jobBrowserStatus: () =>
+    request<{ running: boolean; pages: Array<{ url: string; title: string }> }>('/api/jobs/browser/status'),
+  closeJobBrowser: () =>
+    request<{ closed: boolean }>('/api/jobs/browser/close', { method: 'POST' }),
   registerJobApplication: (id: string, body: Record<string, unknown> = {}) =>
     request<{ application: ApplicationRecord }>(`/api/jobs/${encodeURIComponent(id)}/register`, {
       method: 'POST', body: JSON.stringify(body),
