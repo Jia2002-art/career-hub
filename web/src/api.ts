@@ -1,7 +1,8 @@
 import type {
-  ApplicationOptions, ApplicationRecord, ApplicationStats, BuildResumeResult, ChatConfig,
-  ChatMessage, ChatResult, ChatSession, DiagnosisReport, Post, ProfileResponse, Resume,
-  ResumeUploadResult, Snippet, Stats, StyleList, UserProfile, VersionDiff,
+  ApplicationOptions, ApplicationRecord, ApplicationStats, BlockedCompany, BuildResumeResult, ChatConfig,
+  ChatMessage, ChatResult, ChatSession, DiagnosisReport, JobApplyAssist, JobItem, JobRecommendations,
+  JobSource, Post, ProfileResponse, Resume, ResumeUploadResult, Snippet, Stats, StyleList,
+  UserProfile, VersionDiff,
 } from './types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -218,4 +219,35 @@ export const api = {
     streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/stream`, { message }, onEvent),
   streamConfirm: (id: string, approved: boolean, onEvent: ChatStreamHandler) =>
     streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/confirm/stream`, { approved }, onEvent),
+  // ---- 职位推荐 ----
+  jobSources: () => request<{ items: JobSource[] }>('/api/jobs/sources'),
+  addJobSource: (body: Record<string, unknown>) =>
+    request<JobSource>('/api/jobs/sources', { method: 'POST', body: JSON.stringify(body) }),
+  updateJobSource: (id: string, body: Record<string, unknown>) =>
+    request<JobSource>(`/api/jobs/sources/${encodeURIComponent(id)}`, {
+      method: 'PUT', body: JSON.stringify(body),
+    }),
+  deleteJobSource: (id: string) =>
+    request<{ deleted: boolean }>(`/api/jobs/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  fetchJobSource: (id: string) =>
+    request<Record<string, unknown>>(`/api/jobs/sources/${encodeURIComponent(id)}/fetch`, { method: 'POST' }),
+  fetchAllJobSources: () =>
+    request<{ items: Array<Record<string, unknown>> }>('/api/jobs/fetch-all', { method: 'POST' }),
+  jobRecommendations: (q = '') =>
+    request<JobRecommendations>(`/api/jobs/recommendations?q=${encodeURIComponent(q)}`),
+  blockedCompanies: () => request<{ items: BlockedCompany[] }>('/api/jobs/blocked'),
+  blockCompany: (company: string, reason = '不感兴趣') =>
+    request<{ company: string }>('/api/jobs/block', {
+      method: 'POST', body: JSON.stringify({ company, reason }),
+    }),
+  unblockCompany: (companyNorm: string) =>
+    request<{ deleted: boolean }>(`/api/jobs/block/${encodeURIComponent(companyNorm)}`, { method: 'DELETE' }),
+  jobApplyAssist: (id: string, resumeId = '') =>
+    request<JobApplyAssist>(
+      `/api/jobs/${encodeURIComponent(id)}/apply-assist?resume_id=${encodeURIComponent(resumeId)}`,
+    ),
+  registerJobApplication: (id: string, body: Record<string, unknown> = {}) =>
+    request<{ application: ApplicationRecord }>(`/api/jobs/${encodeURIComponent(id)}/register`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
 }

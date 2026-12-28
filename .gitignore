@@ -38,6 +38,9 @@ data/hotkey.log
 data/llm_config.json
 data/chat.db
 data/chat.db-*
+# 职位推荐库（含个人投递与屏蔽数据）
+data/jobs.db
+data/jobs.db-*
 # 一次性打包/上传临时脚本（含本机绝对路径）
 Prepare-Career-Hub-*.cmd
 # 本地工作区记忆（非开源交付内容）

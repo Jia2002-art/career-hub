@@ -10,6 +10,7 @@ import ResumesView from './components/ResumesView.vue'
 import GenerateView from './components/GenerateView.vue'
 import DiagnoseView from './components/DiagnoseView.vue'
 import ApplicationsView from './components/ApplicationsView.vue'
+import JobsView from './components/JobsView.vue'
 import ChatView from './components/ChatView.vue'
 
 const navigation = [
@@ -25,6 +26,7 @@ const navigation = [
     { id: 'diagnose', label: '简历诊断' },
   ] },
   { title: '求职进度', links: [{ id: 'apps', label: '投递追踪' }] },
+  { title: '职位机会', links: [{ id: 'jobs', label: '职位推荐' }] },
 ] as const
 
 type Tab = typeof navigation[number]['links'][number]['id']
@@ -127,6 +129,7 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
       <DiagnoseView v-else-if="tab === 'diagnose'" :preset-resume-id="presetResumeId" :preset-version="presetVersion"
                     @toast="showToast" />
       <ApplicationsView v-else-if="tab === 'apps'" @toast="showToast" />
+      <JobsView v-else-if="tab === 'jobs'" @toast="showToast" />
       <ChatView v-else @toast="showToast" />
     </main>
 

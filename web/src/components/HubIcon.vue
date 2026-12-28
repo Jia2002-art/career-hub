@@ -18,6 +18,7 @@ const paths = {
   download: 'M12 3v13 M7 11l5 5 5-5 M4 15v4q0 2 2 2h12q2 0 2-2v-4',
   menu: 'M3 6h18 M3 12h18 M3 18h18',
   chat: 'M4 5h16q2 0 2 2v9q0 2-2 2H9l-5 4V7q0-2 2-2z M8 10h8 M8 13h5',
+  jobs: 'M4 7h16q1 0 1 1v11q0 1-1 1H4q-1 0-1-1V8q0-1 1-1z M9 7V5q0-1 1-1h4q1 0 1 1v2 M3 12h18',
 }
 
 defineProps<{ name: keyof typeof paths }>()

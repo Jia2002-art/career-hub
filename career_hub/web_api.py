@@ -24,6 +24,7 @@ from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
+from .jobs import DEFAULT_JOBS_DB, JobStore
 from .llm_config import DEFAULT_CONFIG_PATH, clear_api_key, load_config, save_config
 from .mcp_server import MCPServer
 from .ocr import OcrUnavailable
@@ -165,20 +166,47 @@ class ChatConfirmRequest(BaseModel):
     approved: bool = True
 
 
+class JobSourceRequest(BaseModel):
+    name: str | None = None
+    url: str | None = None
+    kind: str | None = None
+    enabled: bool | None = None
+    field_map: dict[str, str] | None = None
+
+
+class JobBlockRequest(BaseModel):
+    company: str = Field(..., min_length=1)
+    reason: str | None = None
+
+
+class JobRegisterRequest(BaseModel):
+    company: str | None = None
+    position: str | None = None
+    url: str | None = None
+    channel: str | None = None
+    applied_at: str | None = None
+    resume_id: str | None = None
+    resume_version: int | None = None
+    note: str | None = None
+
+
 def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME_DB,
                export_dir: Path = DEFAULT_EXPORT_DIR, raw_dir: Path = DEFAULT_RAW_DIR,
                chat_db_path: Path = DEFAULT_CHAT_DB,
-               llm_config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
+               llm_config_path: Path = DEFAULT_CONFIG_PATH,
+               jobs_db_path: Path = DEFAULT_JOBS_DB) -> FastAPI:
     store = Store(db_path)
     resumes = ResumeStore(resume_db_path)
     apps = ApplicationStore(resume_db_path, resumes=resumes)
     chat_store = ChatStore(chat_db_path)
+    jobs = JobStore(jobs_db_path, applications=apps, resumes=resumes)
     mcp = MCPServer(store=store, resumes=resumes, export_dir=export_dir, raw_dir=raw_dir)
     app = FastAPI(title="career-hub", version="1.0.0")
     app.state.store = store
     app.state.resumes = resumes
     app.state.apps = apps
     app.state.chat_store = chat_store
+    app.state.jobs = jobs
     app.state.mcp = mcp
     app.state.llm_config_path = llm_config_path
     app.state.export_dir = export_dir
@@ -792,6 +820,74 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     def confirm_chat_action(session_id: str, req: ChatConfirmRequest) -> dict[str, Any]:
         try:
             return _chat_payload(_agent().confirm(session_id, req.approved))
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    # --- 职位推荐（可配置信息源、已投递去重、公司屏蔽、半自动投递辅助） ---
+    @app.get("/api/jobs/sources")
+    def list_job_sources() -> dict[str, Any]:
+        return {"items": jobs.list_sources()}
+
+    @app.post("/api/jobs/sources", status_code=201)
+    def add_job_source(req: JobSourceRequest) -> dict[str, Any]:
+        try:
+            return jobs.add_source(req.model_dump(exclude_unset=True))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.put("/api/jobs/sources/{source_id}")
+    def update_job_source(source_id: str, req: JobSourceRequest) -> dict[str, Any]:
+        out = jobs.update_source(source_id, req.model_dump(exclude_unset=True))
+        if not out:
+            raise HTTPException(404, "信息源不存在")
+        return out
+
+    @app.delete("/api/jobs/sources/{source_id}")
+    def delete_job_source(source_id: str) -> dict[str, bool]:
+        return {"deleted": jobs.delete_source(source_id)}
+
+    @app.post("/api/jobs/sources/{source_id}/fetch")
+    def fetch_job_source(source_id: str) -> dict[str, Any]:
+        try:
+            return jobs.fetch_source(source_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/jobs/fetch-all")
+    def fetch_all_job_sources() -> dict[str, Any]:
+        return {"items": jobs.fetch_all()}
+
+    @app.get("/api/jobs/recommendations")
+    def job_recommendations(q: str = "", limit: int = Query(100, ge=1, le=500),
+                            offset: int = Query(0, ge=0)) -> dict[str, Any]:
+        return jobs.recommendations(q=q, limit=limit, offset=offset)
+
+    @app.get("/api/jobs/blocked")
+    def list_blocked_companies() -> dict[str, Any]:
+        return {"items": jobs.list_blocked()}
+
+    @app.post("/api/jobs/block")
+    def block_company(req: JobBlockRequest) -> dict[str, Any]:
+        return jobs.block_company(req.company, req.reason or "不感兴趣")
+
+    @app.delete("/api/jobs/block/{company_norm}")
+    def unblock_company(company_norm: str) -> dict[str, bool]:
+        return {"deleted": jobs.unblock_company(company_norm)}
+
+    @app.get("/api/jobs/{job_id}/apply-assist")
+    def job_apply_assist(job_id: str, resume_id: str = "", resume_version: int | None = None) -> dict[str, Any]:
+        try:
+            return jobs.apply_assist(job_id, resume_id=resume_id, resume_version=resume_version)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/jobs/{job_id}/register")
+    def register_job_application(job_id: str, req: JobRegisterRequest | None = None) -> dict[str, Any]:
+        try:
+            payload = req.model_dump(exclude_none=True) if req else {}
+            return {"application": jobs.register_application(job_id, payload)}
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:

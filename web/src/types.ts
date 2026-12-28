@@ -497,3 +497,62 @@ export interface ChatResult {
   error?: string
   events?: Array<{ kind: string; data: Record<string, unknown> }>
 }
+
+export interface JobSource {
+  id: string
+  name: string
+  url: string
+  kind: string
+  enabled: boolean
+  field_map: Record<string, string>
+  last_fetched_at: string | null
+  last_status: string
+  last_error: string
+  created_at: string
+  updated_at: string
+}
+
+export interface JobItem {
+  id: string
+  source_id: string
+  source_name: string
+  fingerprint: string
+  company: string
+  company_norm: string
+  position: string
+  url: string
+  location: string
+  industry: string
+  job_type: string
+  referral_code: string
+  note: string
+  discovered_at: string
+  registered_at: string | null
+  application_id: string | null
+}
+
+export interface JobRecommendations {
+  items: JobItem[]
+  total: number
+  stats: {
+    total_collected: number
+    blocked_companies: number
+    dedup_applied: number
+    dedup_blocked: number
+  }
+}
+
+export interface BlockedCompany {
+  company_norm: string
+  company: string
+  reason: string
+  created_at: string
+}
+
+export interface JobApplyAssist {
+  job: JobItem
+  url: string
+  resume: { id: string; title: string; version: number | null; label: string } | null
+  clipboard: string
+  checklist: string[]
+}

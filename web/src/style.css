@@ -985,6 +985,36 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
   .bubble { max-width: 96%; }
 }
 
+/* 职位推荐 */
+.jobs-section { margin-bottom: 16px; }
+.jobs-form { margin-bottom: 16px; padding: 16px; }
+.source-list { display: flex; flex-direction: column; }
+.source-item { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--border); }
+.source-item:first-child { border-top: none; padding-top: 4px; }
+.source-main { min-width: 0; }
+.source-url { max-width: 540px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-list { display: flex; flex-direction: column; gap: 10px; }
+.job-card { padding: 14px 16px; }
+.job-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.job-company { font-size: 15px; margin-right: 10px; }
+.job-position { color: var(--text-muted); }
+.job-tags { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.job-note { margin: 8px 0 0; }
+.jobs-search { width: 220px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); }
+.tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; font-size: 12px; background: var(--surface-soft); color: var(--text-muted); border: 1px solid var(--border); }
+.tag-ok { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.tag-bad { background: var(--red-soft); color: var(--red); border-color: transparent; }
+.tag-muted { color: var(--text-faint); }
+.blocked-list { flex-wrap: wrap; gap: 8px; }
+.modal-card { width: min(620px, 96vw); max-height: 88dvh; overflow-y: auto; padding: 18px 20px; }
+.checklist { padding-left: 18px; color: var(--text-muted); }
+.assist-box { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.assist-box pre { margin: 6px 0 8px; white-space: pre-wrap; font-size: 12px; }
+@media (max-width: 850px) {
+  .source-item { flex-direction: column; align-items: flex-start; }
+  .jobs-search { width: 160px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
