@@ -1,8 +1,9 @@
 import type {
   ApplicationOptions, ApplicationRecord, ApplicationStats, AutofillProfileResponse, AutofillResult,
   BlockedCompany, BuildResumeResult, ChatConfig, ChatMessage, ChatResult, ChatSession, DiagnosisReport,
-  JobApplyAssist, JobItem, JobRecommendations, JobSource, Post, ProfileResponse, Resume,
-  ResumeUploadResult, Snippet, Stats, StyleList, UserProfile, VersionDiff,
+  JobApplyAssist, JobItem, JobRecommendations, JobSource, JobsSchedule, Post, PostsSchedule,
+  ProfileResponse, Resume, ResumeUploadResult, SchedulesState, Snippet, Stats, StyleList, UserProfile,
+  VersionDiff,
 } from './types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -271,4 +272,12 @@ export const api = {
     request<{ application: ApplicationRecord }>(`/api/jobs/${encodeURIComponent(id)}/register`, {
       method: 'POST', body: JSON.stringify(body),
     }),
+  // ---- 定时更新 ----
+  getSchedules: () => request<SchedulesState>('/api/schedules'),
+  updatePostsSchedule: (body: Partial<PostsSchedule>) =>
+    request<PostsSchedule>('/api/schedules/posts', { method: 'PUT', body: JSON.stringify(body) }),
+  updateJobsSchedule: (body: Partial<JobsSchedule>) =>
+    request<JobsSchedule>('/api/schedules/jobs', { method: 'PUT', body: JSON.stringify(body) }),
+  runScheduleNow: (task: 'posts' | 'jobs') =>
+    request<PostsSchedule | JobsSchedule>(`/api/schedules/${task}/run`, { method: 'POST' }),
 }

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api'
 import HubIcon from './HubIcon.vue'
-import type { Post, PostMatch, Stats, UserProfile } from '../types'
+import type { Post, PostMatch, PostsSchedule, Stats, UserProfile } from '../types'
 
 const props = defineProps<{ stats: Stats }>()
 const emit = defineEmits<{
@@ -34,8 +34,89 @@ const zoom = ref(1)
 const pan = ref({ x: 0, y: 0 })
 const drag = ref<{ active: boolean; sx: number; sy: number; ox: number; oy: number; moved: number; id: number } | null>(null)
 const showCollect = ref(false)
+const showSchedule = ref(false)
 const importPath = ref('')
 const busy = ref(false)
+const schedSaving = ref(false)
+const schedRunning = ref(false)
+const postsSched = ref<PostsSchedule>({
+  enabled: false,
+  interval_minutes: 360,
+  queries: ['后端 面经'],
+  max_details: 6,
+  max_requests: 12,
+  delay: 2.0,
+  no_tag: false,
+  last_run_at: '',
+  last_status: '',
+  last_summary: '',
+  next_run_at: '',
+  running: false,
+})
+const schedQueriesText = ref('后端 面经')
+
+function fmtSchedTime(s: string): string {
+  return s ? s.replace('T', ' ').slice(0, 16) : '—'
+}
+
+function fmtInterval(min: number): string {
+  if (min >= 1440 && min % 1440 === 0) return `每 ${min / 1440} 天`
+  if (min >= 60 && min % 60 === 0) return `每 ${min / 60} 小时`
+  return `每 ${min} 分钟`
+}
+
+async function loadSchedule() {
+  try {
+    const all = await api.getSchedules()
+    postsSched.value = all.posts
+    schedQueriesText.value = (all.posts.queries || []).join('，')
+  } catch {
+    // 定时配置读取失败不影响帖子浏览
+  }
+}
+
+async function saveSchedule() {
+  schedSaving.value = true
+  try {
+    const queries = schedQueriesText.value
+      .split(/[,，\n]/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    const updated = await api.updatePostsSchedule({
+      enabled: postsSched.value.enabled,
+      interval_minutes: postsSched.value.interval_minutes,
+      queries: queries.length ? queries : ['后端 面经'],
+      max_details: postsSched.value.max_details,
+      max_requests: postsSched.value.max_requests,
+      delay: postsSched.value.delay,
+      no_tag: postsSched.value.no_tag,
+    })
+    postsSched.value = updated
+    schedQueriesText.value = (updated.queries || []).join('，')
+    emit('toast', updated.enabled
+      ? `已开启帖子库定时更新（${fmtInterval(updated.interval_minutes)}）`
+      : '已关闭帖子库定时更新')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    schedSaving.value = false
+  }
+}
+
+async function runScheduleNow() {
+  schedRunning.value = true
+  try {
+    const updated = await api.runScheduleNow('posts') as PostsSchedule
+    postsSched.value = updated
+    emit('toast', `定时任务已执行：${updated.last_summary}`, updated.last_status === 'error')
+    await load()
+    emit('refresh')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    schedRunning.value = false
+  }
+}
 
 const collectForm = ref({
   query: '后端 面经',
@@ -406,6 +487,7 @@ onMounted(async () => {
   await loadProfile()
   await loadFavorites()
   await load()
+  loadSchedule()
 })
 
 onBeforeUnmount(() => {
@@ -431,11 +513,71 @@ onBeforeUnmount(() => {
           <input v-model="q" type="search" aria-label="搜索帖子" placeholder="搜索面经、公司、技术栈…" />
           <button class="btn primary" :disabled="loading">搜索</button>
         </form>
-        <button class="btn import-toggle" :aria-expanded="showCollect" @click="showCollect = !showCollect">
+        <button class="btn" :class="{ primary: postsSched.enabled && !showSchedule }"
+                :aria-expanded="showSchedule" @click="showSchedule = !showSchedule; if (showSchedule) showCollect = false">
+          {{ postsSched.enabled ? `定时：${fmtInterval(postsSched.interval_minutes)}` : '定时更新' }}
+        </button>
+        <button class="btn import-toggle" :aria-expanded="showCollect"
+                @click="showCollect = !showCollect; if (showCollect) showSchedule = false">
           <HubIcon :name="showCollect ? 'close' : 'plus'" />{{ showCollect ? '收起' : '采集 / 导入' }}
         </button>
       </div>
     </header>
+
+    <div v-if="showSchedule" class="card" style="margin-bottom:16px">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 class="card-title" style="margin:0">帖子库定时自动采集</h3>
+        <button class="btn ghost sm" @click="showSchedule = false">收起</button>
+      </div>
+      <p class="muted" style="margin-top:0">
+        服务运行期间（如托盘常驻）自动按频率增量采集牛客公开面经，沿用保守限流参数，命中限流立即停止。
+      </p>
+      <div class="row" style="margin-bottom:12px;align-items:flex-end;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:6px;padding-bottom:9px;font-weight:600">
+          <input v-model="postsSched.enabled" type="checkbox" /> 启用定时更新
+        </label>
+        <div class="field" style="flex:0 0 140px">
+          <label>更新频率</label>
+          <select v-model.number="postsSched.interval_minutes" class="select">
+            <option :value="60">每 1 小时</option>
+            <option :value="180">每 3 小时</option>
+            <option :value="360">每 6 小时</option>
+            <option :value="720">每 12 小时</option>
+            <option :value="1440">每 24 小时</option>
+          </select>
+        </div>
+        <div class="field" style="flex:2;min-width:200px">
+          <label>采集关键词（逗号分隔，最多 3 个）</label>
+          <input v-model="schedQueriesText" class="input" placeholder="后端 面经，AI应用 面经" />
+        </div>
+        <div class="field" style="flex:0 0 84px">
+          <label>详情篇数</label>
+          <input v-model.number="postsSched.max_details" type="number" min="1" max="10" class="input" />
+        </div>
+        <div class="field" style="flex:0 0 92px">
+          <label>请求上限</label>
+          <input v-model.number="postsSched.max_requests" type="number" min="1" max="16" class="input" />
+        </div>
+        <label class="muted" style="display:flex;align-items:center;gap:5px;padding-bottom:9px">
+          <input v-model="postsSched.no_tag" type="checkbox" /> 不限「面经」标签
+        </label>
+      </div>
+      <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div class="muted" style="font-size:12px">
+          <span>上次执行：{{ fmtSchedTime(postsSched.last_run_at) }}</span>
+          <span v-if="postsSched.last_summary"> · {{ postsSched.last_summary }}</span>
+          <span v-if="postsSched.enabled && postsSched.next_run_at"> · 下次预计：{{ fmtSchedTime(postsSched.next_run_at) }}</span>
+        </div>
+        <div class="row">
+          <button class="btn sm" :disabled="schedRunning || postsSched.running" @click="runScheduleNow">
+            {{ schedRunning || postsSched.running ? '执行中…' : '立即执行一次' }}
+          </button>
+          <button class="btn primary sm" :disabled="schedSaving" @click="saveSchedule">
+            {{ schedSaving ? '保存中…' : '保存定时设置' }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="showCollect" class="card" style="margin-bottom:16px">
       <h3 class="card-title">低频增量采集 / 导入</h3>

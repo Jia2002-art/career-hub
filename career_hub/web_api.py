@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +43,7 @@ from .resume_builder import build_resume, list_styles
 from .resume_pdf import PdfError, PdfUnavailable, extract_pdf
 from .resume_store import ResumeStore
 from .richtext import ensure_images_in_markdown, markdown_to_html, strip_markdown
+from .scheduler import AutoUpdateScheduler, DEFAULT_SCHEDULER_PATH, TASKS
 from .screen_capture import capture_and_extract
 from .store import Store
 
@@ -224,12 +226,25 @@ class AutofillProfileRequest(BaseModel):
     custom_fields: dict[str, str] = Field(default_factory=dict)
 
 
+class ScheduleUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    interval_minutes: int | None = None
+    queries: list[str] | str | None = None
+    max_details: int | None = None
+    max_requests: int | None = None
+    delay: float | None = None
+    no_tag: bool | None = None
+    sync_docs: bool | None = None
+
+
 def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME_DB,
                export_dir: Path = DEFAULT_EXPORT_DIR, raw_dir: Path = DEFAULT_RAW_DIR,
                chat_db_path: Path = DEFAULT_CHAT_DB,
                llm_config_path: Path = DEFAULT_CONFIG_PATH,
                jobs_db_path: Path = DEFAULT_JOBS_DB,
-               autofill_profile_path: Path = DEFAULT_AUTOFILL_PROFILE_PATH) -> FastAPI:
+               autofill_profile_path: Path = DEFAULT_AUTOFILL_PROFILE_PATH,
+               scheduler_path: Path = DEFAULT_SCHEDULER_PATH,
+               start_scheduler: bool = True) -> FastAPI:
     store = Store(db_path)
     resumes = ResumeStore(resume_db_path)
     apps = ApplicationStore(resume_db_path, resumes=resumes)
@@ -237,7 +252,63 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     jobs = JobStore(jobs_db_path, applications=apps, resumes=resumes)
     apply_browser = ApplyBrowser()
     mcp = MCPServer(store=store, resumes=resumes, export_dir=export_dir, raw_dir=raw_dir)
-    app = FastAPI(title="career-hub", version="1.0.0")
+
+    def _run_scheduled_posts(cfg: dict[str, Any]) -> dict[str, Any]:
+        result = run_nowcoder(
+            store,
+            queries=list(cfg.get("queries") or ["后端 面经"]),
+            pages=1,
+            max_details=int(cfg.get("max_details") or 6),
+            delay=float(cfg.get("delay") or 2.0),
+            max_requests=int(cfg.get("max_requests") or 12),
+            tag_id=None if cfg.get("no_tag") else 818,
+            raw_dir=raw_dir,
+        )
+        run_export(store, export_dir)
+        stopped = f"（停止：{result['stopped_reason']}）" if result.get("stopped_reason") else ""
+        return {
+            "status": "ok",
+            "summary": (
+                f"候选 {result.get('candidates', 0)} / 新增 {result.get('inserted', 0)} / "
+                f"请求 {result.get('requests', 0)} 次{stopped}"
+            ),
+        }
+
+    def _run_scheduled_jobs(cfg: dict[str, Any]) -> dict[str, Any]:
+        include_docs = bool(cfg.get("sync_docs", True))
+        sources = [
+            s for s in jobs.list_sources()
+            if s["enabled"] and (include_docs or s["kind"] != "docs_qq")
+        ]
+        if not sources:
+            return {"status": "skipped", "summary": "没有已启用的信息源可更新"}
+        results = [jobs.fetch_source(s["id"]) for s in sources]
+        ok_n = sum(1 for r in results if r.get("status") == "ok")
+        err_n = len(results) - ok_n
+        added = sum(int(r.get("added") or 0) for r in results)
+        dup = sum(int(r.get("duplicate") or 0) for r in results)
+        status = "ok" if ok_n > 0 else "error"
+        tail = f"，失败 {err_n} 个" if err_n else ""
+        return {
+            "status": status,
+            "summary": f"已拉取 {ok_n}/{len(results)} 个源，新增 {added} 条 / 重复 {dup} 条{tail}",
+        }
+
+    scheduler = AutoUpdateScheduler(
+        config_path=scheduler_path,
+        runners={"posts": _run_scheduled_posts, "jobs": _run_scheduled_jobs},
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if start_scheduler:
+            scheduler.start()
+        try:
+            yield
+        finally:
+            scheduler.stop()
+
+    app = FastAPI(title="career-hub", version="1.0.0", lifespan=lifespan)
     app.state.store = store
     app.state.resumes = resumes
     app.state.apps = apps
@@ -245,6 +316,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     app.state.jobs = jobs
     app.state.apply_browser = apply_browser
     app.state.mcp = mcp
+    app.state.scheduler = scheduler
     app.state.llm_config_path = llm_config_path
     app.state.autofill_profile_path = autofill_profile_path
     app.state.export_dir = export_dir
@@ -447,6 +519,26 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     def reexport() -> dict[str, Any]:
         outputs = run_export(store, export_dir)
         return {k: str(v) for k, v in outputs.items()}
+
+    # --- 定时更新（帖子库 / 职位推荐） ---
+    @app.get("/api/schedules")
+    def get_schedules() -> dict[str, Any]:
+        return scheduler.get_all()
+
+    @app.put("/api/schedules/{task}")
+    def update_schedule(task: str, req: ScheduleUpdateRequest) -> dict[str, Any]:
+        if task not in TASKS:
+            raise HTTPException(404, f"未知定时任务：{task}")
+        return scheduler.update(task, req.model_dump(exclude_none=True))
+
+    @app.post("/api/schedules/{task}/run")
+    def run_schedule_now(task: str) -> dict[str, Any]:
+        if task not in TASKS:
+            raise HTTPException(404, f"未知定时任务：{task}")
+        try:
+            return scheduler.run_now(task)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     # --- 简历与版本管理 ---
     @app.get("/api/resumes")

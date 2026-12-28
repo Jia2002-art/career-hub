@@ -48,6 +48,8 @@ data/browser_profile/
 data/apply_profile/
 # 一键填表使用的个人投递资料（含姓名/手机/邮箱等个人信息，不入库）
 data/autofill_profile.json
+# 定时更新配置与运行状态（本机偏好，不入库）
+data/scheduler.json
 # 一次性打包/上传临时脚本（含本机绝对路径）
 Prepare-Career-Hub-*.cmd
 # 本地工作区记忆（非开源交付内容）

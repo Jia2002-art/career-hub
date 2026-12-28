@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import type {
   AutofillProfile, AutofillProfileField, AutofillResult, BlockedCompany, JobApplyAssist, JobItem,
-  JobRecommendations, JobSource, Resume,
+  JobRecommendations, JobSource, JobsSchedule, Resume,
 } from '../types'
 import HubIcon from './HubIcon.vue'
 
@@ -18,6 +18,19 @@ const blocked = ref<BlockedCompany[]>([])
 const query = ref('')
 const busy = ref(false)
 const showAdd = ref(false)
+const showSchedule = ref(false)
+const schedSaving = ref(false)
+const schedRunning = ref(false)
+const jobsSched = ref<JobsSchedule>({
+  enabled: false,
+  interval_minutes: 180,
+  sync_docs: true,
+  last_run_at: '',
+  last_status: '',
+  last_summary: '',
+  next_run_at: '',
+  running: false,
+})
 const sourceForm = ref({ name: '', url: '', kind: 'auto' })
 const docsUrl = ref('https://docs.qq.com/smartsheet/DZkdPVGtGb1ZvaG5R?tab=t00i2h')
 const assist = ref<JobApplyAssist | null>(null)
@@ -65,6 +78,54 @@ function today(): string {
 function fmtTime(s: string | null | undefined): string {
   if (!s) return '—'
   return s.replace('T', ' ').slice(0, 16)
+}
+
+function fmtInterval(min: number): string {
+  if (min >= 1440 && min % 1440 === 0) return `每 ${min / 1440} 天`
+  if (min >= 60 && min % 60 === 0) return `每 ${min / 60} 小时`
+  return `每 ${min} 分钟`
+}
+
+async function loadSchedule() {
+  try {
+    const all = await api.getSchedules()
+    jobsSched.value = all.jobs
+  } catch {
+    // 定时配置读取失败不影响职位列表
+  }
+}
+
+async function saveSchedule() {
+  schedSaving.value = true
+  try {
+    const updated = await api.updateJobsSchedule({
+      enabled: jobsSched.value.enabled,
+      interval_minutes: jobsSched.value.interval_minutes,
+      sync_docs: jobsSched.value.sync_docs,
+    })
+    jobsSched.value = updated
+    emit('toast', updated.enabled
+      ? `已开启职位推荐定时更新（${fmtInterval(updated.interval_minutes)}）`
+      : '已关闭职位推荐定时更新')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    schedSaving.value = false
+  }
+}
+
+async function runScheduleNow() {
+  schedRunning.value = true
+  try {
+    const updated = await api.runScheduleNow('jobs') as JobsSchedule
+    jobsSched.value = updated
+    emit('toast', `定时更新已执行：${updated.last_summary}`, updated.last_status === 'error')
+    await loadAll()
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    schedRunning.value = false
+  }
 }
 
 async function loadAll() {
@@ -356,6 +417,7 @@ async function register() {
 onMounted(() => {
   loadAll()
   loadProfile()
+  loadSchedule()
 })
 </script>
 
@@ -367,9 +429,57 @@ onMounted(() => {
         <p class="muted">自定义信息源拉取，按已投递记录与公司屏蔽自动去重，按表内更新时间倒序展示。</p>
       </div>
       <div class="row">
+        <button class="btn" :class="jobsSched.enabled && !showSchedule ? 'primary' : 'ghost'"
+                @click="showSchedule = !showSchedule">
+          {{ jobsSched.enabled ? `定时：${fmtInterval(jobsSched.interval_minutes)}` : '定时更新' }}
+        </button>
         <button class="btn ghost" :disabled="busy" @click="fetchAll"><HubIcon name="download" /> 拉取全部</button>
         <button class="btn ghost" @click="openProfile"><HubIcon name="profile" /> 填表资料</button>
         <button class="btn primary" @click="showAdd = !showAdd"><HubIcon name="plus" /> 添加信息源</button>
+      </div>
+    </div>
+
+    <div v-if="showSchedule" class="card jobs-form">
+      <div class="side-head">
+        <strong>职位推荐定时更新</strong>
+        <button class="btn ghost sm" @click="showSchedule = false">收起</button>
+      </div>
+      <p class="muted tiny" style="margin:6px 0 10px">
+        服务运行期间自动按频率拉取所有已启用的信息源并完成去重，结果按表内更新时间倒序展示。
+      </p>
+      <div class="row" style="flex-wrap:wrap;gap:14px;align-items:center">
+        <label style="display:flex;align-items:center;gap:6px;font-weight:600">
+          <input v-model="jobsSched.enabled" type="checkbox" /> 启用定时更新
+        </label>
+        <label style="display:flex;align-items:center;gap:6px">
+          <span class="muted tiny">更新频率</span>
+          <select v-model.number="jobsSched.interval_minutes">
+            <option :value="30">每 30 分钟</option>
+            <option :value="60">每 1 小时</option>
+            <option :value="180">每 3 小时</option>
+            <option :value="360">每 6 小时</option>
+            <option :value="720">每 12 小时</option>
+            <option :value="1440">每 24 小时</option>
+          </select>
+        </label>
+        <label class="muted tiny" style="display:flex;align-items:center;gap:5px">
+          <input v-model="jobsSched.sync_docs" type="checkbox" /> 同时同步腾讯文档源（需 Playwright）
+        </label>
+      </div>
+      <div class="row" style="justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:8px">
+        <div class="muted tiny">
+          <span>上次更新：{{ fmtTime(jobsSched.last_run_at) }}</span>
+          <span v-if="jobsSched.last_summary"> · {{ jobsSched.last_summary }}</span>
+          <span v-if="jobsSched.enabled && jobsSched.next_run_at"> · 下次预计：{{ fmtTime(jobsSched.next_run_at) }}</span>
+        </div>
+        <div class="row">
+          <button class="btn ghost sm" :disabled="schedRunning || jobsSched.running" @click="runScheduleNow">
+            {{ schedRunning || jobsSched.running ? '更新中…' : '立即执行一次' }}
+          </button>
+          <button class="btn primary sm" :disabled="schedSaving" @click="saveSchedule">
+            {{ schedSaving ? '保存中…' : '保存定时设置' }}
+          </button>
+        </div>
       </div>
     </div>
 

@@ -620,3 +620,34 @@ export interface AutofillResult {
   controls?: number
   resume_file: string
 }
+
+export interface PostsSchedule {
+  enabled: boolean
+  interval_minutes: number
+  queries: string[]
+  max_details: number
+  max_requests: number
+  delay: number
+  no_tag: boolean
+  last_run_at: string
+  last_status: string
+  last_summary: string
+  next_run_at: string
+  running: boolean
+}
+
+export interface JobsSchedule {
+  enabled: boolean
+  interval_minutes: number
+  sync_docs: boolean
+  last_run_at: string
+  last_status: string
+  last_summary: string
+  next_run_at: string
+  running: boolean
+}
+
+export interface SchedulesState {
+  posts: PostsSchedule
+  jobs: JobsSchedule
+}
