@@ -39,7 +39,7 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "location": ("地点", "工作地点", "城市", "base", "location", "city"),
     "industry": ("行业", "行业类型", "industry", "sector"),
     "job_type": ("招聘类型", "类型", "实习/校招", "job_type", "type", "category"),
-    "referral_code": ("内推码", "内推码/链接", "referral_code", "referral", "code", "内推"),
+    "referral_code": ("内推码", "内推码/链接", "内推码(区分大小写)", "referral_code", "referral", "code", "内推"),
     "note": ("备注", "说明", "note", "remark", "description"),
 }
 
@@ -165,7 +165,7 @@ class JobStore:
         if not (url.startswith(("http://", "https://")) or url.startswith("file://") or "://" not in url):
             raise ValueError("地址需是 http(s) 链接或本地文件路径")
         kind = _s(payload.get("kind") or "auto").lower()
-        if kind not in ("auto", "json", "csv", "xlsx", "markdown", "html"):
+        if kind not in ("auto", "json", "csv", "xlsx", "markdown", "html", "docs_qq"):
             raise ValueError("不支持的解析格式")
         sid = uuid.uuid4().hex[:10]
         now = _now()
@@ -221,8 +221,12 @@ class JobStore:
             raise KeyError("信息源不存在")
         now = _now()
         try:
-            data = read_source_bytes(src["url"], timeout=timeout)
-            rows = parse_rows(data, src["kind"], src["field_map"])
+            if src["kind"] == "docs_qq":
+                from .docs_sync import sync_docs
+                rows = sync_docs(src["url"], field_map=src["field_map"])
+            else:
+                data = read_source_bytes(src["url"], timeout=timeout)
+                rows = parse_rows(data, src["kind"], src["field_map"])
             stats = self.ingest_rows(rows, source_id=source_id, source_name=src["name"], discovered_at=now)
             self._set_source_status(source_id, now, "ok", "")
             return {"source": src["name"], "status": "ok", "error": "", **stats}

@@ -16,6 +16,7 @@ const query = ref('')
 const busy = ref(false)
 const showAdd = ref(false)
 const sourceForm = ref({ name: '', url: '', kind: 'auto' })
+const docsUrl = ref('https://docs.qq.com/smartsheet/DZkdPVGtGb1ZvaG5R?tab=t00i2h')
 const assist = ref<JobApplyAssist | null>(null)
 const registerForm = ref({ channel: '官网', applied_at: '', note: '' })
 
@@ -83,6 +84,21 @@ async function fetchAll() {
     const added = res.items.reduce((n, x) => n + Number(x.added || 0), 0)
     const errs = res.items.filter(x => x.status === 'error')
     emit('toast', `已拉取 ${res.items.length} 个来源，新增 ${added} 条${errs.length ? `，${errs.length} 个失败` : ''}`, errs.length > 0)
+    await loadAll()
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function syncDocs() {
+  if (!docsUrl.value.trim() || busy.value) return
+  busy.value = true
+  emit('toast', '正在通过浏览器读取腾讯文档公开数据，约需 10 秒…')
+  try {
+    const res = await api.syncDocsJobs(docsUrl.value.trim())
+    emit('toast', `${res.source}：解析 ${res.total} 条，新增 ${res.added} 条，重复 ${res.duplicate} 条，已投去重 ${res.dedup_applied} 条，屏蔽 ${res.blocked} 条`)
     await loadAll()
   } catch (e) {
     emit('toast', String(e), true)
@@ -203,6 +219,13 @@ onMounted(loadAll)
       </div>
     </div>
 
+    <div class="card jobs-docs-bar">
+      <strong class="tiny">腾讯文档同步</strong>
+      <input v-model="docsUrl" type="text" placeholder="https://docs.qq.com/smartsheet/..." />
+      <button class="btn sm" :disabled="busy" @click="syncDocs"><HubIcon name="download" /> 同步并去重</button>
+      <span class="muted tiny">无需登录或导出，自动读取公开表格并去重</span>
+    </div>
+
     <div class="stat-grid">
       <div class="stat-box"><span class="label">已收录职位</span><span class="num">{{ recs.stats.total_collected }}</span></div>
       <div class="stat-box"><span class="label">待推荐</span><span class="num">{{ recs.total }}</span></div>
@@ -224,6 +247,7 @@ onMounted(loadAll)
             <option value="json">JSON</option>
             <option value="csv">CSV / TSV</option>
             <option value="xlsx">Excel (.xlsx)</option>
+            <option value="docs_qq">腾讯文档（浏览器自动同步）</option>
             <option value="markdown">Markdown 表格</option>
             <option value="html">HTML 表格</option>
           </select>

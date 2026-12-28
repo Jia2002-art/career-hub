@@ -233,6 +233,11 @@ export const api = {
     request<Record<string, unknown>>(`/api/jobs/sources/${encodeURIComponent(id)}/fetch`, { method: 'POST' }),
   fetchAllJobSources: () =>
     request<{ items: Array<Record<string, unknown>> }>('/api/jobs/fetch-all', { method: 'POST' }),
+  syncDocsJobs: (url: string) =>
+    request<{ source: string; status: string; total: number; added: number; duplicate: number;
+      blocked: number; dedup_applied: number; invalid: number }>('/api/jobs/sync', {
+      method: 'POST', body: JSON.stringify({ url }),
+    }),
   jobRecommendations: (q = '') =>
     request<JobRecommendations>(`/api/jobs/recommendations?q=${encodeURIComponent(q)}`),
   blockedCompanies: () => request<{ items: BlockedCompany[] }>('/api/jobs/blocked'),

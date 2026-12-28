@@ -988,6 +988,8 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 /* 职位推荐 */
 .jobs-section { margin-bottom: 16px; }
 .jobs-form { margin-bottom: 16px; padding: 16px; }
+.jobs-docs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; padding: 10px 14px; }
+.jobs-docs-bar input { flex: 1; min-width: 260px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: inherit; font-size: 12px; }
 .source-list { display: flex; flex-direction: column; }
 .source-item { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--border); }
 .source-item:first-child { border-top: none; padding-top: 4px; }

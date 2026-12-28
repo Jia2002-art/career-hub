@@ -24,7 +24,7 @@ from .applications import CHANNELS, OUTCOME_LABELS, STAGES, ApplicationStore
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
-from .jobs import DEFAULT_JOBS_DB, JobStore
+from .jobs import DEFAULT_JOBS_DB, JobStore, _now
 from .llm_config import DEFAULT_CONFIG_PATH, clear_api_key, load_config, save_config
 from .mcp_server import MCPServer
 from .ocr import OcrUnavailable
@@ -177,6 +177,11 @@ class JobSourceRequest(BaseModel):
 class JobBlockRequest(BaseModel):
     company: str = Field(..., min_length=1)
     reason: str | None = None
+
+
+class JobDocsSyncRequest(BaseModel):
+    url: str = "https://docs.qq.com/smartsheet/DZkdPVGtGb1ZvaG5R?tab=t00i2h"
+    name: str = "腾讯文档·实习&校招信息汇总"
 
 
 class JobRegisterRequest(BaseModel):
@@ -858,6 +863,25 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     @app.post("/api/jobs/fetch-all")
     def fetch_all_job_sources() -> dict[str, Any]:
         return {"items": jobs.fetch_all()}
+
+    @app.post("/api/jobs/sync")
+    def sync_docs_jobs(req: JobDocsSyncRequest) -> dict[str, Any]:
+        from . import docs_sync
+        try:
+            rows = docs_sync.sync_docs(req.url)
+        except docs_sync.BrowserSyncUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except docs_sync.DocsSyncError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        src = next((s for s in jobs.list_sources() if s["url"] == req.url), None)
+        if not src:
+            src = jobs.add_source({"name": req.name, "url": req.url, "kind": "docs_qq"})
+        elif src["kind"] != "docs_qq":
+            jobs.update_source(src["id"], {"kind": "docs_qq"})
+            src = jobs.get_source(src["id"])
+        stats = jobs.ingest_rows(rows, source_id=src["id"], source_name=src["name"])
+        jobs._set_source_status(src["id"], _now(), "ok", "")
+        return {"source": src["name"], "status": "ok", "total": len(rows), **stats}
 
     @app.get("/api/jobs/recommendations")
     def job_recommendations(q: str = "", limit: int = Query(100, ge=1, le=500),
