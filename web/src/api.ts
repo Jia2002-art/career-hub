@@ -27,11 +27,17 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 export type ChatStreamHandler = (kind: string, data: Record<string, any>) => void
 
 /** 解析后端 SSE 事件流（delta / tool_start / tool_end / reply / pending / error / done） */
-async function streamRequest(url: string, body: Record<string, unknown>, onEvent: ChatStreamHandler): Promise<void> {
+async function streamRequest(
+  url: string,
+  body: Record<string, unknown>,
+  onEvent: ChatStreamHandler,
+  signal?: AbortSignal,
+): Promise<void> {
   const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
   if (!resp.ok || !resp.body) {
     let msg = `请求失败 (${resp.status})`
@@ -208,6 +214,10 @@ export const api = {
     request<{ session: ChatSession; messages: ChatMessage[] }>(`/api/chat/sessions/${encodeURIComponent(id)}`),
   deleteChatSession: (id: string) =>
     request<{ deleted: boolean }>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  renameChatSession: (id: string, title: string) =>
+    request<ChatSession>(`/api/chat/sessions/${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: JSON.stringify({ title }),
+    }),
   sendChat: (id: string, message: string) =>
     request<ChatResult>(`/api/chat/sessions/${encodeURIComponent(id)}/send`, {
       method: 'POST', body: JSON.stringify({ message }),
@@ -216,10 +226,10 @@ export const api = {
     request<ChatResult>(`/api/chat/sessions/${encodeURIComponent(id)}/confirm`, {
       method: 'POST', body: JSON.stringify({ approved }),
     }),
-  streamChat: (id: string, message: string, onEvent: ChatStreamHandler) =>
-    streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/stream`, { message }, onEvent),
-  streamConfirm: (id: string, approved: boolean, onEvent: ChatStreamHandler) =>
-    streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/confirm/stream`, { approved }, onEvent),
+  streamChat: (id: string, message: string, onEvent: ChatStreamHandler, signal?: AbortSignal) =>
+    streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/stream`, { message }, onEvent, signal),
+  streamConfirm: (id: string, approved: boolean, onEvent: ChatStreamHandler, signal?: AbortSignal) =>
+    streamRequest(`/api/chat/sessions/${encodeURIComponent(id)}/confirm/stream`, { approved }, onEvent, signal),
   // ---- 职位推荐 ----
   jobSources: () => request<{ items: JobSource[] }>('/api/jobs/sources'),
   addJobSource: (body: Record<string, unknown>) =>

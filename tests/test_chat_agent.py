@@ -317,6 +317,14 @@ class ChatApiTests(unittest.TestCase):
         res = self.client.post(f"/api/chat/sessions/{s['id']}/confirm", json={"approved": True})
         self.assertEqual(res.status_code, 400)
 
+    def test_rename_session_api(self) -> None:
+        s = self.client.post("/api/chat/sessions").json()
+        res = self.client.patch(f"/api/chat/sessions/{s['id']}", json={"title": "秋招后端复盘"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["title"], "秋招后端复盘")
+        self.assertEqual(self.client.patch(f"/api/chat/sessions/{s['id']}", json={"title": "   "}).status_code, 400)
+        self.assertEqual(self.client.patch("/api/chat/sessions/not-exist", json={"title": "x"}).status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

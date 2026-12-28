@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type { ChatConfig, ChatMessage, ChatPending, ChatResult, ChatSession } from '../types'
 import HubIcon from './HubIcon.vue'
@@ -8,30 +8,160 @@ const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
 
 const config = ref<ChatConfig | null>(null)
 const sessions = ref<ChatSession[]>([])
+const sessionQuery = ref('')
 const currentId = ref('')
+const editingId = ref('')
+const editingTitle = ref('')
 const messages = ref<ChatMessage[]>([])
 const pending = ref<ChatPending | null>(null)
 const input = ref('')
+const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const busy = ref(false)
 const streaming = ref(false)
 const streamingText = ref('')
 const streamPhase = ref('')
 const showConfig = ref(false)
+const copiedId = ref<number | null>(null)
 const configForm = ref({ provider: 'deepseek', base_url: '', model: '', api_key: '', temperature: 0.2, timeout: 90 })
 const chatBody = ref<HTMLElement | null>(null)
+let abortCtrl: AbortController | null = null
 
-const promptExamples = [
-  '帮我诊断当前简历，指出最需要改的 3 个问题',
-  '按 AI 应用岗风格生成一版简历，并说明改写依据',
-  '库里面经里后端岗常问哪些技术栈？给出统计与例子',
-  '我的投递漏斗卡在哪个环节？该怎么调整？',
+const TOOL_LABELS: Record<string, string> = {
+  search_posts: '检索面经帖子',
+  get_post_detail: '读取帖子正文',
+  get_stats: '查看素材库统计',
+  list_snippets: '检索简历表达片段',
+  diagnose_resume: '规则诊断简历',
+  list_resumes: '列出简历与版本',
+  compare_versions: '对比简历版本差异',
+  list_resume_styles: '查看简历风格档案',
+  build_resume: '按风格生成简历',
+  nowcoder_collect: '采集牛客公开面经',
+  import_files: '导入本地文件',
+  get_profile: '读取求职画像',
+  update_profile: '更新求职画像',
+  list_applications: '查看投递记录',
+  application_stats: '分析投递漏斗',
+  add_application: '新增投递记录',
+  advance_application: '推进投递阶段',
+  create_resume: '新建简历',
+  save_resume_version: '保存简历新版本',
+  rollback_resume: '回滚简历版本',
+}
+
+function toolLabel(name: string): string {
+  return TOOL_LABELS[name] || name || '工具'
+}
+
+const scenarioCards = [
+  {
+    tag: '简历诊断',
+    title: '诊断当前简历，找出最值得改的 3 处',
+    desc: '调用规则引擎 R01–R08 检查量化指标、技术锚点与表达力度',
+    prompt: '帮我诊断当前简历，指出最需要改的 3 个问题，并给出素材库里的参考写法',
+  },
+  {
+    tag: '风格改写',
+    title: '按目标岗位风格重排并生成新版',
+    desc: '支持后端结果前置 / AI 应用项目优先 / 一页纸紧凑 / ATS 保真',
+    prompt: '按 AI 应用岗风格生成一版简历，列出逐条改写对照和待补指标清单',
+  },
+  {
+    tag: '面经洞察',
+    title: '总结库内高频考点与常问技术栈',
+    desc: '基于已收录的真实面经统计分布，并附上对应原帖出处',
+    prompt: '库里面经里后端岗常问哪些技术栈？给出统计分布与典型原帖例子',
+  },
+  {
+    tag: '投递复盘',
+    title: '分析投递漏斗与各简历版本通过率',
+    desc: '定位初筛 / 笔试 / 面试流失瓶颈，给出可执行调整建议',
+    prompt: '帮我分析目前的投递漏斗卡在哪个环节、各版本简历初筛通过率如何，该怎么调整？',
+  },
 ]
+
+const quickChips = [
+  { label: '诊断我的简历', prompt: '帮我诊断当前简历，指出最需要改的 3 个问题' },
+  { label: '按后端风改写', prompt: '按 backend-impact 风格帮我生成一版简历，并列出待补指标' },
+  { label: '投递漏斗复盘', prompt: '分析我的投递漏斗和各版本通过率，告诉我下一步重点改什么' },
+  { label: '查看我的画像', prompt: '查看我当前的求职画像，看看库里最匹配的前 5 篇帖子是什么' },
+  { label: '查高频面经', prompt: '搜一下库里最近的高频面经，总结常问的技术点' },
+]
+
+const filteredSessions = computed(() => {
+  const kw = sessionQuery.value.trim().toLowerCase()
+  if (!kw) return sessions.value
+  return sessions.value.filter(s =>
+    (s.title || '').toLowerCase().includes(kw) || (s.last_message || '').toLowerCase().includes(kw),
+  )
+})
 
 const currentSession = computed(() => sessions.value.find(s => s.id === currentId.value) || null)
 
-async function scrollBottom() {
+const lastAssistantId = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const m = messages.value[i]
+    if (m.role === 'assistant' && m.status !== 'pending') return m.id
+  }
+  return null
+})
+
+const lastUserPrompt = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const m = messages.value[i]
+    if (m.role === 'user' && !m.content.startsWith('已确认执行「')) return m.content
+  }
+  return ''
+})
+
+const modelBadge = computed(() => {
+  if (!config.value) return '加载中…'
+  const label = config.value.providers[config.value.provider]?.label || config.value.provider
+  return `${label} · ${config.value.model || '未选模型'}`
+})
+
+function fmtShortTime(iso: string): string {
+  if (!iso) return ''
+  const s = iso.replace('T', ' ')
+  const today = new Date().toISOString().slice(0, 10)
+  if (s.startsWith(today)) return s.slice(11, 16)
+  return s.slice(5, 16)
+}
+
+function formatToolResult(raw: unknown): string {
+  if (typeof raw === 'string') {
+    const t = raw.trim()
+    if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
+      try {
+        return JSON.stringify(JSON.parse(t), null, 2)
+      } catch {
+        return raw
+      }
+    }
+    return raw
+  }
+  return JSON.stringify(raw, null, 2)
+}
+
+function autoResize() {
+  const el = textareaEl.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`
+}
+
+watch(input, () => { void nextTick(autoResize) })
+
+async function scrollBottom(force = false) {
   await nextTick()
-  if (chatBody.value) chatBody.value.scrollTop = chatBody.value.scrollHeight
+  const el = chatBody.value
+  if (!el) return
+  if (force) {
+    el.scrollTop = el.scrollHeight
+    return
+  }
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+  if (nearBottom) el.scrollTop = el.scrollHeight
 }
 
 async function loadConfig() {
@@ -62,18 +192,21 @@ async function loadSessions(selectFirst = false) {
 }
 
 async function openSession(id: string) {
+  if (busy.value) return
   currentId.value = id
+  editingId.value = ''
   try {
     const data = await api.getChatSession(id)
     messages.value = data.messages
     pending.value = data.messages.filter(m => m.status === 'pending' && m.pending).slice(-1)[0]?.pending || null
-    await scrollBottom()
+    await scrollBottom(true)
   } catch (e) {
     emit('toast', String(e), true)
   }
 }
 
 async function newSession() {
+  if (busy.value) return
   try {
     const s = await api.createChatSession()
     sessions.value.unshift(s)
@@ -81,13 +214,34 @@ async function newSession() {
     messages.value = []
     pending.value = null
     input.value = ''
-    await scrollBottom()
+    await scrollBottom(true)
+    await nextTick()
+    textareaEl.value?.focus()
+  } catch (e) {
+    emit('toast', String(e), true)
+  }
+}
+
+function startRename(s: ChatSession) {
+  editingId.value = s.id
+  editingTitle.value = s.title
+}
+
+async function commitRename(s: ChatSession) {
+  const title = editingTitle.value.trim()
+  editingId.value = ''
+  if (!title || title === s.title) return
+  try {
+    const updated = await api.renameChatSession(s.id, title)
+    const idx = sessions.value.findIndex(x => x.id === s.id)
+    if (idx >= 0) sessions.value[idx] = { ...sessions.value[idx], ...updated }
   } catch (e) {
     emit('toast', String(e), true)
   }
 }
 
 async function removeSession(id: string) {
+  if (busy.value && currentId.value === id) return
   try {
     await api.deleteChatSession(id)
     sessions.value = sessions.value.filter(s => s.id !== id)
@@ -117,11 +271,17 @@ function applyAssistantResult(result: ChatResult) {
     id: Date.now() + Math.random(), session_id: currentId.value, role: 'assistant',
     content: result.reply, content_html: result.content_html, tool_name: '', tool_args: null,
     tool_result: null, pending: result.pending, status: result.pending ? 'pending' : (result.error ? 'error' : ''),
-    created_at: '',
+    created_at: new Date().toISOString().slice(0, 19),
   })
   pending.value = result.pending
   void loadSessions()
-  void scrollBottom()
+  void scrollBottom(true)
+}
+
+function stopStream() {
+  if (!abortCtrl) return
+  abortCtrl.abort()
+  abortCtrl = null
 }
 
 async function send(text = '') {
@@ -135,20 +295,25 @@ async function send(text = '') {
   }
   busy.value = true
   input.value = ''
+  void nextTick(autoResize)
   streaming.value = true
   streamingText.value = ''
   streamPhase.value = '正在思考…'
-  messages.value.push({ id: Date.now(), session_id: currentId.value, role: 'user', content: message,
-    content_html: '', tool_name: '', tool_args: null, tool_result: null, pending: null, status: '', created_at: '' })
-  await scrollBottom()
+  messages.value.push({
+    id: Date.now(), session_id: currentId.value, role: 'user', content: message,
+    content_html: '', tool_name: '', tool_args: null, tool_result: null, pending: null,
+    status: '', created_at: new Date().toISOString().slice(0, 19),
+  })
+  await scrollBottom(true)
   const box: { result: ChatResult | null } = { result: null }
+  abortCtrl = new AbortController()
   try {
     await api.streamChat(currentId.value, message, (kind, data) => {
       if (kind === 'delta') {
         streamingText.value += String(data.text || '')
         streamPhase.value = ''
       } else if (kind === 'tool_start') {
-        streamPhase.value = `正在调用 ${String(data.name || '工具')}…`
+        streamPhase.value = `正在调用「${toolLabel(String(data.name || ''))}」…`
       } else if (kind === 'tool_end') {
         appendToolTrace(data)
         streamPhase.value = '正在整理回答…'
@@ -156,12 +321,22 @@ async function send(text = '') {
         box.result = (data.result as ChatResult) || null
       }
       void scrollBottom()
-    })
+    }, abortCtrl.signal)
     if (box.result) applyAssistantResult(box.result)
-  } catch (e) {
-    emit('toast', String(e), true)
-    applyAssistantResult({ reply: `请求失败：${e}`, content_html: '', pending: null, error: String(e) })
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      const partial = streamingText.value.trim()
+      applyAssistantResult({
+        reply: partial ? `${partial}\n\n（已手动停止生成）` : '已停止本次生成。',
+        content_html: '',
+        pending: null,
+      })
+    } else {
+      emit('toast', String(e), true)
+      applyAssistantResult({ reply: `请求失败：${e}`, content_html: '', pending: null, error: String(e) })
+    }
   } finally {
+    abortCtrl = null
     busy.value = false
     streaming.value = false
     streamingText.value = ''
@@ -175,15 +350,18 @@ async function confirm(approved: boolean) {
   streaming.value = true
   streamingText.value = ''
   const tool = pending.value?.tool || ''
-  streamPhase.value = approved ? `正在执行「${tool}」…` : '正在取消…'
+  streamPhase.value = approved ? `正在执行「${toolLabel(tool)}」…` : '正在取消…'
   pending.value = null
   if (approved) {
-    messages.value.push({ id: Date.now(), session_id: currentId.value, role: 'user',
-      content: `已确认执行「${tool}」`, content_html: '', tool_name: '', tool_args: null,
-      tool_result: null, pending: null, status: '', created_at: '' })
+    messages.value.push({
+      id: Date.now(), session_id: currentId.value, role: 'user',
+      content: `已确认执行「${toolLabel(tool)}」`, content_html: '', tool_name: '', tool_args: null,
+      tool_result: null, pending: null, status: '', created_at: new Date().toISOString().slice(0, 19),
+    })
   }
-  await scrollBottom()
+  await scrollBottom(true)
   const box: { result: ChatResult | null } = { result: null }
+  abortCtrl = new AbortController()
   try {
     await api.streamConfirm(currentId.value, approved, (kind, data) => {
       if (kind === 'tool_end') appendToolTrace(data)
@@ -194,17 +372,46 @@ async function confirm(approved: boolean) {
         box.result = (data.result as ChatResult) || null
       }
       void scrollBottom()
-    })
+    }, abortCtrl.signal)
     if (box.result) applyAssistantResult(box.result)
-  } catch (e) {
-    emit('toast', String(e), true)
-    applyAssistantResult({ reply: `请求失败：${e}`, content_html: '', pending: null, error: String(e) })
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      applyAssistantResult({ reply: streamingText.value.trim() || '已停止本次输出。', content_html: '', pending: null })
+    } else {
+      emit('toast', String(e), true)
+      applyAssistantResult({ reply: `请求失败：${e}`, content_html: '', pending: null, error: String(e) })
+    }
   } finally {
+    abortCtrl = null
     busy.value = false
     streaming.value = false
     streamingText.value = ''
     streamPhase.value = ''
   }
+}
+
+async function copyMessage(m: ChatMessage) {
+  const text = m.content || ''
+  if (!text) return
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+    else throw new Error('no clipboard')
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    ta.remove()
+  }
+  copiedId.value = m.id
+  emit('toast', '已复制回复内容')
+  window.setTimeout(() => { if (copiedId.value === m.id) copiedId.value = null }, 1800)
+}
+
+function regenerateLast() {
+  if (busy.value || !lastUserPrompt.value) return
+  void send(lastUserPrompt.value)
 }
 
 function onProviderChange() {
@@ -252,21 +459,29 @@ function onKeydown(e: KeyboardEvent) {
 onMounted(async () => {
   await Promise.all([loadConfig(), loadSessions(true)])
 })
+
+onBeforeUnmount(() => {
+  stopStream()
+})
 </script>
 
 <template>
   <div class="chat-page">
-    <div class="page-head">
-      <div>
+    <div class="chat-topbar">
+      <div class="chat-topbar-left">
         <h2>AI 对话助手</h2>
-        <p class="muted">基于系统内的面经、简历版本与投递记录回答问题；写操作一律先预览、经你确认后才执行。</p>
+        <span class="chat-cap-pill">20 项本地工具 · 写操作需确认</span>
       </div>
-      <button class="btn ghost" @click="showConfig = !showConfig">
-        <HubIcon name="stats" /> 模型配置
-      </button>
+      <div class="row">
+        <button class="model-pill" :class="{ ready: config?.ready }" @click="showConfig = !showConfig">
+          <span class="status-dot" :class="config?.ready ? 'ok' : 'warn'" />
+          <span>{{ modelBadge }}</span>
+          <span class="model-pill-action">{{ showConfig ? '收起' : '配置' }}</span>
+        </button>
+      </div>
     </div>
 
-    <div v-if="config && !config.ready" class="banner warn">
+    <div v-if="config && !config.ready && !showConfig" class="banner warn chat-warn">
       尚未配置模型 API Key，对话不可用。
       <button class="link-btn" @click="showConfig = true">立即配置</button>
     </div>
@@ -307,7 +522,7 @@ onMounted(async () => {
       </div>
       <div class="config-foot">
         <span class="muted">
-          当前：{{ config.providers[config.provider]?.label || config.provider }} · {{ config.model }}
+          当前：{{ modelBadge }}
           <template v-if="config.source === 'env'">（密钥来自环境变量）</template>
         </span>
         <div class="row">
@@ -324,29 +539,58 @@ onMounted(async () => {
     <div class="chat-layout">
       <aside class="chat-sidebar card">
         <div class="side-head">
-          <strong>会话</strong>
-          <button class="btn primary sm" @click="newSession"><HubIcon name="plus" /> 新建</button>
+          <strong>历史会话</strong>
+          <button class="btn primary sm" :disabled="busy" @click="newSession"><HubIcon name="plus" /> 新建</button>
+        </div>
+        <div class="session-search">
+          <HubIcon name="search" />
+          <input v-model="sessionQuery" type="search" placeholder="搜索会话…" />
         </div>
         <div class="session-list">
-          <div v-for="s in sessions" :key="s.id" class="session-item" :class="{ active: s.id === currentId }"
+          <div v-for="s in filteredSessions" :key="s.id" class="session-item" :class="{ active: s.id === currentId }"
                @click="openSession(s.id)">
-            <div class="session-title">{{ s.title }}</div>
-            <div class="session-meta">{{ s.last_message || s.updated_at }}</div>
-            <button class="session-del" title="删除会话" @click.stop="removeSession(s.id)">
-              <HubIcon name="close" />
-            </button>
+            <template v-if="editingId === s.id">
+              <input v-model="editingTitle" class="session-rename-input" autofocus
+                     @click.stop @keydown.enter.prevent="commitRename(s)"
+                     @keydown.esc="editingId = ''" @blur="commitRename(s)" />
+            </template>
+            <template v-else>
+              <div class="session-title" @dblclick.stop="startRename(s)">{{ s.title }}</div>
+              <div class="session-meta">
+                <span>{{ s.last_message || '空会话' }}</span>
+                <span class="session-time">{{ fmtShortTime(s.updated_at) }}</span>
+              </div>
+              <div class="session-actions">
+                <button class="session-act" title="重命名" @click.stop="startRename(s)">✎</button>
+                <button class="session-act danger" title="删除会话" @click.stop="removeSession(s.id)">
+                  <HubIcon name="close" />
+                </button>
+              </div>
+            </template>
           </div>
-          <p v-if="!sessions.length" class="muted tiny pad">暂无会话，点「新建」开始。</p>
+          <p v-if="!filteredSessions.length" class="muted tiny pad">
+            {{ sessionQuery ? '没有匹配的会话' : '暂无会话，点「新建」开始。' }}
+          </p>
         </div>
       </aside>
 
       <section class="chat-main card">
+        <div v-if="currentSession" class="chat-main-head">
+          <strong class="chat-main-title">{{ currentSession.title }}</strong>
+          <span class="muted tiny">{{ messages.filter(m => m.role !== 'tool').length }} 条对话</span>
+        </div>
+
         <div ref="chatBody" class="chat-body">
-          <div v-if="!messages.length" class="empty-chat">
-            <h3>问点什么？</h3>
-            <p class="muted">回答只依据库内真实数据，并标注规则编号或统计口径；不会编造经历或数字。</p>
-            <div class="examples">
-              <button v-for="ex in promptExamples" :key="ex" class="example-btn" @click="send(ex)">{{ ex }}</button>
+          <div v-if="!messages.length && !streaming" class="empty-chat">
+            <div class="empty-badge">Career Hub AI</div>
+            <h3>今天想先推进哪件事？</h3>
+            <p class="muted">所有回答均基于你本机库里的面经、简历版本与投递记录；任何写操作都会先给你看摘要、确认后才执行。</p>
+            <div class="scenario-grid">
+              <button v-for="c in scenarioCards" :key="c.title" class="scenario-card" @click="send(c.prompt)">
+                <span class="scenario-tag">{{ c.tag }}</span>
+                <strong>{{ c.title }}</strong>
+                <span class="scenario-desc">{{ c.desc }}</span>
+              </button>
             </div>
           </div>
 
@@ -355,32 +599,55 @@ onMounted(async () => {
               <div v-if="m.role === 'tool'" class="tool-trace">
                 <details>
                   <summary>
-                    <span class="tool-tag">{{ m.status === 'error' ? '工具报错' : '工具返回' }}</span>
-                    <code>{{ m.tool_name }}</code>
+                    <span class="tool-dot" :class="m.status === 'error' ? 'err' : (m.status === 'confirmed' ? 'info' : 'ok')" />
+                    <span class="tool-name-zh">{{ toolLabel(m.tool_name) }}</span>
+                    <code class="tool-code">{{ m.tool_name }}</code>
+                    <span class="tool-state">{{ m.status === 'error' ? '失败' : (m.status === 'confirmed' ? '已确认执行' : '已完成') }}</span>
                   </summary>
-                  <pre>{{ typeof m.tool_result === 'string' ? m.tool_result : JSON.stringify(m.tool_result, null, 2) }}</pre>
+                  <pre>{{ formatToolResult(m.tool_result) }}</pre>
                 </details>
               </div>
-              <div v-else-if="m.role === 'user'" class="bubble user">{{ m.content }}</div>
-              <div v-else class="bubble assistant">
-                <div class="markdown" v-html="m.content_html || m.content" />
-                <div v-if="m.status === 'pending' && m.pending" class="pending-card">
-                  <div class="pending-head">
-                    <strong>待确认操作</strong>
-                    <code>{{ m.pending.tool }}</code>
+
+              <div v-else-if="m.role === 'user'" class="msg-row user-row">
+                <div class="bubble user">{{ m.content }}</div>
+                <span class="avatar avatar-user" aria-hidden="true">我</span>
+              </div>
+
+              <div v-else class="msg-row assistant-row">
+                <span class="avatar avatar-ai" aria-hidden="true">AI</span>
+                <div class="bubble-wrap">
+                  <div class="bubble assistant">
+                    <div class="markdown" v-html="m.content_html || m.content" />
+                    <div v-if="m.status === 'pending' && m.pending" class="pending-card">
+                      <div class="pending-head">
+                        <strong>待确认操作</strong>
+                        <span class="pending-tool-zh">{{ toolLabel(m.pending.tool) }}</span>
+                        <code>{{ m.pending.tool }}</code>
+                      </div>
+                      <p v-if="m.pending.hint" class="muted tiny">{{ m.pending.hint }}</p>
+                      <table class="pending-table">
+                        <tbody>
+                          <tr v-for="[k, v] in previewEntries(m.pending.preview)" :key="k">
+                            <th>{{ k }}</th>
+                            <td>{{ v }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div class="row pending-actions">
+                        <button class="btn primary sm" :disabled="busy" @click="confirm(true)">确认执行</button>
+                        <button class="btn ghost sm" :disabled="busy" @click="confirm(false)">取消</button>
+                      </div>
+                    </div>
                   </div>
-                  <p v-if="m.pending.hint" class="muted tiny">{{ m.pending.hint }}</p>
-                  <table class="pending-table">
-                    <tbody>
-                      <tr v-for="[k, v] in previewEntries(m.pending.preview)" :key="k">
-                        <th>{{ k }}</th>
-                        <td>{{ v }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <div class="row pending-actions">
-                    <button class="btn primary sm" :disabled="busy" @click="confirm(true)">确认执行</button>
-                    <button class="btn ghost sm" :disabled="busy" @click="confirm(false)">取消</button>
+                  <div v-if="m.status !== 'pending' && m.content" class="msg-actions">
+                    <button class="msg-act-btn" @click="copyMessage(m)">
+                      {{ copiedId === m.id ? '✓ 已复制' : '复制' }}
+                    </button>
+                    <button v-if="m.id === lastAssistantId && lastUserPrompt && !busy" class="msg-act-btn"
+                            @click="regenerateLast">
+                      重新生成
+                    </button>
+                    <span v-if="m.created_at" class="msg-time">{{ fmtShortTime(m.created_at) }}</span>
                   </div>
                 </div>
               </div>
@@ -388,20 +655,34 @@ onMounted(async () => {
           </template>
 
           <div v-if="streaming" class="msg msg-assistant">
-            <div class="bubble assistant streaming-bubble">
-              <div v-if="streamingText" class="stream-text">{{ streamingText }}<span class="stream-cursor" /></div>
-              <div v-else class="muted tiny">{{ streamPhase || '正在处理…' }}</div>
+            <div class="msg-row assistant-row">
+              <span class="avatar avatar-ai pulse" aria-hidden="true">AI</span>
+              <div class="bubble assistant streaming-bubble">
+                <div v-if="streamPhase" class="stream-phase">
+                  <span class="phase-dot" />
+                  <span>{{ streamPhase }}</span>
+                </div>
+                <div v-if="streamingText" class="stream-text">{{ streamingText }}<span class="stream-cursor" /></div>
+              </div>
             </div>
           </div>
         </div>
 
-        <form class="composer" @submit.prevent="send()">
-          <textarea v-model="input" rows="2" :placeholder="busy ? '正在处理…' : '输入问题，Enter 发送，Shift+Enter 换行'"
-                    :disabled="busy" @keydown="onKeydown" />
-          <button class="btn primary send-btn" type="submit" :disabled="busy || !input.trim()">
-            {{ busy ? '处理中…' : '发送' }}
-          </button>
-        </form>
+        <div class="composer-wrap">
+          <div class="quick-chips">
+            <button v-for="chip in quickChips" :key="chip.label" class="quick-chip" :disabled="busy"
+                    @click="send(chip.prompt)">
+              {{ chip.label }}
+            </button>
+          </div>
+          <form class="composer" @submit.prevent="send()">
+            <textarea ref="textareaEl" v-model="input" rows="1"
+                      :placeholder="busy ? '助手正在回答，可随时点击右侧停止…' : '输入问题，Enter 发送，Shift+Enter 换行'"
+                      :disabled="busy" @keydown="onKeydown" />
+            <button v-if="streaming" class="btn stop-btn" type="button" @click="stopStream">停止</button>
+            <button v-else class="btn primary send-btn" type="submit" :disabled="busy || !input.trim()">发送</button>
+          </form>
+        </div>
       </section>
     </div>
   </div>

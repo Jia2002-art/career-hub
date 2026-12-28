@@ -932,6 +932,16 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     def delete_chat_session(session_id: str) -> dict[str, bool]:
         return {"deleted": chat_store.delete_session(session_id)}
 
+    @app.patch("/api/chat/sessions/{session_id}")
+    def rename_chat_session(session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            updated = chat_store.rename_session(session_id, str(payload.get("title") or ""))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not updated:
+            raise HTTPException(404, "会话不存在")
+        return updated
+
     def _sse_stream(run: Callable[[Any], dict[str, Any]]) -> StreamingResponse:
         """在后台线程跑 Agent，把一个一个事件实时转成 SSE 推给前端。"""
         q: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()

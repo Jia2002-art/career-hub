@@ -92,6 +92,21 @@ class ChatStore:
             conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
             return cur.rowcount > 0
 
+    def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
+        clean = (title or "").strip()[:48]
+        if not clean:
+            raise ValueError("会话标题不能为空")
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connection() as conn:
+            cur = conn.execute(
+                "UPDATE chat_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                (clean, now, session_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
+            return dict(row) if row else None
+
     def append_message(self, session_id: str, role: str, content: str = "", **extra: Any) -> dict[str, Any]:
         now = datetime.now().isoformat(timespec="seconds")
         record = {
