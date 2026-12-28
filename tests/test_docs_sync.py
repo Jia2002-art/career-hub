@@ -29,6 +29,7 @@ HEAD_BLOCK = [[{"c": {"k3": {"k3": {
     "fText": {"k30": "整体文案"},
     "fCode": {"k30": "内推码(区分大小写)"},
     "fType": {"k30": "招聘类型", "k9": {"k3": [{"k1": "o1", "k2": "秋招"}]}},
+    "fUpdate": {"k30": "更新时间"},
 }}}}]]
 
 DATA_BLOCK = [[{"c": {"k2": {"k1": {"r1": {"k1": {
@@ -37,6 +38,7 @@ DATA_BLOCK = [[{"c": {"k2": {"k1": {"r1": {"k1": {
     "fText": {"k1": [{"k1": "text", "k2": "#2027 届校招正式启动\nAI 应用开发"}]},
     "fCode": {"k1": [{"k1": "text", "k2": "CODE1"}]},
     "fType": {"k9": ["o1"]},
+    "fUpdate": {"k4": "1791988314811", "k30": 4},
 }}}}}}]]
 
 
@@ -50,12 +52,24 @@ class DocsDecodeTests(unittest.TestCase):
         rows = docs_sync.extract_rows(data, fields, options)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["整体文案"], "#2027 届校招正式启动\nAI 应用开发")
+        self.assertEqual(rows[0]["更新时间"], "2026-10-14 22:31:54")
         norm = docs_sync.normalize_docs_rows(rows)
         self.assertEqual(norm[0]["company"], "示例科技")
         self.assertEqual(norm[0]["url"], "https://example.com/campus/1")
         self.assertEqual(norm[0]["referral_code"], "CODE1")
         self.assertEqual(norm[0]["job_type"], "秋招")
         self.assertEqual(norm[0]["position"], "2027 届校招正式启动")
+        self.assertEqual(norm[0]["source_updated_at"], "2026-10-14 22:31:54")
+
+    def test_section_note_row_is_filtered(self) -> None:
+        head = docs_sync.decode_sheet_block(_resp(HEAD_BLOCK))
+        fields, options = docs_sync.extract_fields_and_options(head)
+        note_block = [[{"c": {"k2": {"k1": {"r9": {"k1": {
+            "fCompany": {"k1": [{"k1": "text", "k2": "必投的重点企业（HC更多）"}]},
+            "fText": {"k1": [{"k1": "text", "k2": "往下滑还有硬件类、文科类内推"}]},
+        }}}}}}]]
+        rows = docs_sync.extract_rows(docs_sync.decode_sheet_block(_resp(note_block)), fields, options)
+        self.assertEqual(docs_sync.normalize_docs_rows(rows), [])
 
     def test_bad_response_raises(self) -> None:
         with self.assertRaises(docs_sync.DocsSyncError):

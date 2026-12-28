@@ -41,6 +41,7 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "job_type": ("招聘类型", "类型", "实习/校招", "job_type", "type", "category"),
     "referral_code": ("内推码", "内推码/链接", "内推码(区分大小写)", "referral_code", "referral", "code", "内推"),
     "note": ("备注", "说明", "note", "remark", "description"),
+    "source_updated_at": ("更新时间", "更新日期", "更新于", "updated_at", "update_time", "updated"),
 }
 
 SCHEMA = """
@@ -73,6 +74,7 @@ CREATE TABLE IF NOT EXISTS job_items (
     job_type TEXT NOT NULL DEFAULT '',
     referral_code TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
+    source_updated_at TEXT NOT NULL DEFAULT '',
     discovered_at TEXT,
     registered_at TEXT,
     application_id TEXT,
@@ -133,6 +135,11 @@ class JobStore:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(job_items)").fetchall()}
             if "skip_reason" not in cols:
                 conn.execute("ALTER TABLE job_items ADD COLUMN skip_reason TEXT NOT NULL DEFAULT ''")
+            if "source_updated_at" not in cols:
+                conn.execute("ALTER TABLE job_items ADD COLUMN source_updated_at TEXT NOT NULL DEFAULT ''")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_updated ON job_items(source_updated_at DESC)"
+            )
 
     @contextmanager
     def _connection(self):
@@ -265,7 +272,14 @@ class JobStore:
                     continue
                 cn, pn, un = norm_company(company), norm_position(position), norm_url(row.get("url"))
                 fp = fingerprint(company, position, _s(row.get("url")))
+                src_upd = _s(row.get("source_updated_at"))
                 if fp in seen:
+                    # 重复项同步回填/刷新表内更新时间，便于已有库升级后按更新时间排序
+                    if src_upd:
+                        conn.execute(
+                            "UPDATE job_items SET source_updated_at = ? WHERE fingerprint = ? AND source_updated_at <> ?",
+                            (src_upd, fp, src_upd),
+                        )
                     stats["duplicate"] += 1
                     continue
                 seen.add(fp)
@@ -277,10 +291,11 @@ class JobStore:
                 conn.execute(
                     "INSERT INTO job_items (id, source_id, source_name, fingerprint, company, company_norm, "
                     "position, position_norm, url, url_norm, location, industry, job_type, referral_code, "
-                    "note, discovered_at, skip_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "note, source_updated_at, discovered_at, skip_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (uuid.uuid4().hex[:12], source_id, source_name, fp, company, cn, position, pn,
                      _s(row.get("url")), un, _s(row.get("location")), _s(row.get("industry")),
-                     _s(row.get("job_type")), _s(row.get("referral_code")), _s(row.get("note")), now, reason),
+                     _s(row.get("job_type")), _s(row.get("referral_code")), _s(row.get("note")),
+                     src_upd, now, reason),
                 )
                 if reason == "blocked":
                     stats["blocked"] += 1
@@ -362,6 +377,8 @@ class JobStore:
                                           d["industry"], d["job_type"], d["note"])).lower():
                 continue
             items.append(d)
+        # 按表内更新时间倒序；没有更新时间的信息源回退到导入时间；同时间保持原导入顺序
+        items.sort(key=lambda d: d.get("source_updated_at") or d.get("discovered_at") or "", reverse=True)
         total = len(items)
         return {
             "items": items[offset:offset + max(1, min(limit, 500))],

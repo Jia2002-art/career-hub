@@ -526,6 +526,7 @@ export interface JobItem {
   job_type: string
   referral_code: string
   note: string
+  source_updated_at: string
   discovered_at: string
   registered_at: string | null
   application_id: string | null

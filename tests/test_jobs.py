@@ -154,6 +154,24 @@ class JobStoreTests(unittest.TestCase):
             read_source("data/jobs/not_exist.csv")
         self.assertIn("字节跳动", read_source(str(self.csv_path)))
 
+    def test_source_updated_at_order_and_backfill(self) -> None:
+        rows = [
+            {"company": "A公司", "position": "后端", "url": "https://a.com/1", "source_updated_at": "2026-10-01 10:00:00"},
+            {"company": "B公司", "position": "前端", "url": "https://b.com/2", "source_updated_at": "2026-10-20 09:00:00"},
+            {"company": "C公司", "position": "算法", "url": "https://c.com/3", "source_updated_at": "2026-10-10 12:00:00"},
+        ]
+        self.jobs.ingest_rows(rows, source_id="s1", source_name="表", discovered_at="2026-12-01T00:00:00")
+        rec = self.jobs.recommendations()
+        self.assertEqual([x["company"] for x in rec["items"]], ["B公司", "C公司", "A公司"])
+        self.assertEqual(rec["items"][0]["source_updated_at"], "2026-10-20 09:00:00")
+        # 已有库升级后再次同步：重复项回填表内更新时间
+        self.jobs.ingest_rows([{**rows[2], "source_updated_at": "2026-10-25 08:00:00"}],
+                              source_id="s1", source_name="表", discovered_at="2026-12-02T00:00:00")
+        rec2 = self.jobs.recommendations()
+        self.assertEqual(rec2["total"], 3)
+        self.assertEqual(rec2["items"][0]["company"], "C公司")
+        self.assertEqual(rec2["items"][0]["source_updated_at"], "2026-10-25 08:00:00")
+
 
 class JobApiTests(unittest.TestCase):
     def setUp(self) -> None:

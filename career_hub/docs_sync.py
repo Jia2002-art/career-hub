@@ -17,6 +17,7 @@ import json
 import re
 import time
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from .jobs import ROOT, parse_rows
 DEFAULT_PROFILE_DIR = ROOT / "data" / "browser_profile"
 DEFAULT_HEAD_BLOCK = (0, 60)
 PAGE_CHUNK = 1769  # 与腾讯文档默认 chunkCellSize=15000 对应的单次行数
+CN_TZ = timezone(timedelta(hours=8))
 
 EDGE_CANDIDATES = (
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -97,6 +99,19 @@ def _cell_value(cell: Any, options: dict[str, str]) -> str:
         text = "".join(str(p.get("k2") or "") for p in parts if isinstance(p, dict))
         if text.strip():
             return text.strip()
+    # 日期型单元格（如「更新时间」）：时间戳在 k4（毫秒）
+    ts = cell.get("k4")
+    if ts not in (None, ""):
+        try:
+            num = float(ts)
+        except (TypeError, ValueError):
+            return str(ts)
+        if num > 1e11:
+            num /= 1000.0
+        try:
+            return datetime.fromtimestamp(num, CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        except (OverflowError, OSError, ValueError):
+            return str(ts)
     for link in (cell.get("k8") or []):
         if isinstance(link, dict) and (link.get("k3") or link.get("k2")):
             return str(link.get("k3") or link.get("k2"))
@@ -155,7 +170,9 @@ def normalize_docs_rows(rows: list[dict[str, str]],
         if field_map and "position" in field_map:
             enriched["岗位"] = enriched.get(field_map["position"], enriched["岗位"])
         normalized.append(enriched)
-    return parse_rows(json.dumps(normalized, ensure_ascii=False), "json", field_map)
+    parsed = parse_rows(json.dumps(normalized, ensure_ascii=False), "json", field_map)
+    # 过滤掉没有链接也没有内推码的分区提示行（如「必投的重点企业（HC更多）」）
+    return [r for r in parsed if r.get("url") or r.get("referral_code")]
 
 
 def _find_edge() -> str | None:

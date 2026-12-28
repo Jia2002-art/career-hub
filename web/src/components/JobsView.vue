@@ -211,7 +211,7 @@ onMounted(loadAll)
     <div class="page-head">
       <div>
         <h2>职位推荐</h2>
-        <p class="muted">自定义信息源拉取，按已投递记录与公司屏蔽自动去重，最新优先展示。</p>
+        <p class="muted">自定义信息源拉取，按已投递记录与公司屏蔽自动去重，按表内更新时间倒序展示。</p>
       </div>
       <div class="row">
         <button class="btn ghost" :disabled="busy" @click="fetchAll"><HubIcon name="download" /> 拉取全部</button>
@@ -323,7 +323,7 @@ onMounted(loadAll)
             <span v-if="job.industry" class="tag">{{ job.industry }}</span>
             <span v-if="job.job_type" class="tag">{{ job.job_type }}</span>
             <span v-if="job.referral_code" class="tag tag-ok">内推码：{{ job.referral_code }}</span>
-            <span class="muted tiny">{{ job.source_name }} · {{ fmtTime(job.discovered_at) }}</span>
+            <span class="muted tiny">{{ job.source_name }} · 更新于 {{ fmtTime(job.source_updated_at || job.discovered_at) }}</span>
           </div>
           <p v-if="job.note" class="muted tiny job-note">{{ job.note }}</p>
         </div>
