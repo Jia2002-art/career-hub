@@ -22,6 +22,8 @@ const compareTo = ref<number>(1)
 const diff = ref<VersionDiff | null>(null)
 const busy = ref(false)
 const uploading = ref(false)
+const exportingPdf = ref(false)
+const includePhoto = ref(true)
 const dragOver = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploadTarget = ref<'new' | 'version'>('new')
@@ -222,6 +224,28 @@ function closePdf() {
   pdfViewer.value = null
 }
 
+async function generatePdf(version: number) {
+  if (!selected.value || exportingPdf.value) return
+  exportingPdf.value = true
+  emit('toast', '正在使用 ZJU 模板编译 PDF，请稍候…')
+  try {
+    const res = await api.exportResumeVersionPdf(selected.value.id, version, {
+      attach: true,
+      include_photo: includePhoto.value,
+    })
+    await loadList(selected.value.id)
+    const fresh = versions.value.find(v => v.version === version)
+    emit('toast', `PDF 已生成：${res.file_name}（${res.pages} 页 · ${fmtSize(res.size)}），已绑定为 v${version} 原件`)
+    if (fresh) {
+      openPdf(fresh)
+    }
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    exportingPdf.value = false
+  }
+}
+
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && pdfViewer.value) closePdf()
 }
@@ -277,6 +301,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <button v-else class="btn sm" :disabled="uploading" @click="choosePdf('new')">
                 {{ uploading ? '识别中…' : '上传 PDF 创建' }}
               </button>
+              <button v-if="selected" class="btn sm" :disabled="exportingPdf"
+                      @click="generatePdf(selected.current_version)">
+                {{ exportingPdf ? '编译 PDF 中…' : '生成 PDF' }}
+              </button>
               <button v-if="selected" class="btn sm" @click="emit('diagnose', selected.id, selected.current_version)">去诊断</button>
               <button v-if="selected" class="btn sm danger" @click="removeResume">删除</button>
             </div>
@@ -309,7 +337,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <button class="btn primary" :disabled="busy || uploading || content.trim().length < 10" @click="createOrSave">
               {{ busy ? '保存中…' : selected ? '保存为新版本' : '创建简历 (v1)' }}
             </button>
-            <span class="muted">支持把简历 PDF 拖进本卡片或点上方上传（≤ 15 MB；扫描件自动 OCR，每页约 30 秒）</span>
+            <label class="muted" style="display:inline-flex;align-items:center;gap:5px;font-size:12px">
+              <input v-model="includePhoto" type="checkbox" /> 生成 PDF 时带证件照
+            </label>
+            <span class="muted">支持把简历 PDF 拖进本卡片或点上方上传（≤ 15 MB）</span>
           </div>
         </div>
 
@@ -330,6 +361,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             </div>
             <div class="row" style="gap:6px;align-items:center">
               <button v-if="v.has_file" class="btn sm" @click="openPdf(v)">查看原件</button>
+              <button class="btn sm" :disabled="exportingPdf" @click="generatePdf(v.version)">
+                {{ exportingPdf ? '编译中…' : (v.has_file ? '重出 PDF' : '生成 PDF') }}
+              </button>
               <button class="btn sm" @click="loadVersion(v)">载入编辑</button>
               <button v-if="v.version !== selected.current_version" class="btn sm" @click="runRollback(v.version)">回滚到此版</button>
             </div>

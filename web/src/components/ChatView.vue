@@ -37,6 +37,7 @@ const TOOL_LABELS: Record<string, string> = {
   compare_versions: '对比简历版本差异',
   list_resume_styles: '查看简历风格档案',
   build_resume: '按风格生成简历',
+  export_resume_pdf: '生成简历 PDF',
   nowcoder_collect: '采集牛客公开面经',
   import_files: '导入本地文件',
   get_profile: '读取求职画像',
@@ -471,7 +472,7 @@ onBeforeUnmount(() => {
     <div class="chat-topbar">
       <div class="chat-topbar-left">
         <h2>AI 对话助手</h2>
-        <span class="chat-cap-pill">21 项本地工具 · 支持直读/润色简历 · 写操作需确认</span>
+        <span class="chat-cap-pill">22 项本地工具 · 支持直读/润色/出 PDF · 写操作需确认</span>
       </div>
     </div>
 

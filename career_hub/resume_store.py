@@ -237,6 +237,29 @@ class ResumeStore:
             "ocr_used": bool(row["ocr_used"]),
         }
 
+    def attach_file(self, resume_id: str, version: int, pdf: dict[str, Any]) -> dict[str, Any] | None:
+        """为已有版本挂载/更新生成的 PDF 原件（便于站内预览、下载与一键填表自动上传）。"""
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM resume_versions WHERE resume_id = ? AND version = ?",
+                (resume_id, version),
+            ).fetchone()
+            if not row:
+                return None
+            cols = self._write_file(resume_id, version, pdf)
+            conn.execute(
+                "UPDATE resume_versions SET source = ?, file_name = ?, file_path = ?, "
+                "file_size = ?, file_pages = ?, file_sha256 = ?, ocr_used = ? "
+                "WHERE resume_id = ? AND version = ?",
+                (
+                    cols["source"], cols["file_name"], cols["file_path"],
+                    cols["file_size"], cols["file_pages"], cols["file_sha256"],
+                    cols["ocr_used"], resume_id, version,
+                ),
+            )
+            conn.execute("UPDATE resumes SET updated_at = ? WHERE id = ?", (_now(), resume_id))
+        return self.get_version(resume_id, version)
+
     def save_version(self, resume_id: str, content: str, note: str = "",
                      title: str | None = None, target_role: str | None = None,
                      pdf: dict[str, Any] | None = None) -> dict[str, Any] | None:

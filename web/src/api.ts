@@ -154,6 +154,29 @@ export const api = {
   },
   resumeVersionFileUrl: (id: string, version: number, download = false) =>
     `/api/resumes/${id}/versions/${version}/file${download ? '?download=1' : ''}`,
+  exportResumeVersionPdf: (id: string, version: number, body: { attach?: boolean; include_photo?: boolean } = {}) =>
+    request<{
+      resume_id: string; version: number; file_name: string; size: number; pages: number;
+      engine: string; attached: boolean; view_url: string; download_url: string;
+    }>(`/api/resumes/${encodeURIComponent(id)}/versions/${version}/export-pdf`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  exportDraftPdf: async (body: { content: string; title?: string; target_role?: string; include_photo?: boolean }) => {
+    const resp = await fetch('/api/resumes/export-pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!resp.ok) {
+      let msg = `导出 PDF 失败 (${resp.status})`
+      try {
+        const data = await resp.json()
+        msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail ?? data)
+      } catch { /* ignore */ }
+      throw new Error(msg)
+    }
+    return resp.blob()
+  },
 
   diagnose: (body: {
     content?: string | null

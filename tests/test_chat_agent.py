@@ -180,7 +180,7 @@ class ChatAgentTests(unittest.TestCase):
     def test_confirm_not_exposed_to_model(self) -> None:
         agent = ChatAgent(self.mcp, self.chat, client=FakeClient([]))
         names = {t["name"] for t in agent.llm_tools}
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 22)
         for tool in agent.llm_tools:
             self.assertNotIn("confirm", tool["inputSchema"]["properties"])
         from career_hub.llm_client import _to_openai_tools
@@ -280,7 +280,7 @@ class ChatApiTests(unittest.TestCase):
         saved = self.client.put("/api/chat/config", json={"provider": "deepseek", "api_key": "sk-abc12345xyz"}).json()
         self.assertTrue(saved["ready"])
         self.assertNotIn("sk-abc12345xyz", json.dumps(saved))
-        self.assertEqual(len(self.client.get("/api/chat/tools").json()["tools"]), 21)
+        self.assertEqual(len(self.client.get("/api/chat/tools").json()["tools"]), 22)
 
         s = self.client.post("/api/chat/sessions").json()
         self.assertIn(s["id"], [x["id"] for x in self.client.get("/api/chat/sessions").json()["items"]])

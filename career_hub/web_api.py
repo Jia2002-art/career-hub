@@ -42,6 +42,7 @@ from .pipeline import run_export, run_import, run_nowcoder, run_ocr, run_refresh
 from .profile import Profile, match_post, options_from_posts, suggest_from_favorites
 from .resume_builder import build_resume, list_styles
 from .resume_pdf import PdfError, PdfUnavailable, extract_pdf
+from .resume_pdf_export import PdfExportError, render_resume_pdf
 from .resume_store import ResumeStore
 from .richtext import ensure_images_in_markdown, markdown_to_html, strip_markdown
 from .scheduler import AutoUpdateScheduler, DEFAULT_SCHEDULER_PATH, TASKS
@@ -225,6 +226,18 @@ class AutofillProfileRequest(BaseModel):
     github: str = ""
     resume_id: str = ""
     custom_fields: dict[str, str] = Field(default_factory=dict)
+
+
+class ResumeExportPdfRequest(BaseModel):
+    content: str = Field(..., min_length=10)
+    title: str = ""
+    target_role: str = ""
+    include_photo: bool = True
+
+
+class ResumeVersionExportPdfRequest(BaseModel):
+    attach: bool = True
+    include_photo: bool = True
 
 
 class ScheduleUpdateRequest(BaseModel):
@@ -650,6 +663,76 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         return FileResponse(
             got["path"], media_type="application/pdf", filename=got["file_name"],
             content_disposition_type="attachment" if download else "inline",
+        )
+
+    @app.post("/api/resumes/{resume_id}/versions/{version}/export-pdf")
+    def export_resume_version_pdf(
+        resume_id: str,
+        version: int,
+        req: ResumeVersionExportPdfRequest | None = None,
+    ) -> dict[str, Any]:
+        req = req or ResumeVersionExportPdfRequest()
+        r = resumes.get_resume(resume_id)
+        if not r:
+            raise HTTPException(404, "简历不存在")
+        ver = next((v for v in r["versions"] if v["version"] == version), None)
+        if not ver:
+            raise HTTPException(404, f"版本 v{version} 不存在")
+        prof = load_autofill_profile(autofill_profile_path)
+        try:
+            rendered = render_resume_pdf(
+                ver["content"],
+                title=r["title"],
+                target_role=r.get("target_role", ""),
+                profile=prof,
+                include_photo=req.include_photo,
+            )
+        except PdfExportError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        safe_title = "".join(c for c in (r["title"] or "resume") if c not in '\\/:*?"<>|').strip() or "resume"
+        file_name = f"{safe_title}_v{version}.pdf"
+        if req.attach:
+            resumes.attach_file(resume_id, version, {
+                "data": rendered["pdf_bytes"],
+                "filename": file_name,
+                "size": rendered["size"],
+                "pages": rendered["pages"],
+                "ocr_used": False,
+            })
+        view_url = f"/api/resumes/{resume_id}/versions/{version}/file"
+        return {
+            "resume_id": resume_id,
+            "version": version,
+            "file_name": file_name,
+            "size": rendered["size"],
+            "pages": rendered["pages"],
+            "engine": rendered["engine"],
+            "attached": req.attach,
+            "view_url": view_url,
+            "download_url": f"{view_url}?download=1",
+        }
+
+    @app.post("/api/resumes/export-pdf")
+    def export_draft_pdf(req: ResumeExportPdfRequest) -> Response:
+        prof = load_autofill_profile(autofill_profile_path)
+        try:
+            rendered = render_resume_pdf(
+                req.content,
+                title=req.title,
+                target_role=req.target_role,
+                profile=prof,
+                include_photo=req.include_photo,
+            )
+        except PdfExportError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        return Response(
+            content=rendered["pdf_bytes"],
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="resume.pdf"',
+                "X-PDF-Engine": rendered["engine"],
+                "X-PDF-Pages": str(rendered["pages"]),
+            },
         )
 
     # --- 按风格生成简历（只读生成，不写库；保存版本走已有接口） ---

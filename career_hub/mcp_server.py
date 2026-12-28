@@ -154,6 +154,15 @@ class MCPServer:
                 }),
             },
             {
+                "name": "export_resume_pdf",
+                "description": "使用 ZJU XeLaTeX 简历模板将已保存的简历版本渲染为 PDF，并关联为该版本的 PDF 原件，返回页数、大小和下载链接。",
+                "inputSchema": _schema({
+                    "resume_id": {"type": "string", "description": "简历 id"},
+                    "version": {"type": "integer", "minimum": 1, "description": "版本号，可选，默认当前版本"},
+                    "include_photo": {"type": "boolean", "default": True, "description": "是否包含证件照"},
+                }, ["resume_id"]),
+            },
+            {
                 "name": "compare_versions",
                 "description": "对比同一份简历的两个版本，返回行级 diff。",
                 "inputSchema": _schema(
@@ -441,6 +450,48 @@ class MCPServer:
             if not content.strip():
                 return _fail("请提供 content 或 resume_id")
             return _ok(build_resume(content, a.get("style_id", "backend-impact"), role, self.store))
+
+        if name == "export_resume_pdf":
+            from .autofill import load_profile as load_autofill_profile
+            from .resume_pdf_export import PdfExportError, render_resume_pdf
+
+            r = self.resumes.get_resume(a["resume_id"])
+            if not r:
+                return _fail("简历不存在")
+            ver_no = a.get("version") or r["current_version"]
+            ver = next((v for v in r["versions"] if v["version"] == ver_no), None)
+            if not ver:
+                return _fail(f"版本 v{ver_no} 不存在")
+            try:
+                rendered = render_resume_pdf(
+                    ver["content"],
+                    title=r["title"],
+                    target_role=r.get("target_role", ""),
+                    profile=load_autofill_profile(),
+                    include_photo=bool(a.get("include_photo", True)),
+                )
+            except PdfExportError as exc:
+                return _fail(str(exc))
+            safe_title = "".join(c for c in (r["title"] or "resume") if c not in '\\/:*?"<>|').strip() or "resume"
+            file_name = f"{safe_title}_v{ver_no}.pdf"
+            self.resumes.attach_file(r["id"], ver_no, {
+                "data": rendered["pdf_bytes"],
+                "filename": file_name,
+                "size": rendered["size"],
+                "pages": rendered["pages"],
+                "ocr_used": False,
+            })
+            view_url = f"/api/resumes/{r['id']}/versions/{ver_no}/file"
+            return _ok({
+                "resume_id": r["id"],
+                "version": ver_no,
+                "file_name": file_name,
+                "size": rendered["size"],
+                "pages": rendered["pages"],
+                "engine": rendered["engine"],
+                "view_url": view_url,
+                "download_url": f"{view_url}?download=1",
+            })
 
         if name == "compare_versions":
             data = self.resumes.compare(a["resume_id"], int(a["v1"]), int(a["v2"]))

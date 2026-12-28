@@ -89,6 +89,8 @@ async function copyMd() {
   }
 }
 
+const exportingPdf = ref(false)
+
 function downloadMd() {
   if (!result.value) return
   const blob = new Blob([result.value.markdown], { type: 'text/markdown;charset=utf-8' })
@@ -98,6 +100,31 @@ function downloadMd() {
   a.download = `resume_${result.value.style.id}.md`
   a.click()
   URL.revokeObjectURL(url)
+}
+
+async function downloadPdf() {
+  if (!result.value || exportingPdf.value) return
+  exportingPdf.value = true
+  emit('toast', '正在使用 ZJU 模板生成 PDF，请稍候…')
+  try {
+    const blob = await api.exportDraftPdf({
+      content: result.value.markdown,
+      title: `简历_${result.value.style.id}`,
+      target_role: targetRole.value,
+      include_photo: true,
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `resume_${result.value.style.id}.pdf`
+    a.click()
+    URL.revokeObjectURL(url)
+    emit('toast', 'PDF 简历已导出')
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    exportingPdf.value = false
+  }
 }
 
 async function saveAsVersion() {
@@ -226,6 +253,9 @@ onMounted(async () => {
         <div class="row" style="gap:8px">
           <button class="btn" @click="copyMd">复制</button>
           <button class="btn" @click="downloadMd">下载 .md</button>
+          <button class="btn" :disabled="exportingPdf" @click="downloadPdf">
+            {{ exportingPdf ? '生成 PDF 中…' : '导出 PDF' }}
+          </button>
           <button class="btn primary" :disabled="saving" @click="saveAsVersion">
             {{ saving ? '保存中…' : mode === 'resume' ? '保存为新版本' : '另存为新简历' }}
           </button>
