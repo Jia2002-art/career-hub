@@ -14,7 +14,13 @@ import {
 } from './navigation';
 import { ProfileSections } from './ProfileSections.tsx';
 import { shouldReloadProfile } from '../shared/profileStorageChange';
-import { openCareerHubTab, pushCurrentTabToCareerHub, syncFromCareerHub } from '../shared/careerHubBridge';
+import {
+  learnFieldsToCareerHub,
+  openCareerHubTab,
+  pushCurrentTabToCareerHub,
+  syncFromCareerHub,
+  type HarvestedFormField,
+} from '../shared/careerHubBridge';
 
 type DocumentPictureInPictureApi = {
   window: Window | null;
@@ -41,6 +47,8 @@ export default function App() {
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string>('');
+  const [harvested, setHarvested] = useState<Array<HarvestedFormField & { id: string; checked: boolean; isNew: boolean }> | null>(null);
+  const [harvestOverwrite, setHarvestOverwrite] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -212,6 +220,81 @@ export default function App() {
     }
   };
 
+  const collectExistingValues = (p: UserProfile | null): Set<string> => {
+    const vals = new Set<string>();
+    const add = (v: unknown) => {
+      if (typeof v === 'string' && v.trim()) vals.add(v.trim().toLowerCase());
+    };
+    if (!p) return vals;
+    Object.values(p.personal || {}).forEach(add);
+    (p.education || []).forEach(e => Object.values(e || {}).forEach(add));
+    (p.experience || []).forEach(e => Object.values(e || {}).forEach(add));
+    (p.projects || []).forEach(e => Object.values(e || {}).forEach(add));
+    (p.awards || []).forEach(e => Object.values(e || {}).forEach(add));
+    (p.skills || []).forEach(add);
+    (p.customInformation || []).forEach(c => add(c?.content));
+    return vals;
+  };
+
+  const handleHarvestForm = async () => {
+    if (actionBusy) return;
+    setActionBusy('harvest');
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab<{ fields?: HarvestedFormField[] }>(tab.id!, {
+        type: 'HARVEST_FILLED_FIELDS',
+      });
+      if (!res.success) {
+        showToast(`读取表单失败：${res.error || '未知错误'}`);
+        return;
+      }
+      const raw = res.data?.fields || [];
+      if (raw.length === 0) {
+        showToast('当前页面没有已填写的表单字段可回存');
+        return;
+      }
+      const existing = collectExistingValues(profile);
+      const items = raw.map((f, idx) => {
+        const isNew = !existing.has(f.value.trim().toLowerCase());
+        return { ...f, id: `${idx}-${f.label}`, checked: isNew, isNew };
+      });
+      setHarvested(items);
+      const newCount = items.filter(i => i.isNew).length;
+      showToast(`读取到 ${items.length} 项已填字段（其中 ${newCount} 项为新内容），请勾选后保存`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '读取表单字段失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handleSaveHarvested = async () => {
+    if (!harvested || actionBusy) return;
+    const selected = harvested.filter(i => i.checked);
+    if (selected.length === 0) {
+      showToast('请至少勾选 1 个要回存的字段');
+      return;
+    }
+    setActionBusy('save-harvest');
+    try {
+      const res = await learnFieldsToCareerHub(
+        selected.map(({ label, value, section }) => ({ label, value, section })),
+        harvestOverwrite
+      );
+      await loadInitialData();
+      setHarvested(null);
+      showToast(
+        res.totalSaved > 0
+          ? `✓ 已回存 ${res.totalSaved} 项字段到 Career Hub 并同步`
+          : '所选字段在 Career Hub 中已有值（可勾选「覆盖已有值」后重试）'
+      );
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '回存失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
   const handleManualSync = async () => {
     if (actionBusy) return;
     setActionBusy('sync');
@@ -343,6 +426,9 @@ export default function App() {
             <button className="settings-button" onClick={() => openCareerHubTab('autofill')}>
               编辑资料
             </button>
+            <button className="settings-button" onClick={() => openCareerHubTab('apps')}>
+              投递
+            </button>
           </div>
         </div>
         <p className="panel-subtitle">{subtitleText}</p>
@@ -387,18 +473,83 @@ export default function App() {
             className="settings-button"
             style={{ padding: '6px 4px', fontSize: 11.5 }}
             disabled={!!actionBusy}
-            onClick={() => void handlePushApplication()}
+            onClick={() => void handleHarvestForm()}
           >
-            {actionBusy === 'push' ? '登记中...' : '⬆ 登记投递'}
+            {actionBusy === 'harvest' ? '读取中...' : '📝 回存新字段'}
           </button>
           <button
             className="settings-button"
             style={{ padding: '6px 4px', fontSize: 11.5 }}
-            onClick={() => openCareerHubTab('apps')}
+            disabled={!!actionBusy}
+            onClick={() => void handlePushApplication()}
           >
-            投递追踪 ↗
+            {actionBusy === 'push' ? '登记中...' : '⬆ 登记投递'}
           </button>
         </div>
+
+        {harvested && (
+          <div style={{
+            marginTop: 10, padding: 10, borderRadius: 8,
+            border: '1px solid #d0d7de', background: '#f6f8fa', fontSize: 12,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong>从当前表单回存到 Career Hub</strong>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#57606a' }}>
+                <input
+                  type="checkbox"
+                  checked={harvestOverwrite}
+                  onChange={e => setHarvestOverwrite(e.target.checked)}
+                />
+                覆盖已有值
+              </label>
+            </div>
+            <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {Array.from(new Set(harvested.map(i => i.section))).map(sec => (
+                <div key={sec}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 3 }}>{sec}</div>
+                  {harvested.filter(i => i.section === sec).map(item => (
+                    <label
+                      key={item.id}
+                      style={{
+                        display: 'flex', alignItems: 'flex-start', gap: 6, padding: '4px 6px',
+                        borderRadius: 6, background: '#fff', border: '1px solid #e5e7eb', marginBottom: 4, cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={item.checked}
+                        style={{ marginTop: 2 }}
+                        onChange={e => setHarvested(prev => prev ? prev.map(x => x.id === item.id ? { ...x, checked: e.target.checked } : x) : prev)}
+                      />
+                      <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>
+                        <span style={{ color: '#6b7280' }}>{item.label}</span>
+                        {item.isNew && <span style={{ marginLeft: 4, color: '#2563eb', fontSize: 10 }}>新</span>}
+                        <div style={{ color: '#111827', fontWeight: 500 }}>{item.value}</div>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              <button
+                className="primary-action"
+                style={{ flex: 1, padding: '6px 8px', fontSize: 12 }}
+                disabled={!!actionBusy}
+                onClick={() => void handleSaveHarvested()}
+              >
+                {actionBusy === 'save-harvest' ? '保存中...' : `保存所选 (${harvested.filter(i => i.checked).length})`}
+              </button>
+              <button
+                className="settings-button"
+                style={{ padding: '6px 10px', fontSize: 12 }}
+                onClick={() => setHarvested(null)}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {!profile ? (

@@ -77,6 +77,42 @@ export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
   };
 }
 
+export interface HarvestedFormField {
+  label: string;
+  value: string;
+  section: string;
+}
+
+/**
+ * 将用户在网页表单里手动补填的字段回存到本机 Career Hub（标准字段优先，其余存入自定义字段），
+ * 保存后立即重新同步回扩展侧边栏。
+ */
+export async function learnFieldsToCareerHub(
+  fields: Array<{ label: string; value: string; section?: string }>,
+  overwrite = false
+): Promise<{ totalSaved: number; addedStandard: string[]; addedCustom: string[] }> {
+  const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/learn-profile`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields, overwrite }),
+  });
+  if (!resp.ok) {
+    let detail = `回存失败 (${resp.status})`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) detail = String(data.detail);
+    } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  const data = await resp.json();
+  await syncFromCareerHub();
+  return {
+    totalSaved: Number(data.total_saved || 0),
+    addedStandard: Array.isArray(data.added_standard) ? data.added_standard : [],
+    addedCustom: Array.isArray(data.added_custom) ? data.added_custom : [],
+  };
+}
+
 /**
  * 将当前浏览的招聘页一键登记到本机 Career Hub 的「投递追踪」（自动去重并关联当前简历版本）。
  */

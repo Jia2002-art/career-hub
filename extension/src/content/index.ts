@@ -372,14 +372,49 @@ function collectPageScanFields(): ScannedPageField[] {
 }
 
 function getControlValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): string {
+  if (element instanceof HTMLSelectElement) {
+    const opt = element.selectedOptions?.[0];
+    return ((opt?.textContent || element.value || '')).trim();
+  }
   const container = element.closest<HTMLElement>(
-    '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name]',
+    '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], ' +
+    '.el-select, .ant-select, .arco-select, .t-select, .n-select'
   );
-  return (
-    container?.querySelector('.ud__select__selector__selectItem')?.textContent ||
-    element.value ||
-    ''
+  const selectText = (
+    container?.querySelector(
+      '.ud__select__selector__selectItem, .ant-select-selection-item, ' +
+      '.arco-select-view-value, .t-select__single, .n-base-selection-input__content'
+    )?.textContent || ''
   ).trim();
+  const raw = (element.value || selectText || '').trim();
+  if (/^(请选择|请输入|select|please\s)/i.test(raw)) return '';
+  return raw;
+}
+
+function harvestFilledFields(): Array<{ label: string; value: string; section: string }> {
+  const elements = querySelectorAllDeep<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="search"]), textarea, select, [role="combobox"]'
+  );
+  const seen = new Set<string>();
+  const out: Array<{ label: string; value: string; section: string }> = [];
+
+  for (const el of elements) {
+    if (!isElementVisible(el) || el.disabled) continue;
+    const value = getControlValue(el);
+    if (!value || value.length > 300) continue;
+
+    const ids = FieldMatcher.extractIdentifiers(el);
+    const label = (ids.labelText || el.getAttribute('aria-label') || '').trim();
+    if (!label || /^(请输入|请选择|搜索|验证码)/.test(label)) continue;
+
+    const section = getPageSectionName(toPageScanSection(getElementSection(el)));
+    const dedupKey = `${section}|${label}|${value}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+
+    out.push({ label: label.slice(0, 50), value, section });
+  }
+  return out;
 }
 
 function isDateRangeControl(name: string, label: string): boolean {
@@ -678,6 +713,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }).catch((error) => {
       sendResponse({ success: false, error: error instanceof Error ? error.message : '填充表单失败' });
     });
+    return true;
+  }
+
+  if (message.type === 'HARVEST_FILLED_FIELDS') {
+    try {
+      const fields = harvestFilledFields();
+      sendResponse({ success: true, data: { fields } });
+    } catch (error) {
+      sendResponse({
+        success: false,
+        error: error instanceof Error ? error.message : '读取表单字段失败',
+      });
+    }
     return true;
   }
 
