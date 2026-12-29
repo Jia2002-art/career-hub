@@ -116,6 +116,24 @@ class ExtensionApiTests(unittest.TestCase):
                 self.assertEqual(reg.status_code, 201)
                 self.assertEqual(reg.json()["application"]["company"], "某科技公司")
 
+                # 创建简历后，profile-bundle 返回分章节的简历卡片供浮窗点填
+                r = client.post("/api/resumes", json={
+                    "title": "秋招主简历",
+                    "target_role": "AI应用开发",
+                    "content": "# 李四\n## 教育背景\n浙江大学 软件工程 硕士\n## 实习经历\n### 某科技公司\n- 负责 LangGraph 多智能体审核系统，耗时降至 19s。",
+                })
+                self.assertEqual(r.status_code, 201)
+                bundle = client.get("/api/extension/profile-bundle")
+                self.assertEqual(bundle.status_code, 200)
+                bdata = bundle.json()
+                self.assertEqual(bdata["resume_title"], "秋招主简历")
+                self.assertGreaterEqual(len(bdata["basic_items"]), 4)
+                sec_titles = [s["title"] for s in bdata["resume_sections"]]
+                self.assertIn("教育背景", sec_titles)
+                self.assertIn("实习经历", sec_titles)
+                # 尚未上传/生成 PDF 时返回 404
+                self.assertEqual(client.get("/api/extension/resume-pdf").status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

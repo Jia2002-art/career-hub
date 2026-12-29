@@ -17,15 +17,74 @@ from .autofill import choose_option, guess_field, option_match_score, resolve_va
 from .llm_client import LLMClient, LLMError
 from .llm_config import DEFAULT_CONFIG_PATH, load_config
 
-LLM_MAP_PROMPT = """你是网申表单字段映射助手。下面给出用户的个人资料（JSON）和网页上尚未匹配的表单字段列表。
-请为每个能明确对应到用户资料的字段，返回应该填写的值。
+LLM_MAP_PROMPT = """你是网申表单字段映射助手。下面给出用户的个人资料（user_profile）、用户的真实简历原文摘录（resume_excerpt，如有），以及网页上尚未匹配的表单字段列表（fields）。
+请为每个能明确对应到用户资料或简历原文的字段，返回应该填写的值。
 
 严格规则：
-1. 只能基于 user_profile 里已有的真实信息映射或做合理的格式转换（例如日期格式 YYYY-MM / YYYY-MM-DD、学历/性别对应选项）；
-2. 如果某个字段在 user_profile 里没有对应信息（例如家庭成员、期望薪资、开放问答题等），不要编造，直接忽略该 idx；
+1. 只能基于 user_profile 或 resume_excerpt 里已有的真实信息映射、提炼或做格式转换（如日期 YYYY-MM / YYYY-MM-DD、学历/性别对应选项、实习/项目描述摘要）；
+2. 严禁编造任何简历与资料中不存在的经历、公司、数字、成绩、家庭成员或期望薪资；对应不到就直接忽略该 idx；
 3. 如果字段提供了 options 列表，返回的值必须从 options 里挑选最匹配的一项原文；
-4. 只返回一个 JSON 对象：{"mappings": [{"idx": 0, "value": "...", "reason": "简短原因"}]}，不要输出多余解释。
+4. 若提供了 section_hint（用户框选区域的标题上下文），请优先按该区域语义匹配对应段落；
+5. 只返回一个 JSON 对象：{"mappings": [{"idx": 0, "value": "...", "reason": "简短原因"}]}，不要输出多余解释。
 """
+
+
+def extract_resume_sections(content: str) -> list[dict[str, Any]]:
+    """把简历 Markdown/纯文本按章节拆成适合浮窗逐项点填的卡片结构。"""
+    if not (content or "").strip():
+        return []
+    headings = (
+        "教育背景", "教育经历", "实习经历", "实习经验", "工作经历", "项目经历", "项目经验",
+        "专业技能", "技术栈", "技能清单", "学术成果", "科研成果", "获奖经历", "荣誉奖项", "自我评价", "其他",
+    )
+    sections: list[dict[str, Any]] = []
+    cur_title = "个人概览"
+    cur_lines: list[str] = []
+
+    def flush() -> None:
+        text = "\n".join(l for l in cur_lines if l.strip()).strip()
+        if not text:
+            return
+        # 把较长章节按空行或 ### 子标题拆成多条，便于在浮窗里单条点填
+        chunks: list[dict[str, str]] = []
+        buf: list[str] = []
+        sub_label = cur_title
+        for line in cur_lines:
+            s = line.strip()
+            if not s:
+                if buf:
+                    chunks.append({"label": sub_label, "text": "\n".join(buf)})
+                    buf = []
+                continue
+            if s.startswith("### "):
+                if buf:
+                    chunks.append({"label": sub_label, "text": "\n".join(buf)})
+                    buf = []
+                sub_label = s[4:].strip()[:28]
+                buf.append(s[4:].strip())
+            else:
+                buf.append(s)
+        if buf:
+            chunks.append({"label": sub_label, "text": "\n".join(buf)})
+        sections.append({"title": cur_title, "items": chunks[:6]})
+
+    for raw in content.replace("\r\n", "\n").splitlines():
+        s = raw.strip()
+        hm = re.match(r"^#{1,2}\s+(.+?)\s*$", s)
+        if hm:
+            flush()
+            cur_title = hm.group(1).strip()[:20]
+            cur_lines = []
+            continue
+        clean_h = s.rstrip(":：")
+        if 2 <= len(clean_h) <= 12 and any(clean_h == k for k in headings):
+            flush()
+            cur_title = clean_h
+            cur_lines = []
+            continue
+        cur_lines.append(raw)
+    flush()
+    return sections[:8]
 
 
 def _parse_llm_json(text: str) -> dict[str, Any]:
@@ -59,6 +118,8 @@ def plan_field_values(
     *,
     job: dict[str, Any] | None = None,
     use_llm: bool = True,
+    resume_text: str = "",
+    section_hint: str = "",
     llm_config_path: Path = DEFAULT_CONFIG_PATH,
     llm_client: Any = None,
 ) -> dict[str, Any]:
@@ -184,10 +245,12 @@ def plan_field_values(
         if client is not None:
             llm_used = True
             unmatched_by_idx = {u["idx"]: u for u in unmatched}
-            user_msg = json.dumps(
-                {"user_profile": compact, "fields": unmatched},
-                ensure_ascii=False,
-            )
+            llm_payload: dict[str, Any] = {"user_profile": compact, "fields": unmatched}
+            if (resume_text or "").strip():
+                llm_payload["resume_excerpt"] = resume_text.strip()[:3500]
+            if (section_hint or "").strip():
+                llm_payload["section_hint"] = section_hint.strip()[:300]
+            user_msg = json.dumps(llm_payload, ensure_ascii=False)
             try:
                 resp = client.chat(
                     [

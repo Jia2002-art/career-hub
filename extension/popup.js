@@ -1,6 +1,9 @@
 const statusDot = document.getElementById('statusDot')
 const useLlmEl = document.getElementById('useLlm')
 const fillBtn = document.getElementById('fillBtn')
+const boxBtn = document.getElementById('boxBtn')
+const drawerBtn = document.getElementById('drawerBtn')
+const pdfBtn = document.getElementById('pdfBtn')
 const fillResult = document.getElementById('fillResult')
 const resumeTip = document.getElementById('resumeTip')
 const companyEl = document.getElementById('company')
@@ -15,7 +18,6 @@ async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
   currentTab = tab || null
   if (tab?.title) {
-    // 尝试从网页标题预填公司/岗位
     const parts = tab.title.split(/[-_|｜·]/).map(s => s.trim()).filter(Boolean)
     if (parts.length >= 2) {
       positionEl.value = parts[0].slice(0, 30)
@@ -28,6 +30,8 @@ async function init() {
     statusDot.textContent = '未连接'
     statusDot.className = 'pill err'
     fillBtn.disabled = true
+    boxBtn.disabled = true
+    pdfBtn.disabled = true
     regBtn.disabled = true
     resumeTip.textContent = '请先启动本机 Career Hub（python run.py tray）'
     return
@@ -42,7 +46,7 @@ async function init() {
   if (!st.autofill_ready) {
     resumeTip.textContent = '提示：请先点下方「填表资料」填写姓名/手机号/邮箱。'
   } else if (st.resume_name) {
-    resumeTip.textContent = `当前默认简历：${st.resume_name}（附件需手动点页面上传）`
+    resumeTip.textContent = `当前默认简历 PDF：${st.resume_name}`
   }
 }
 
@@ -55,6 +59,7 @@ fillBtn.addEventListener('click', async () => {
     const res = await chrome.tabs.sendMessage(currentTab.id, {
       type: 'ch:run-fill',
       useLlm: useLlmEl.checked,
+      includePdf: true,
     })
     fillResult.classList.remove('hidden')
     if (!res?.ok) {
@@ -72,7 +77,53 @@ fillBtn.addEventListener('click', async () => {
     fillResult.textContent = '无法注入当前页面，请刷新该招聘页后再试（系统设置页不支持）。'
   } finally {
     fillBtn.disabled = false
-    fillBtn.textContent = '⚡ 一键智能填表（Alt+Q）'
+    fillBtn.textContent = '⚡ 一键智能填表 + 传 PDF（Alt+Q）'
+  }
+})
+
+boxBtn.addEventListener('click', async () => {
+  if (!currentTab?.id) return
+  try {
+    await chrome.tabs.sendMessage(currentTab.id, { type: 'ch:box-select' })
+    window.close()
+  } catch {
+    fillResult.className = 'result err'
+    fillResult.classList.remove('hidden')
+    fillResult.textContent = '请先刷新当前招聘页后再使用框选补填。'
+  }
+})
+
+drawerBtn.addEventListener('click', async () => {
+  if (!currentTab?.id) return
+  try {
+    await chrome.tabs.sendMessage(currentTab.id, { type: 'ch:toggle-drawer' })
+    window.close()
+  } catch {
+    fillResult.className = 'result err'
+    fillResult.classList.remove('hidden')
+    fillResult.textContent = '请先刷新当前招聘页后再打开信息浮窗。'
+  }
+})
+
+pdfBtn.addEventListener('click', async () => {
+  if (!currentTab?.id) return
+  pdfBtn.disabled = true
+  try {
+    const res = await chrome.tabs.sendMessage(currentTab.id, { type: 'ch:upload-pdf' })
+    fillResult.classList.remove('hidden')
+    if (res?.ok) {
+      fillResult.classList.remove('err')
+      fillResult.textContent = `✓ 已自动上传简历 PDF：${res.filename}`
+    } else {
+      fillResult.classList.add('err')
+      fillResult.textContent = res?.error || '未找到文件上传控件'
+    }
+  } catch {
+    fillResult.className = 'result err'
+    fillResult.classList.remove('hidden')
+    fillResult.textContent = '请先刷新当前招聘页后再试。'
+  } finally {
+    pdfBtn.disabled = false
   }
 })
 
@@ -88,18 +139,11 @@ regBtn.addEventListener('click', async () => {
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'ch:register',
-      payload: {
-        company,
-        position,
-        url: currentTab?.url || '',
-        channel: channelEl.value,
-      },
+      payload: { company, position, url: currentTab?.url || '', channel: channelEl.value },
     })
-    if (!res?.ok) {
-      regMsg.textContent = `登记失败：${res?.error || '未知错误'}`
-    } else {
-      regMsg.textContent = '✓ 已登记到 Career Hub 投递追踪（并已自动关联当前简历版本）'
-    }
+    regMsg.textContent = res?.ok
+      ? '✓ 已登记到 Career Hub 投递追踪（并已自动关联当前简历版本）'
+      : `登记失败：${res?.error || '未知错误'}`
   } finally {
     regBtn.disabled = false
   }

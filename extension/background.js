@@ -30,43 +30,34 @@ async function apiFetch(path, options = {}) {
   return data
 }
 
+const ROUTES = {
+  'ch:status': () => apiFetch('/api/extension/status'),
+  'ch:bundle': () => apiFetch('/api/extension/profile-bundle'),
+  'ch:resume-pdf': () => apiFetch('/api/extension/resume-pdf'),
+  'ch:plan-fill': (msg) => apiFetch('/api/extension/plan-fill', {
+    method: 'POST',
+    body: JSON.stringify(msg.payload || {}),
+  }),
+  'ch:register': (msg) => apiFetch('/api/extension/register', {
+    method: 'POST',
+    body: JSON.stringify(msg.payload || {}),
+  }),
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (!msg || !msg.type) return false
-
-  if (msg.type === 'ch:status') {
-    apiFetch('/api/extension/status')
-      .then(data => sendResponse({ ok: true, data }))
-      .catch(err => sendResponse({ ok: false, error: String(err.message || err) }))
-    return true
-  }
-
-  if (msg.type === 'ch:plan-fill') {
-    apiFetch('/api/extension/plan-fill', {
-      method: 'POST',
-      body: JSON.stringify(msg.payload || {}),
-    })
-      .then(data => sendResponse({ ok: true, data }))
-      .catch(err => sendResponse({ ok: false, error: String(err.message || err) }))
-    return true
-  }
-
-  if (msg.type === 'ch:register') {
-    apiFetch('/api/extension/register', {
-      method: 'POST',
-      body: JSON.stringify(msg.payload || {}),
-    })
-      .then(data => sendResponse({ ok: true, data }))
-      .catch(err => sendResponse({ ok: false, error: String(err.message || err) }))
-    return true
-  }
-
-  return false
+  if (!msg || !msg.type || !ROUTES[msg.type]) return false
+  ROUTES[msg.type](msg)
+    .then(data => sendResponse({ ok: true, data }))
+    .catch(err => sendResponse({ ok: false, error: String(err.message || err) }))
+  return true
 })
 
-// 浏览器级快捷键 Alt+Q：直接触发当前激活标签页的智能填表
 chrome.commands.onCommand.addListener(async (command) => {
-  if (command !== 'trigger-autofill') return
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
   if (!tab?.id) return
-  chrome.tabs.sendMessage(tab.id, { type: 'ch:run-fill', useLlm: true }).catch(() => {})
+  if (command === 'trigger-autofill') {
+    chrome.tabs.sendMessage(tab.id, { type: 'ch:run-fill', useLlm: true, includePdf: true }).catch(() => {})
+  } else if (command === 'toggle-drawer') {
+    chrome.tabs.sendMessage(tab.id, { type: 'ch:toggle-drawer' }).catch(() => {})
+  }
 })

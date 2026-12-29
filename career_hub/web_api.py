@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import queue
 import threading
@@ -34,7 +35,7 @@ from .autofill import (
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
-from .extension_fill import plan_field_values
+from .extension_fill import extract_resume_sections, plan_field_values
 from .jobs import DEFAULT_JOBS_DB, JobStore, _now
 from .llm_config import DEFAULT_CONFIG_PATH, clear_api_key, load_config, save_config
 from .mcp_server import MCPServer
@@ -246,6 +247,7 @@ class ExtensionPlanRequest(BaseModel):
     title: str = ""
     controls: list[dict[str, Any]] = Field(default_factory=list)
     use_llm: bool = True
+    section_hint: str = ""
 
 
 class ExtensionRegisterRequest(BaseModel):
@@ -1309,6 +1311,63 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             "has_resume_pdf": bool(resume_path),
         }
 
+    def _active_resume_content(prof: dict[str, Any]) -> tuple[str, str, int | None]:
+        rid = (prof or {}).get("resume_id") or ""
+        if not rid:
+            all_r = resumes.list_resumes()
+            rid = all_r[0]["id"] if all_r else ""
+        if not rid:
+            return "", "", None
+        r = resumes.get_resume(rid)
+        if not r:
+            return "", "", None
+        cur_v = int(r["current_version"])
+        ver = next((v for v in (r.get("versions") or []) if int(v["version"]) == cur_v), None)
+        return (ver.get("content") or "") if ver else "", r.get("title") or "", cur_v
+
+    @app.get("/api/extension/profile-bundle")
+    def extension_profile_bundle() -> dict[str, Any]:
+        """供页内悬浮抽屉展示：个人基础资料 + 当前简历各章节（支持一键点填/复制）。"""
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        llm_cfg = load_config(app.state.llm_config_path)
+        resume_path, resume_name = _resume_file_for_autofill(prof)
+        content, r_title, r_ver = _active_resume_content(prof)
+        basic_items: list[dict[str, str]] = []
+        for f in PROFILE_FIELDS:
+            val = str(prof.get(f["key"]) or "").strip()
+            if val:
+                basic_items.append({"key": f["key"], "label": f["label"], "value": val, "group": f["group"]})
+        for ck, cv in (prof.get("custom_fields") or {}).items():
+            if str(cv or "").strip():
+                basic_items.append({"key": f"custom:{ck}", "label": str(ck), "value": str(cv), "group": "自定义"})
+        return {
+            "ok": True,
+            "autofill_ready": profile_ready(prof),
+            "llm_ready": llm_cfg.is_ready,
+            "llm_model": llm_cfg.model if llm_cfg.is_ready else "",
+            "resume_title": r_title,
+            "resume_version": r_ver,
+            "resume_name": resume_name,
+            "has_resume_pdf": bool(resume_path),
+            "basic_items": basic_items,
+            "resume_sections": extract_resume_sections(content),
+        }
+
+    @app.get("/api/extension/resume-pdf")
+    def extension_resume_pdf() -> dict[str, Any]:
+        """返回当前默认简历 PDF 的 base64，供浏览器扩展通过 DataTransfer 注入 input[type=file]。"""
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        resume_path, resume_name = _resume_file_for_autofill(prof)
+        if not resume_path or not Path(resume_path).is_file():
+            raise HTTPException(404, "暂无可用简历 PDF，请先在 Career Hub「简历版本」上传或生成 PDF")
+        raw = Path(resume_path).read_bytes()
+        return {
+            "filename": resume_name or Path(resume_path).name,
+            "mime": "application/pdf",
+            "size": len(raw),
+            "base64": base64.b64encode(raw).decode("ascii"),
+        }
+
     @app.post("/api/extension/plan-fill")
     def extension_plan_fill(req: ExtensionPlanRequest) -> dict[str, Any]:
         prof = load_autofill_profile(app.state.autofill_profile_path)
@@ -1322,11 +1381,14 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                 if ju and (ju == clean_u or clean_u.startswith(ju)):
                     matched_job = it
                     break
+        resume_text, _, _ = _active_resume_content(prof)
         result = plan_field_values(
             req.controls,
             prof,
             job=matched_job,
             use_llm=req.use_llm,
+            resume_text=resume_text,
+            section_hint=req.section_hint,
             llm_config_path=app.state.llm_config_path,
         )
         _, resume_name = _resume_file_for_autofill(prof)

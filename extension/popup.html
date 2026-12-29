@@ -16,10 +16,15 @@
       <div class="row">
         <label class="chk">
           <input id="useLlm" type="checkbox" checked />
-          <span>启用 AI 语义补全（适配北森/Moka 奇葩字段）</span>
+          <span>启用 AI 语义补全（含简历经历映射）</span>
         </label>
       </div>
-      <button id="fillBtn" class="btn primary full">⚡ 一键智能填表（Alt+Q）</button>
+      <button id="fillBtn" class="btn primary full">⚡ 一键智能填表 + 传 PDF（Alt+Q）</button>
+      <div class="row gap">
+        <button id="boxBtn" class="btn full">🎯 AI 框选补填</button>
+        <button id="drawerBtn" class="btn full">📋 信息浮窗 (Alt+W)</button>
+      </div>
+      <button id="pdfBtn" class="btn full">📎 单独上传最新简历 PDF</button>
       <div id="fillResult" class="result hidden"></div>
       <p id="resumeTip" class="hint"></p>
     </section>
