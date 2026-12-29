@@ -31,6 +31,17 @@ from .autofill import choose_option, guess_field, option_match_score
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE_DIR = ROOT / "data" / "apply_profile"
+AUTOFILL_LOG_PATH = ROOT / "data" / "autofill.log"
+
+
+def _af_log(msg: str) -> None:
+    try:
+        AUTOFILL_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with AUTOFILL_LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(f"[{stamp}] {msg}\n")
+    except OSError:
+        pass
 
 EDGE_CANDIDATES = (
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -531,8 +542,8 @@ _PANEL_JS = r"""
       if (!busy) return;
       finish(() => openCard(body => body.appendChild(mk('p', {
         margin: '0', fontSize: '12px', color: '#b91c1c', wordBreak: 'break-word',
-      }, '填表超时（超过 2 分钟）。请确认已进入职位信息填写页后重试。'))));
-    }, 120000);
+      }, '填表超时（超过 60 秒）。已填字段仍保留在页面上，可直接核对或再点一次补填。'))));
+    }, 60000);
     let p;
     try {
       p = window.__chAutofill();
@@ -816,9 +827,28 @@ def _fill_custom_select(frame: Any, ctrl: dict[str, Any], value: str) -> None:
     def pick() -> tuple[Any, int, int, str]:
         opts = frame.locator(_OPTION_SELECTOR)
         try:
-            # 一次 IPC 批量读取所有可见选项文本，避免 60 次串行 inner_text 卡顿
-            raw_texts = opts.evaluate_all(
-                "els => els.slice(0, 60).map(e => (e.innerText || e.textContent || '').trim())"
+            # 用带超时的 JS 批量读取所有可见选项文本，绝不无限挂起
+            raw_texts = frame.locator("html").evaluate(
+                """() => {
+                  const sels = [
+                    '.ant-select-item-option', '.el-select-dropdown__item',
+                    '.arco-select-option', '.ivu-select-item',
+                    '[role="option"]', '.ant-cascader-menu-item'
+                  ];
+                  const nodes = [];
+                  for (const s of sels) {
+                    for (const el of document.querySelectorAll(s)) {
+                      const st = window.getComputedStyle(el);
+                      const r = el.getBoundingClientRect();
+                      if (st.display !== 'none' && st.visibility !== 'hidden' && r.width > 1 && r.height > 1) {
+                        nodes.push((el.innerText || el.textContent || '').trim());
+                        if (nodes.length >= 60) return nodes;
+                      }
+                    }
+                  }
+                  return nodes;
+                }""",
+                timeout=1200,
             )
             texts = [str(t or "").strip() for t in (raw_texts or [])]
         except Exception:
@@ -877,7 +907,8 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
     整体有 max_seconds 上限；帧扫描与控件操作都有超时，避免页面里加载不出来的
     第三方 iframe / 慢组件把填表永远卡住。
     """
-    deadline = time.monotonic() + max(1.0, float(max_seconds))
+    t_start = time.monotonic()
+    deadline = t_start + max(1.0, float(max_seconds))
     custom_keys = tuple(k[7:] for k in values if k.startswith("custom:"))
     report: dict[str, Any] = {
         "url": "", "title": "", "entries": [], "manual": [],
@@ -885,21 +916,27 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
     }
     try:
         report["url"] = page.url
-        report["title"] = page.title()
     except Exception:
         pass
+    _af_log(f"start url={report['url'][:120]} max_s={max_seconds}")
 
     # 先滚到底再回顶，触发懒加载表单区块（用 locator.evaluate 带上超时，page.evaluate 没有超时参数）
     try:
         page.locator("html").evaluate(
-            "() => window.scrollTo(0, document.documentElement.scrollHeight)", timeout=2000)
-        page.wait_for_timeout(350)
-        page.locator("html").evaluate("() => window.scrollTo(0, 0)", timeout=2000)
+            "() => window.scrollTo(0, document.documentElement.scrollHeight)", timeout=1500)
+        page.wait_for_timeout(250)
+        page.locator("html").evaluate("() => window.scrollTo(0, 0)", timeout=1500)
     except Exception:
         pass
 
     collected: list[tuple[Any, list[dict[str, Any]]]] = []
-    for frame in list(page.frames):
+    scan_deadline = time.monotonic() + 6.0
+    frames = list(page.frames)
+    # 主帧优先扫描，整体帧扫描不超过 6 秒，避免大量隐藏第三方 iframe 拖慢启动
+    frames.sort(key=lambda fr: 0 if fr == page.main_frame else 1)
+    for frame in frames:
+        if time.monotonic() > scan_deadline:
+            break
         try:
             if frame.is_detached():
                 continue
@@ -919,6 +956,7 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
             collected.append((frame, controls))
 
     report["controls"] = sum(len(controls) for _, controls in collected)
+    _af_log(f"+{time.monotonic()-t_start:.1f}s scanned {len(collected)}/{len(frames)} frames, controls={report['controls']}")
 
     # 选出「简历附件」目标：标签含 简历/resume/cv 优先，否则第一个文件控件
     file_target: tuple[Any, int] | None = None
@@ -1033,6 +1071,7 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
                 continue
 
             loc = frame.locator(f'[data-ch-af="{c["idx"]}"]')
+            t_ctrl = time.monotonic()
             try:
                 if kind == "select":
                     _fill_select(loc, c, value)
@@ -1041,12 +1080,14 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
                 else:
                     _fill_text_control(loc, c, value)
                 report["entries"].append(_entry(key, label, value, "filled"))
+                _af_log(f"+{time.monotonic()-t_start:.1f}s filled {kind}:{key} ({label[:20]}) in {time.monotonic()-t_ctrl:.2f}s")
             except Exception as exc:  # noqa: BLE001
                 msg = str(exc).strip().splitlines()[0][:160] if str(exc) else "填写失败"
                 report["entries"].append(_entry(key, label, value, "failed", msg))
+                _af_log(f"+{time.monotonic()-t_start:.1f}s failed {kind}:{key} ({label[:20]}) in {time.monotonic()-t_ctrl:.2f}s: {msg}")
 
     # 最后再上传简历附件（避免顶部「上传简历自动解析」重绘表单打断其他字段）
-    if deferred_resume is not None and not resume_used:
+    if deferred_resume is not None and not resume_used and time.monotonic() <= deadline:
         r_frame, r_ctrl, r_label = deferred_resume
         loc = r_frame.locator(f'[data-ch-af="{r_ctrl["idx"]}"]')
         try:
@@ -1054,16 +1095,20 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
             resume_used = True
             report["resume_file"] = Path(resume_file).name
             report["entries"].append(_entry("resume", r_label, Path(resume_file).name, "filled"))
+            _af_log(f"+{time.monotonic()-t_start:.1f}s uploaded resume {Path(resume_file).name}")
         except Exception as exc:  # noqa: BLE001
             report["entries"].append(_entry("resume", r_label, Path(resume_file).name,
                                             "failed", f"上传失败：{exc}"))
+            _af_log(f"+{time.monotonic()-t_start:.1f}s resume upload failed: {exc}")
 
     # 清理页面上的临时标记（locator.evaluate 带超时，避免卡在异常帧上）
     for frame, _ in collected:
         try:
+            if frame.is_detached():
+                continue
             frame.locator("html").evaluate(
                 "() => document.querySelectorAll('[data-ch-af]').forEach(el => el.removeAttribute('data-ch-af'))",
-                timeout=1500)
+                timeout=800)
         except Exception:
             pass
 
@@ -1072,6 +1117,7 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
     report["manual"] = manual
     if not resume_used and resume_file:
         report["resume_file"] = ""
+    _af_log(f"+{time.monotonic()-t_start:.1f}s done filled={report['filled']} failed={report['failed']} manual={len(manual)}")
     return report
 
 
@@ -1231,7 +1277,7 @@ class ApplyBrowser:
 
     def _ensure_panel(self, page: Any) -> None:
         """兜底注入浮窗脚本（防止初始页、多跳新标签页或 SPA 水合后浮窗丢失）。"""
-        if page is None:
+        if page is None or self._filling:
             return
         try:
             if page.is_closed():
@@ -1239,7 +1285,7 @@ class ApplyBrowser:
             url = page.url or ""
             if not url.startswith(("http://", "https://")):
                 return
-            page.evaluate(_PANEL_JS)
+            page.locator("html").evaluate(f"() => {{ {_PANEL_JS} }}", timeout=1200)
         except Exception:
             pass
 
