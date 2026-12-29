@@ -590,6 +590,16 @@ export class FormFiller {
       if (selected) return;
     }
 
+    // ElementUI / AntD / Arco / TDesign / NaiveUI / 北森等自定义只读下拉框
+    if (
+      element instanceof HTMLInputElement &&
+      element.readOnly &&
+      element.closest('.el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"]')
+    ) {
+      const selected = await this.fillGenericDropdownField(element, value);
+      if (selected) return;
+    }
+
     // 根据元素类型进行不同的填充
     if (element.tagName === 'SELECT') {
       this.fillSelectField(element as HTMLSelectElement, value);
@@ -599,6 +609,54 @@ export class FormFiller {
 
     // 等待一小段时间，确保事件处理完成
     await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  private async fillGenericDropdownField(element: HTMLInputElement, value: string): Promise<boolean> {
+    const trigger = element.closest<HTMLElement>(
+      '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
+    ) || element;
+
+    trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
+    await this.wait(80);
+    trigger.click();
+    element.click();
+    await this.wait(280);
+
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '.el-select-dropdown__item, .ant-select-item-option, .arco-select-option, ' +
+        '.t-select-option, .n-base-select-option, [role="option"], [class*="select-dropdown"] li'
+      )
+    ).filter(opt => {
+      const style = window.getComputedStyle(opt);
+      const rect = opt.getBoundingClientRect();
+      return (
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        !opt.classList.contains('is-disabled') &&
+        opt.getAttribute('aria-disabled') !== 'true'
+      );
+    });
+
+    const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+    const targetNorm = norm(value);
+    const target =
+      candidates.find(opt => norm(opt.textContent || '') === targetNorm) ||
+      candidates.find(opt => {
+        const t = norm(opt.textContent || '');
+        return Boolean(t && targetNorm && (t.includes(targetNorm) || targetNorm.includes(t)));
+      });
+
+    if (!target) {
+      document.body.click();
+      return false;
+    }
+
+    target.click();
+    await this.wait(120);
+    return true;
   }
 
   private async fillCustomSelectField(element: HTMLInputElement, value: string): Promise<boolean> {

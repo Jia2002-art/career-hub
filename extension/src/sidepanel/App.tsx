@@ -94,11 +94,55 @@ export default function App() {
     return tab;
   };
 
+  const resolveBestFormFrameId = async (tabId: number): Promise<number> => {
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: () => {
+          const countInRoot = (root: Document | ShadowRoot): number => {
+            let count = 0;
+            const els = root.querySelectorAll(
+              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"]'
+            );
+            for (const el of Array.from(els)) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) count += 1;
+            }
+            const all = root.querySelectorAll('*');
+            for (const node of Array.from(all)) {
+              if ((node as HTMLElement).shadowRoot) {
+                count += countInRoot((node as HTMLElement).shadowRoot!);
+              }
+            }
+            return count;
+          };
+          return countInRoot(document);
+        },
+      });
+      let bestFrameId = 0;
+      let bestCount = -1;
+      for (const item of results) {
+        const count = typeof item.result === 'number' ? item.result : 0;
+        if (count > bestCount) {
+          bestCount = count;
+          bestFrameId = item.frameId;
+        }
+      }
+      return bestFrameId;
+    } catch {
+      return 0;
+    }
+  };
+
   const sendMessageToActiveTab = async <T,>(tabId: number, message: Message): Promise<MessageResponse<T>> => {
-    let response = await MessageService.sendMessageToTab<T>(tabId, message);
+    const frameId = await resolveBestFormFrameId(tabId);
+    let response = await MessageService.sendMessageToTab<T>(tabId, message, frameId);
     if (!response.success && /Receiving end does not exist|Could not establish connection/i.test(response.error || '')) {
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-      response = await MessageService.sendMessageToTab<T>(tabId, message);
+      await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [frameId] },
+        files: ['content.js'],
+      });
+      response = await MessageService.sendMessageToTab<T>(tabId, message, frameId);
     }
     return response;
   };
@@ -124,8 +168,13 @@ export default function App() {
     setActionBusy('fill');
     try {
       const tab = await getActiveTab();
-      const res = await sendMessageToActiveTab(tab.id!, { type: 'FILL_FORM' });
-      showToast(res.success ? '✓ 快速填充完成，请核对后自行提交' : `填充失败：${res.error || '未知错误'}`);
+      const res = await sendMessageToActiveTab<{ filledCount?: number }>(tab.id!, { type: 'FILL_FORM' });
+      const n = res.data?.filledCount;
+      showToast(
+        res.success
+          ? `✓ 快速填充完成${typeof n === 'number' ? `（匹配 ${n} 个字段）` : ''}，请核对后自行提交`
+          : `填充失败：${res.error || '未知错误'}`
+      );
     } catch (e) {
       showToast(e instanceof Error ? e.message : '快速填充失败');
     } finally {

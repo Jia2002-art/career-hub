@@ -1,9 +1,10 @@
-import { FormDetector } from './formDetector';
+import { FormDetector, isElementVisible, isSelectableReadOnly, querySelectorAllDeep } from './formDetector';
 import { FormFiller, type FillSection } from './formFiller';
 import { OpenQuestionDetector } from './openQuestionDetector';
 import { groupPageScanFields, type PageScanField, type PageScanSection } from './pageScan';
 import { extractApplicationPageMetadata } from './applicationRecordMetadata.ts';
 import { createVisualRegionFillController } from './visualRegionFill.ts';
+import { FieldMatcher } from '../utils/fieldMatcher';
 import type {
   DetectedField,
   FocusedFieldWriteResult,
@@ -227,8 +228,7 @@ async function fillSection(section: FillSection) {
     const fieldsToFill = filterFieldsBySection(detectedFields, section);
 
     if (fieldsToFill.length === 0) {
-      alert('未检测到可填充的表单字段');
-      return;
+      throw new Error('未检测到可填充的表单字段');
     }
 
     // 填充表单
@@ -252,10 +252,10 @@ async function fillSection(section: FillSection) {
 
     // 显示成功消息
     showSuccessMessage();
-
+    return fieldsToFill.length;
   } catch (error) {
     console.error('Fill form error:', error);
-    alert('填充表单时出错，请查看控制台了解详情');
+    throw error;
   }
 }
 
@@ -266,16 +266,37 @@ function filterFieldsBySection(fields: DetectedField[], section: FillSection): D
 }
 
 function getElementSection(element: Element): FillSection | null {
-  const module = element.closest<HTMLElement>('[class*=applyFormModuleWrapper]');
-  const text = (module?.textContent || '').replace(/\s+/g, ' ');
+  const matchText = (raw: string): FillSection | null => {
+    const text = raw.replace(/\s+/g, ' ');
+    if (/教育经历|教育背景|学历信息/.test(text)) return 'education';
+    if (/实习经历|工作经历|实习\/工作/.test(text)) return 'experience';
+    if (/项目经历|项目经验/.test(text)) return 'projects';
+    if (/奖项|荣誉|获奖/.test(text)) return 'awards';
+    if (/基本信息|个人信息/.test(text)) return 'personal';
+    return null;
+  };
 
-  if (text.includes('基本信息')) return 'personal';
-  if (text.includes('教育经历')) return 'education';
-  if (text.includes('实习经历')) return 'experience';
-  if (text.includes('项目经历')) return 'projects';
-  if (/奖项|荣誉|获奖/.test(text)) return 'awards';
+  const module = element.closest<HTMLElement>(
+    '[class*=applyFormModuleWrapper], [data-form-module], [data-section], section, fieldset'
+  );
+  if (module) {
+    const found = matchText(module.textContent || '');
+    if (found) return found;
+  }
 
-  return null;
+  // 通用表单：向上寻找带标题（h1-h4 / title / header）的容器或页面当前主标题
+  let cur: HTMLElement | null = element.parentElement;
+  for (let depth = 0; cur && depth < 10; depth += 1) {
+    const heading = cur.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [class*="title"], :scope > [class*="header"]');
+    if (heading?.textContent) {
+      const found = matchText(heading.textContent);
+      if (found) return found;
+    }
+    cur = cur.parentElement;
+  }
+
+  const pageHeading = document.querySelector('h1, h2, .active[class*="step"], [class*="title"]');
+  return pageHeading?.textContent ? matchText(pageHeading.textContent) : null;
 }
 
 function startAIRegionSelection() {
@@ -287,13 +308,11 @@ type ScannedPageField = PageScanField & {
 };
 
 function collectPageScanFields(): ScannedPageField[] {
-  const elements = Array.from(
-    document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-      'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"]',
-    ),
+  const elements = querySelectorAllDeep<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"]',
   ).filter(element => {
-    if (element.offsetParent === null || element.disabled) return false;
-    if ('readOnly' in element && element.readOnly && element.getAttribute('role') !== 'combobox') {
+    if (!isElementVisible(element) || element.disabled) return false;
+    if ('readOnly' in element && element.readOnly && !isSelectableReadOnly(element)) {
       return false;
     }
     return !getControlValue(element);
@@ -302,20 +321,21 @@ function collectPageScanFields(): ScannedPageField[] {
 
   return elements.map((element, index) => {
     const container = element.closest<HTMLElement>(
-      '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name]',
+      '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], ' +
+      '.el-form-item, .ant-form-item, .arco-form-item, .t-form__item, .n-form-item, ' +
+      '.form-item, [class*="form-item"], [class*="formItem"], [class*="field-item"], [class*="fieldItem"]',
     );
+    const ids = FieldMatcher.extractIdentifiers(element);
     const name = (
       element.getAttribute('data-form-field-name') ||
       container?.getAttribute('data-form-field-name') ||
       element.getAttribute('data-form-field-id') ||
       container?.getAttribute('data-form-field-id') ||
-      (element as HTMLInputElement).name ||
+      ids.name ||
       ''
     ).trim();
     const label = (
-      element.getAttribute('data-form-field-i18n-name') ||
-      container?.getAttribute('data-form-field-i18n-name') ||
-      container?.querySelector('label')?.textContent ||
+      ids.labelText ||
       element.getAttribute('aria-label') ||
       element.getAttribute('placeholder') ||
       ''
@@ -344,7 +364,7 @@ function collectPageScanFields(): ScannedPageField[] {
       label,
       type: isDateRange
         ? (datePosition === 1 ? 'date-end' : 'date-start')
-        : (element.getAttribute('role') === 'combobox' ? 'combobox' : element.tagName.toLowerCase()),
+        : (isSelectableReadOnly(element) ? 'combobox' : element.tagName.toLowerCase()),
       options: getKnownOptions(label, name),
       context,
     };
@@ -653,10 +673,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'FILL_FORM') {
-    handleFillButtonClick().then(() => {
-      sendResponse({ success: true });
+    fillSection('all').then((filledCount) => {
+      sendResponse({ success: true, data: { filledCount } });
     }).catch((error) => {
-      sendResponse({ success: false, error: error.message });
+      sendResponse({ success: false, error: error instanceof Error ? error.message : '填充表单失败' });
     });
     return true;
   }

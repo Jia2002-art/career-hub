@@ -15,13 +15,16 @@ export class MessageService {
     }
   }
 
-  // 发送消息到指定 tab
+  // 发送消息到指定 tab（可选指定 frameId，支持 iframe 表单）
   static async sendMessageToTab<T = any>(
     tabId: number,
-    message: Message
+    message: Message,
+    frameId?: number
   ): Promise<MessageResponse<T>> {
     try {
-      const response = await chrome.tabs.sendMessage(tabId, message);
+      const response = frameId !== undefined
+        ? await chrome.tabs.sendMessage(tabId, message, { frameId })
+        : await chrome.tabs.sendMessage(tabId, message);
       return response as MessageResponse<T>;
     } catch (error) {
       console.error('Failed to send message to tab:', error);

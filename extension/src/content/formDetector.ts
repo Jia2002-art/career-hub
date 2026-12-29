@@ -7,22 +7,62 @@ export interface UnmatchedField {
   identifiers: ReturnType<typeof FieldMatcher.extractIdentifiers>;
 }
 
+export function querySelectorAllDeep<T extends Element>(
+  selector: string,
+  root: Document | ShadowRoot = document
+): T[] {
+  const results: T[] = Array.from(root.querySelectorAll<T>(selector));
+  const all = root.querySelectorAll('*');
+  for (const node of Array.from(all)) {
+    const shadow = (node as HTMLElement).shadowRoot;
+    if (shadow) {
+      results.push(...querySelectorAllDeep<T>(selector, shadow));
+    }
+  }
+  return results;
+}
+
+export function isElementVisible(element: HTMLElement): boolean {
+  const style = window.getComputedStyle(element);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    return false;
+  }
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+export function isSelectableReadOnly(element: HTMLElement): boolean {
+  if (element.getAttribute('role') === 'combobox' || element.hasAttribute('aria-haspopup')) {
+    return true;
+  }
+  const placeholder = (element.getAttribute('placeholder') || '').trim();
+  if (/请选择|选择|select/i.test(placeholder)) {
+    return true;
+  }
+  return Boolean(
+    element.closest(
+      '.ud__select, .el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
+      '.el-cascader, .el-date-editor, .ant-picker, [class*="select"], [class*="picker"], [class*="cascader"]'
+    )
+  );
+}
+
 export class FormDetector {
   private observer: MutationObserver | null = null;
   private detectedFields: DetectedField[] = [];
   private unmatchedFields: UnmatchedField[] = [];
 
-  // 检测页面中的所有表单字段
+  // 检测页面中的所有表单字段（支持 Shadow DOM 与 ElementUI/AntD 自定义下拉框）
   detectFields(): DetectedField[] {
     this.detectedFields = [];
     this.unmatchedFields = [];
 
     // 查找所有输入元素
-    const inputs = document.querySelectorAll<HTMLInputElement>(
-      'input:not([type="hidden"]):not([type="submit"]):not([type="button"])'
+    const inputs = querySelectorAllDeep<HTMLInputElement>(
+      'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])'
     );
-    const textareas = document.querySelectorAll<HTMLTextAreaElement>('textarea');
-    const selects = document.querySelectorAll<HTMLSelectElement>('select');
+    const textareas = querySelectorAllDeep<HTMLTextAreaElement>('textarea');
+    const selects = querySelectorAllDeep<HTMLSelectElement>('select');
 
     // 处理 input 元素
     inputs.forEach((input) => {
@@ -47,13 +87,11 @@ export class FormDetector {
   private analyzeElement(
     element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
   ): void {
-    const isCombobox = element.getAttribute('role') === 'combobox';
-
     // 跳过不可见或禁用的元素
     if (
-      element.offsetParent === null ||
+      !isElementVisible(element) ||
       element.disabled ||
-      ('readOnly' in element && element.readOnly && !isCombobox)
+      ('readOnly' in element && element.readOnly && !isSelectableReadOnly(element))
     ) {
       return;
     }

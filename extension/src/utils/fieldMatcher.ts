@@ -190,8 +190,8 @@ export class FieldMatcher {
 
     // 查找关联的 label
     let labelText = '';
-    if (id) {
-      const label = element.id ? document.querySelector(`label[for="${element.id}"]`) : null;
+    if (element.id) {
+      const label = document.querySelector(`label[for="${CSS.escape(element.id)}"]`);
       if (label) {
         labelText = label.textContent || '';
       }
@@ -203,6 +203,24 @@ export class FieldMatcher {
       );
       if (label) {
         labelText = label.textContent || '';
+      }
+    }
+
+    // 通用表单项容器（ElementUI / AntD / Arco / TDesign / NaiveUI / 北森 / 万兴等）
+    if (!labelText) {
+      const genericItem = element.closest<HTMLElement>(
+        '.el-form-item, .ant-form-item, .arco-form-item, .t-form__item, .n-form-item, ' +
+        '.ivu-form-item, .form-item, [class*="form-item"], [class*="formItem"], ' +
+        '[class*="field-item"], [class*="fieldItem"]'
+      );
+      if (genericItem) {
+        const labelEl = genericItem.querySelector(
+          '.el-form-item__label, .ant-form-item-label, .arco-form-item-label, ' +
+          '.t-form__label, .n-form-item-label, label, [class*="label"]'
+        );
+        if (labelEl && !labelEl.contains(element)) {
+          labelText = labelEl.textContent || '';
+        }
       }
     }
 
@@ -230,8 +248,12 @@ export class FieldMatcher {
       labelText = [elementDataI18nName, containerDataI18nName].filter(Boolean).join(' ');
     }
 
+    // 清理 label 里的必填星号与末尾冒号
+    labelText = labelText.replace(/^\s*[*＊]+\s*/, '').replace(/\s*[:：]\s*$/, '').replace(/\s+/g, ' ').trim();
+
     const moduleContainer = element.closest<HTMLElement>(
-      '[data-form-module], [data-section], [data-module], [class*=applyFormModuleWrapper]'
+      '[data-form-module], [data-section], [data-module], [class*=applyFormModuleWrapper], ' +
+      'section, fieldset, [class*="section"], [class*="module"], [class*="block"], [class*="card"]'
     );
     const moduleContext = this.extractModuleContext(moduleContainer);
     const contextText = `${moduleContext} ${labelText} ${name} ${id}`;
