@@ -392,6 +392,11 @@ textarea {
 }
 
 .field-value {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   font-size: 12px;
@@ -400,9 +405,10 @@ textarea {
 
 .field-value-single-line .field-value {
   display: block;
+  -webkit-line-clamp: unset;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: clip;
+  text-overflow: ellipsis;
 }
 
 .empty-value {
