@@ -37,20 +37,24 @@ export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
   } else {
     const mergedPersonal = { ...existing.personal };
     for (const [k, v] of Object.entries(incoming.personal || {})) {
-      if (v && !(mergedPersonal as Record<string, unknown>)[k]) {
+      if (v) {
         (mergedPersonal as Record<string, unknown>)[k] = v;
       }
     }
     const existingCustomNames = new Set((existing.customInformation || []).map(c => c.name));
     const addedCustom = (incoming.customInformation || []).filter(c => !existingCustomNames.has(c.name));
-    const mergedSkills = Array.from(new Set([...(existing.skills || []), ...(incoming.skills || [])]));
+    const mergedSkills = incoming.skills.length
+      ? incoming.skills
+      : Array.from(new Set([...(existing.skills || []), ...(incoming.skills || [])]));
 
     merged = normalizeUserProfile({
       ...existing,
       personal: mergedPersonal,
-      education: existing.education.length ? existing.education : incoming.education,
-      experience: existing.experience.length ? existing.experience : incoming.experience,
-      projects: existing.projects.length ? existing.projects : incoming.projects,
+      education: incoming.education.length ? incoming.education : existing.education,
+      experience: incoming.experience.length ? incoming.experience : existing.experience,
+      projects: incoming.projects.length ? incoming.projects : existing.projects,
+      awards: incoming.awards.length ? incoming.awards : existing.awards,
+      certifications: incoming.certifications.length ? incoming.certifications : existing.certifications,
       skills: mergedSkills,
       customInformation: [...(existing.customInformation || []), ...addedCustom],
       resume: incoming.resume || existing.resume,

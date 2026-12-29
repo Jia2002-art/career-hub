@@ -27,6 +27,10 @@ PROFILE_FIELDS: list[dict[str, str]] = [
     {"key": "email", "label": "邮箱", "placeholder": "name@example.com", "group": "基本信息"},
     {"key": "birthday", "label": "出生年月", "placeholder": "如：2003-05", "group": "基本信息"},
     {"key": "political_status", "label": "政治面貌", "placeholder": "如：共青团员 / 中共党员", "group": "基本信息"},
+    {"key": "wechat", "label": "微信号", "placeholder": "微信号", "group": "基本信息"},
+    {"key": "ethnicity", "label": "民族", "placeholder": "如：汉族", "group": "基本信息"},
+    {"key": "hometown", "label": "籍贯", "placeholder": "如：河南郑州", "group": "基本信息"},
+    {"key": "id_card", "label": "身份证号", "placeholder": "仅存本机，可留空", "group": "基本信息"},
     {"key": "school", "label": "学校", "placeholder": "如：苏州大学", "group": "教育背景"},
     {"key": "major", "label": "专业", "placeholder": "如：计算机科学与技术", "group": "教育背景"},
     {"key": "degree", "label": "学历", "placeholder": "本科 / 硕士 / 博士", "group": "教育背景"},
@@ -37,6 +41,8 @@ PROFILE_FIELDS: list[dict[str, str]] = [
     {"key": "referral_code", "label": "内推码", "placeholder": "留空则用职位表中的内推码", "group": "求职意向"},
     {"key": "available_time", "label": "到岗时间", "placeholder": "如：2027-07 / 随时", "group": "求职意向"},
     {"key": "github", "label": "GitHub / 个人主页", "placeholder": "如：https://github.com/xxx", "group": "其他"},
+    {"key": "self_evaluation", "label": "自我评价", "placeholder": "简短自我介绍（可留空）", "group": "其他"},
+    {"key": "hobbies", "label": "兴趣爱好", "placeholder": "如：跑步、开源项目", "group": "其他"},
 ]
 
 PROFILE_KEYS: tuple[str, ...] = tuple(f["key"] for f in PROFILE_FIELDS)
@@ -256,6 +262,17 @@ def resolve_values(profile: dict[str, Any], job: dict[str, Any] | None = None) -
     values: dict[str, str] = {}
     for key in PROFILE_KEYS:
         values[key] = _render(_s(profile.get(key)), ctx)
+    edu_list = profile.get("education") or []
+    if isinstance(edu_list, list) and edu_list and isinstance(edu_list[0], dict):
+        first_edu = edu_list[0]
+        if not values.get("school"):
+            values["school"] = _s(first_edu.get("school"))
+        if not values.get("major"):
+            values["major"] = _s(first_edu.get("major"))
+        if not values.get("degree"):
+            values["degree"] = _s(first_edu.get("degree"))
+        if not values.get("graduation_year"):
+            values["graduation_year"] = _s(first_edu.get("endDate"))
     if not values.get("target_position"):
         values["target_position"] = ctx["position"]
     if not values.get("referral_code"):
@@ -296,9 +313,28 @@ def save_profile(payload: dict[str, Any], path: Path = DEFAULT_PROFILE_PATH) -> 
     return profile
 
 
+def _norm_dict_list(raw: Any, fields: tuple[str, ...], prefix: str, max_items: int = 20) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for i, item in enumerate(raw[:max_items]):
+        if not isinstance(item, dict):
+            continue
+        row = {f: _s(item.get(f))[:2000 if f == "description" else 200] for f in fields}
+        if not any(v for k, v in row.items() if k not in ("id", "educationType")):
+            continue
+        if not row.get("id"):
+            row["id"] = f"{prefix}-{i + 1}"
+        out.append(row)
+    return out
+
+
 def normalize_profile(data: dict[str, Any] | None) -> dict[str, Any]:
     data = data if isinstance(data, dict) else {}
-    out: dict[str, Any] = {key: _s(data.get(key))[:300] for key in PROFILE_KEYS}
+    out: dict[str, Any] = {
+        key: _s(data.get(key))[:1000 if key == "self_evaluation" else 300]
+        for key in PROFILE_KEYS
+    }
     custom_raw = data.get("custom_fields")
     custom: dict[str, str] = {}
     if isinstance(custom_raw, dict):
@@ -308,6 +344,42 @@ def normalize_profile(data: dict[str, Any] | None) -> dict[str, Any]:
                 custom[k] = v
     out["custom_fields"] = custom
     out["resume_id"] = _s(data.get("resume_id"))
+    out["education"] = _norm_dict_list(
+        data.get("education"),
+        ("id", "school", "college", "educationType", "major", "degree", "startDate", "endDate", "gpa", "ranking", "majorCourses"),
+        "edu",
+    )
+    for edu in out["education"]:
+        if not edu.get("educationType"):
+            edu["educationType"] = "统招全日制"
+    out["experience"] = _norm_dict_list(
+        data.get("experience"),
+        ("id", "company", "position", "startDate", "endDate", "description"),
+        "exp",
+    )
+    out["projects"] = _norm_dict_list(
+        data.get("projects"),
+        ("id", "name", "role", "startDate", "endDate", "description"),
+        "proj",
+    )
+    out["awards"] = _norm_dict_list(
+        data.get("awards"),
+        ("id", "name", "role", "date", "description"),
+        "award",
+    )
+    out["certifications"] = _norm_dict_list(
+        data.get("certifications"),
+        ("id", "name", "issuer", "date", "credentialId"),
+        "cert",
+    )
+    skills_raw = data.get("skills")
+    skills: list[str] = []
+    if isinstance(skills_raw, list):
+        for s in skills_raw[:40]:
+            t = _s(s)[:120]
+            if t and t not in skills:
+                skills.append(t)
+    out["skills"] = skills
     return out
 
 

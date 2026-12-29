@@ -216,6 +216,10 @@ class AutofillProfileRequest(BaseModel):
     email: str = ""
     birthday: str = ""
     political_status: str = ""
+    wechat: str = ""
+    ethnicity: str = ""
+    hometown: str = ""
+    id_card: str = ""
     school: str = ""
     major: str = ""
     degree: str = ""
@@ -226,8 +230,16 @@ class AutofillProfileRequest(BaseModel):
     referral_code: str = ""
     available_time: str = ""
     github: str = ""
+    self_evaluation: str = ""
+    hobbies: str = ""
     resume_id: str = ""
     custom_fields: dict[str, str] = Field(default_factory=dict)
+    education: list[dict[str, Any]] = Field(default_factory=list)
+    experience: list[dict[str, Any]] = Field(default_factory=list)
+    projects: list[dict[str, Any]] = Field(default_factory=list)
+    awards: list[dict[str, Any]] = Field(default_factory=list)
+    certifications: list[dict[str, Any]] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
 
 
 class ResumeExportPdfRequest(BaseModel):
@@ -1190,6 +1202,34 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             raise HTTPException(400, "所选简历不存在")
         profile = save_autofill_profile(data, app.state.autofill_profile_path)
         return {"profile": profile, "fields": PROFILE_FIELDS, "ready": profile_ready(profile)}
+
+    @app.post("/api/jobs/autofill-profile/import-resume")
+    def import_resume_to_autofill_profile(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """从指定简历（或当前最新简历）解析教育/实习/项目/技能结构化数组，供前端一键导入填表资料。"""
+        rid = str((payload or {}).get("resume_id") or "").strip()
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        if rid:
+            r = resumes.get_resume(rid)
+            if not r:
+                raise HTTPException(404, "所选简历不存在")
+            cur_v = int(r["current_version"])
+            ver = next((v for v in (r.get("versions") or []) if int(v["version"]) == cur_v), None)
+            content = (ver.get("content") or "") if ver else ""
+            r_title = r.get("title") or ""
+        else:
+            content, r_title, _ = _active_resume_content(prof)
+        if not content.strip():
+            raise HTTPException(400, "当前没有可解析的简历正文，请先在「简历版本」创建或上传简历")
+        # 传入空的 structured 列表以强制从 resume_content 解析
+        blank = {**prof, "education": [], "experience": [], "projects": [], "skills": []}
+        parsed = build_jah_sync_payload(blank, resume_content=content)
+        return {
+            "resume_title": r_title,
+            "education": parsed["education"],
+            "experience": parsed["experience"],
+            "projects": parsed["projects"],
+            "skills": parsed["skills"],
+        }
 
     def _resume_file_for_autofill(profile: dict[str, Any]) -> tuple[str, str]:
         """为填表选择简历 PDF：优先所选简历，未选则取最新一份；当前版本无原件时回退最近带 PDF 的版本。"""

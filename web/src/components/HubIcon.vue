@@ -19,6 +19,7 @@ const paths = {
   menu: 'M3 6h18 M3 12h18 M3 18h18',
   chat: 'M4 5h16q2 0 2 2v9q0 2-2 2H9l-5 4V7q0-2 2-2z M8 10h8 M8 13h5',
   jobs: 'M4 7h16q1 0 1 1v11q0 1-1 1H4q-1 0-1-1V8q0-1 1-1z M9 7V5q0-1 1-1h4q1 0 1 1v2 M3 12h18',
+  autofill: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2 M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1H9z M9 12h6 M9 16h4',
 }
 
 defineProps<{ name: keyof typeof paths }>()

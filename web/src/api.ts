@@ -299,6 +299,16 @@ export const api = {
     request<AutofillProfileResponse>('/api/jobs/autofill-profile', {
       method: 'PUT', body: JSON.stringify(body),
     }),
+  importResumeToAutofill: (resumeId = '') =>
+    request<{
+      resume_title: string
+      education: Record<string, string>[]
+      experience: Record<string, string>[]
+      projects: Record<string, string>[]
+      skills: string[]
+    }>('/api/jobs/autofill-profile/import-resume', {
+      method: 'POST', body: JSON.stringify({ resume_id: resumeId }),
+    }),
   autofillJob: (id: string) =>
     request<AutofillResult>(`/api/jobs/${encodeURIComponent(id)}/autofill`, { method: 'POST' }),
   registerJobApplication: (id: string, body: Record<string, unknown> = {}) =>

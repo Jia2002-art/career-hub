@@ -590,6 +590,54 @@ export interface AutofillProfileField {
   group: string
 }
 
+export interface EducationItem {
+  id: string
+  school: string
+  college: string
+  educationType: string
+  major: string
+  degree: string
+  startDate: string
+  endDate: string
+  gpa: string
+  ranking: string
+  majorCourses: string
+}
+
+export interface ExperienceItem {
+  id: string
+  company: string
+  position: string
+  startDate: string
+  endDate: string
+  description: string
+}
+
+export interface ProjectItem {
+  id: string
+  name: string
+  role: string
+  startDate: string
+  endDate: string
+  description: string
+}
+
+export interface AwardItem {
+  id: string
+  name: string
+  role: string
+  date: string
+  description: string
+}
+
+export interface CertificationItem {
+  id: string
+  name: string
+  issuer: string
+  date: string
+  credentialId: string
+}
+
 export interface AutofillProfile {
   name: string
   gender: string
@@ -597,6 +645,10 @@ export interface AutofillProfile {
   email: string
   birthday: string
   political_status: string
+  wechat?: string
+  ethnicity?: string
+  hometown?: string
+  id_card?: string
   school: string
   major: string
   degree: string
@@ -607,8 +659,16 @@ export interface AutofillProfile {
   referral_code: string
   available_time: string
   github: string
+  self_evaluation?: string
+  hobbies?: string
   resume_id: string
   custom_fields: Record<string, string>
+  education?: EducationItem[]
+  experience?: ExperienceItem[]
+  projects?: ProjectItem[]
+  awards?: AwardItem[]
+  certifications?: CertificationItem[]
+  skills?: string[]
 }
 
 export interface AutofillProfileResponse {

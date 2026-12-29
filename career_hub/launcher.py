@@ -26,7 +26,7 @@ from .tray import TrayAction, TrayApp, is_supported as tray_supported
 ROOT = Path(__file__).resolve().parents[1]
 SERVER_LOG_PATH = ROOT / "data" / "server.log"
 
-VALID_TABS = {"posts", "profile", "stats", "resumes", "generate", "diagnose", "apps", "jobs", "chat"}
+VALID_TABS = {"posts", "profile", "stats", "resumes", "generate", "diagnose", "apps", "jobs", "autofill", "chat"}
 
 
 def build_url(port: int, tab: str = "") -> str:

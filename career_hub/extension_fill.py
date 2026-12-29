@@ -332,15 +332,21 @@ def build_jah_sync_payload(
         "birthDate": str(p.get("birthday") or "").strip(),
         "phone": str(p.get("phone") or "").strip(),
         "email": str(p.get("email") or "").strip(),
+        "wechat": str(p.get("wechat") or "").strip(),
+        "idCard": str(p.get("id_card") or "").strip(),
         "politicalStatus": str(p.get("political_status") or "").strip(),
+        "ethnicity": str(p.get("ethnicity") or "").strip(),
+        "hometown": str(p.get("hometown") or "").strip(),
         "currentAddress": str(p.get("current_city") or p.get("target_city") or "").strip(),
+        "selfEvaluation": str(p.get("self_evaluation") or "").strip(),
+        "hobbies": str(p.get("hobbies") or "").strip(),
     }
 
     sections = extract_resume_sections(resume_content)
-    education: list[dict[str, Any]] = []
-    experience: list[dict[str, Any]] = []
-    projects: list[dict[str, Any]] = []
-    skills: list[str] = []
+    parsed_edu: list[dict[str, Any]] = []
+    parsed_exp: list[dict[str, Any]] = []
+    parsed_proj: list[dict[str, Any]] = []
+    parsed_skills: list[str] = []
 
     for sec in sections:
         stitle = sec["title"]
@@ -354,9 +360,10 @@ def build_jah_sync_payload(
                 major_parts = [x for x in parts[1:] if x != degree]
                 major = " ".join(major_parts) or str(p.get("major") or "")
                 if school:
-                    education.append({
+                    parsed_edu.append({
                         "id": f"ch-edu-{idx + 1}",
                         "school": school,
+                        "college": "",
                         "major": major,
                         "degree": degree,
                         "startDate": sd,
@@ -374,7 +381,7 @@ def build_jah_sync_payload(
                 company = parts[0] if parts else it["label"]
                 position = " ".join(parts[1:]) if len(parts) > 1 else ""
                 desc = "\n".join(lines[1:]).strip() or head
-                experience.append({
+                parsed_exp.append({
                     "id": f"ch-exp-{idx + 1}",
                     "company": company[:60],
                     "position": position[:60],
@@ -390,7 +397,7 @@ def build_jah_sync_payload(
                 head = lines[0].replace("**", "")
                 sd, ed, rest = _split_dates(head)
                 desc = "\n".join(lines[1:]).strip() or head
-                projects.append({
+                parsed_proj.append({
                     "id": f"ch-proj-{idx + 1}",
                     "name": (rest or it["label"])[:80],
                     "role": "",
@@ -402,8 +409,16 @@ def build_jah_sync_payload(
             for it in sec["items"]:
                 for line in it["text"].splitlines():
                     cleaned = re.sub(r"^[-*•·\s]+", "", line).strip()
-                    if cleaned and cleaned not in skills:
-                        skills.append(cleaned[:120])
+                    if cleaned and cleaned not in parsed_skills:
+                        parsed_skills.append(cleaned[:120])
+
+    # 优先使用用户在 Career Hub 资料库中维护的结构化数组，为空时回退简历解析结果
+    education = list(p.get("education") or []) or parsed_edu
+    experience = list(p.get("experience") or []) or parsed_exp
+    projects = list(p.get("projects") or []) or parsed_proj
+    skills = list(p.get("skills") or []) or parsed_skills
+    awards = list(p.get("awards") or [])
+    certifications = list(p.get("certifications") or [])
 
     # 如果简历正文未解析出教育经历，用填表资料兜底一条
     if not education and str(p.get("school") or "").strip():
@@ -431,10 +446,10 @@ def build_jah_sync_payload(
         "education": education,
         "experience": experience,
         "projects": projects,
-        "awards": [],
+        "awards": awards,
         "customInformation": custom_info,
-        "skills": skills[:20],
-        "certifications": [],
+        "skills": skills[:30],
+        "certifications": certifications,
     }
     if resume_pdf_base64 and resume_file_name:
         from datetime import datetime

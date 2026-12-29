@@ -7,7 +7,7 @@ import type {
 } from '../types'
 import HubIcon from './HubIcon.vue'
 
-const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
+const emit = defineEmits<{ toast: [msg: string, err?: boolean]; openAutofill: [] }>()
 
 const sources = ref<JobSource[]>([])
 const recs = ref<JobRecommendations>({
@@ -443,7 +443,7 @@ onMounted(() => {
           {{ jobsSched.enabled ? `定时：${fmtInterval(jobsSched.interval_minutes)}` : '定时更新' }}
         </button>
         <button class="btn ghost" :disabled="busy" @click="fetchAll"><HubIcon name="download" /> 拉取全部</button>
-        <button class="btn ghost" @click="openProfile"><HubIcon name="profile" /> 填表资料</button>
+        <button class="btn ghost" @click="emit('openAutofill')"><HubIcon name="profile" /> 求职资料</button>
         <button class="btn primary" @click="showAdd = !showAdd"><HubIcon name="plus" /> 添加信息源</button>
       </div>
     </div>
