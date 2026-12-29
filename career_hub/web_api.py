@@ -1520,32 +1520,64 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
 
     @app.post("/api/extension/learn-profile")
     def extension_learn_profile(req: ExtensionLearnRequest) -> dict[str, Any]:
-        """将用户在网页表单里手动补填的字段回写到本机填表资料（标准字段优先，其余进 custom_fields）。"""
+        """将用户在网页表单里手动补填的字段回写到本机填表资料（支持父子区块匹配：教育/实习/项目 + 标准字段 + custom_fields）。"""
         from .autofill import guess_field
 
         prof = load_autofill_profile(app.state.autofill_profile_path)
         custom = dict(prof.get("custom_fields") or {})
+        education = [dict(e) for e in (prof.get("education") or [])]
         standard_keys = {f["key"] for f in PROFILE_FIELDS}
         added_standard: list[str] = []
         added_custom: list[str] = []
 
-        for item in req.fields[:60]:
+        edu_field_map = (
+            ("college", ("学院", "院系")),
+            ("educationType", ("学习形式", "学历类型", "培养方式")),
+            ("major", ("专业名称", "专业")),
+            ("degree", ("学历", "学位")),
+            ("gpa", ("成绩", "gpa", "绩点")),
+            ("ranking", ("排名",)),
+            ("startDate", ("开始时间", "入学时间")),
+            ("endDate", ("结束时间", "毕业时间")),
+            ("majorCourses", ("主修课程", "主要课程")),
+        )
+
+        for item in req.fields[:80]:
             label = str(item.get("label") or "").strip()[:50]
             value = str(item.get("value") or "").strip()[:300]
+            section = str(item.get("section") or "").strip()
+            group = str(item.get("group") or "").strip()
             if not label or not value:
                 continue
+
+            # 优先匹配结构化「教育经历」子项（按父级学校名归属）
+            if section == "教育经历" and group and education:
+                edu_row = next((e for e in education if group in str(e.get("school") or "") or str(e.get("school") or "") in group), None)
+                if edu_row is not None:
+                    low = label.lower()
+                    matched_edu_key = next((k for k, kws in edu_field_map if any(kw in low for kw in kws)), "")
+                    if matched_edu_key:
+                        if req.overwrite or not str(edu_row.get(matched_edu_key) or "").strip():
+                            edu_row[matched_edu_key] = value
+                            tag = f"{group}.{matched_edu_key}"
+                            if tag not in added_standard:
+                                added_standard.append(tag)
+                        continue
+
             key = guess_field(label)
-            if key and key in standard_keys:
+            if key and key in standard_keys and not group:
                 if req.overwrite or not str(prof.get(key) or "").strip():
                     prof[key] = value
                     if key not in added_standard:
                         added_standard.append(key)
             else:
-                if req.overwrite or not str(custom.get(label) or "").strip():
-                    custom[label] = value
-                    if label not in added_custom:
-                        added_custom.append(label)
+                custom_key = f"{group}·{label}" if group and label in ("研究方向", "班级排名", "专业排名", "开始时间", "结束时间") else label
+                if req.overwrite or not str(custom.get(custom_key) or "").strip():
+                    custom[custom_key] = value
+                    if custom_key not in added_custom:
+                        added_custom.append(custom_key)
 
+        prof["education"] = education
         prof["custom_fields"] = custom
         saved = save_autofill_profile(prof, app.state.autofill_profile_path)
         return {

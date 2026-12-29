@@ -232,9 +232,24 @@ export class FieldMatcher {
       }
     }
 
-    // 如果还是没有，向上最多 6 层查找前一个兄弟节点（兼容北森 Phoenix / CSS Modules 哈希类名 / 自定义 React/Vue 表单）
+    const currentVal = (element.value || '').trim();
+    const isInvalidLabel = (raw: string): boolean => {
+      if (!raw || raw.length > 36) return true;
+      if (currentVal && raw === currentVal) return true;
+      if (/^\d{4}[-/.年]\d{1,2}([-/.月]\d{1,2}日?)?$/.test(raw)) return true;
+      if (/^\d+(\.\d+)?$/.test(raw)) return true;
+      if (/^(必填|选填|不能为空|请输入|请选择|删除|添加|中文|english|zh|en)$/i.test(raw)) return true;
+      return false;
+    };
+
+    // 如果还是没有，先跳出输入框/下拉框/日期选择器内部包装，再向上最多 6 层查找前一个兄弟节点
     if (!labelText) {
-      let cur: HTMLElement | null = element;
+      const widgetRoot = element.closest<HTMLElement>(
+        '.el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
+        '.el-date-editor, .ant-picker, .el-input, .ant-input-affix-wrapper, ' +
+        '[class*="date-picker"], [class*="datePicker"], [class*="select-wrap"], [class*="input-wrap"]'
+      );
+      let cur: HTMLElement | null = widgetRoot || element;
       for (let depth = 0; cur && depth < 6; depth += 1) {
         let sib = cur.previousElementSibling as HTMLElement | null;
         while (sib) {
@@ -244,7 +259,7 @@ export class FieldMatcher {
               .replace(/\s*[:：]\s*$/, '')
               .replace(/\s+/g, ' ')
               .trim();
-            if (raw && raw.length <= 36 && !/^(必填|选填|不能为空|请输入|请选择|删除|添加)$/.test(raw)) {
+            if (!isInvalidLabel(raw)) {
               labelText = raw;
               break;
             }
@@ -252,7 +267,6 @@ export class FieldMatcher {
           sib = sib.previousElementSibling as HTMLElement | null;
         }
         if (labelText) break;
-        // 如果父容器已经包含多个输入控件，停止继续向上，避免抓到别的字段或整块标题
         const parent: HTMLElement | null = cur.parentElement;
         if (!parent || parent === document.body) break;
         const inputsInParent = parent.querySelectorAll(
@@ -279,7 +293,7 @@ export class FieldMatcher {
             .replace(/\s*[:：]\s*$/, '')
             .replace(/\s+/g, ' ')
             .trim();
-          if (raw && raw.length >= 2 && raw.length <= 30 && !/^(必填|选填|不能为空|请输入|请选择|删除|添加)$/.test(raw)) {
+          if (raw.length >= 2 && !isInvalidLabel(raw)) {
             labelText = raw;
             break;
           }

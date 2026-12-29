@@ -313,7 +313,7 @@ export default function App() {
     setActionBusy('save-harvest');
     try {
       const res = await learnFieldsToCareerHub(
-        selected.map(({ label, value, section }) => ({ label, value, section })),
+        selected.map(({ label, value, section, group }) => ({ label, value, section, group })),
         harvestOverwrite
       );
       await loadInitialData();
@@ -568,33 +568,55 @@ export default function App() {
                 覆盖已有值
               </label>
             </div>
-            <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {Array.from(new Set(harvested.map(i => i.section))).map(sec => (
-                <div key={sec}>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#4b5563', marginBottom: 3 }}>{sec}</div>
-                  {harvested.filter(i => i.section === sec).map(item => (
-                    <label
-                      key={item.id}
-                      style={{
-                        display: 'flex', alignItems: 'flex-start', gap: 6, padding: '4px 6px',
-                        borderRadius: 6, background: '#fff', border: '1px solid #e5e7eb', marginBottom: 4, cursor: 'pointer',
-                      }}
-                    >
+            <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {Array.from(
+                new Set(harvested.map(i => (i.group ? `${i.section} › ${i.group}` : i.section)))
+              ).map(parentKey => {
+                const groupItems = harvested.filter(
+                  i => (i.group ? `${i.section} › ${i.group}` : i.section) === parentKey
+                );
+                const allChecked = groupItems.every(i => i.checked);
+                return (
+                  <div key={parentKey} style={{ border: '1px solid #e5e7eb', borderRadius: 6, background: '#fff', padding: 6 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 600, color: '#1f2937', marginBottom: 4, cursor: 'pointer' }}>
                       <input
                         type="checkbox"
-                        checked={item.checked}
-                        style={{ marginTop: 2 }}
-                        onChange={e => setHarvested(prev => prev ? prev.map(x => x.id === item.id ? { ...x, checked: e.target.checked } : x) : prev)}
+                        checked={allChecked}
+                        onChange={e => {
+                          const next = e.target.checked;
+                          const ids = new Set(groupItems.map(x => x.id));
+                          setHarvested(prev => prev ? prev.map(x => ids.has(x.id) ? { ...x, checked: next } : x) : prev);
+                        }}
                       />
-                      <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>
-                        <span style={{ color: '#6b7280' }}>{item.label}</span>
-                        {item.isNew && <span style={{ marginLeft: 4, color: '#2563eb', fontSize: 10 }}>新</span>}
-                        <div style={{ color: '#111827', fontWeight: 500 }}>{item.value}</div>
-                      </span>
+                      <span>{parentKey}</span>
+                      <span style={{ color: '#9ca3af', fontWeight: 400, fontSize: 10.5 }}>({groupItems.length})</span>
                     </label>
-                  ))}
-                </div>
-              ))}
+                    <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {groupItems.map(item => (
+                        <label
+                          key={item.id}
+                          style={{
+                            display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 6px',
+                            borderRadius: 5, background: '#f9fafb', border: '1px solid #f3f4f6', cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={item.checked}
+                            style={{ marginTop: 2 }}
+                            onChange={e => setHarvested(prev => prev ? prev.map(x => x.id === item.id ? { ...x, checked: e.target.checked } : x) : prev)}
+                          />
+                          <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>
+                            <span style={{ color: '#6b7280', fontSize: 11 }}>{item.label}</span>
+                            {item.isNew && <span style={{ marginLeft: 4, color: '#2563eb', fontSize: 10 }}>新</span>}
+                            <div style={{ color: '#111827', fontWeight: 500 }}>{item.value}</div>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
             <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
               <button

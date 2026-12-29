@@ -285,12 +285,12 @@ function filterFieldsBySection(fields: DetectedField[], section: FillSection): D
 
 function getElementSection(element: Element): FillSection | null {
   const matchText = (raw: string): FillSection | null => {
-    const text = raw.replace(/\s+/g, ' ');
+    const text = raw.replace(/\s+/g, ' ').trim();
     if (/教育经历|教育背景|学历信息/.test(text)) return 'education';
     if (/实习经历|工作经历|实习\/工作/.test(text)) return 'experience';
     if (/项目经历|项目经验/.test(text)) return 'projects';
     if (/奖项|荣誉|获奖/.test(text)) return 'awards';
-    if (/基本信息|个人信息/.test(text)) return 'personal';
+    if (/基本信息|个人信息|求职意向/.test(text)) return 'personal';
     return null;
   };
 
@@ -302,19 +302,43 @@ function getElementSection(element: Element): FillSection | null {
     if (found) return found;
   }
 
-  // 通用表单：向上寻找带标题（h1-h4 / title / header）的容器或页面当前主标题
+  // 向上寻找带标题的容器
   let cur: HTMLElement | null = element.parentElement;
   for (let depth = 0; cur && depth < 10; depth += 1) {
-    const heading = cur.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [class*="title"], :scope > [class*="header"]');
-    if (heading?.textContent) {
+    const heading = cur.querySelector(
+      ':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [class*="title"], :scope > [class*="header"], :scope > [class*="Title"], :scope > [class*="Header"]'
+    );
+    if (heading?.textContent && heading.textContent.trim().length <= 24) {
       const found = matchText(heading.textContent);
       if (found) return found;
     }
     cur = cur.parentElement;
   }
 
-  const pageHeading = document.querySelector('h1, h2, .active[class*="step"], [class*="title"]');
-  return pageHeading?.textContent ? matchText(pageHeading.textContent) : null;
+  // 兜底：按视觉位置找元素上方最近的可见区块标题（兼容北森分步表单与匿名 div 标题）
+  const elRect = element.getBoundingClientRect();
+  let bestSection: FillSection | null = null;
+  let bestDist = Infinity;
+  const headingNodes = document.querySelectorAll<HTMLElement>(
+    'h1, h2, h3, h4, [class*="title"], [class*="Title"], [class*="header"], [class*="Header"], [class*="step"]'
+  );
+  for (const node of Array.from(headingNodes)) {
+    if (node.querySelector('input, textarea, select')) continue;
+    const txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!txt || txt.length > 20) continue;
+    const sec = matchText(txt);
+    if (!sec) continue;
+    const r = node.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (r.top <= elRect.top + 8) {
+      const dist = elRect.top - r.top;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSection = sec;
+      }
+    }
+  }
+  return bestSection;
 }
 
 function startAIRegionSelection() {
@@ -409,12 +433,11 @@ function getControlValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLS
   return raw;
 }
 
-function harvestFilledFields(): Array<{ label: string; value: string; section: string }> {
+function harvestFilledFields(): Array<{ label: string; value: string; section: string; group: string }> {
   const elements = querySelectorAllDeep<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
     'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="search"]), textarea, select, [role="combobox"]'
   );
-  const seen = new Set<string>();
-  const out: Array<{ label: string; value: string; section: string }> = [];
+  const rawItems: Array<{ label: string; value: string; section: string }> = [];
 
   for (const el of elements) {
     if (!isElementVisible(el) || el.disabled) continue;
@@ -423,14 +446,40 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
 
     const ids = FieldMatcher.extractIdentifiers(el);
     const label = (ids.labelText || el.getAttribute('aria-label') || '').trim();
-    if (!label || /^(请输入|请选择|搜索|验证码)/.test(label)) continue;
+    if (
+      !label ||
+      label === value ||
+      /^\d{4}[-/.年]\d{1,2}/.test(label) ||
+      /^(请输入|请选择|搜索|验证码|语言|language|中文|english)/i.test(label)
+    ) {
+      continue;
+    }
 
     const section = getPageSectionName(toPageScanSection(getElementSection(el)));
-    const dedupKey = `${section}|${label}|${value}`;
+    rawItems.push({ label: label.slice(0, 50), value, section });
+  }
+
+  // 为重复区块（教育经历 / 实习经历 / 项目经历 / 奖项）建立父子归属（如：苏州大学 / 河南工业大学）
+  const activeGroupBySection = new Map<string, string>();
+  const seen = new Set<string>();
+  const out: Array<{ label: string; value: string; section: string; group: string }> = [];
+
+  for (const item of rawItems) {
+    if (item.section === '教育经历' && /学校|院校/.test(item.label)) {
+      activeGroupBySection.set(item.section, item.value);
+    } else if (item.section === '实习经历' && /公司|单位|企业/.test(item.label)) {
+      activeGroupBySection.set(item.section, item.value);
+    } else if (item.section === '项目经历' && /项目名称|项目名/.test(item.label)) {
+      activeGroupBySection.set(item.section, item.value);
+    } else if (item.section === '奖项 / 荣誉' && /奖项名称|荣誉名称|名称/.test(item.label)) {
+      activeGroupBySection.set(item.section, item.value);
+    }
+
+    const group = activeGroupBySection.get(item.section) || '';
+    const dedupKey = `${item.section}|${group}|${item.label}|${item.value}`;
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
-
-    out.push({ label: label.slice(0, 50), value, section });
+    out.push({ ...item, group });
   }
   return out;
 }

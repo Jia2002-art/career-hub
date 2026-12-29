@@ -81,6 +81,7 @@ export interface HarvestedFormField {
   label: string;
   value: string;
   section: string;
+  group?: string;
 }
 
 /**
@@ -88,7 +89,7 @@ export interface HarvestedFormField {
  * 保存后立即重新同步回扩展侧边栏。
  */
 export async function learnFieldsToCareerHub(
-  fields: Array<{ label: string; value: string; section?: string }>,
+  fields: Array<{ label: string; value: string; section?: string; group?: string }>,
   overwrite = false
 ): Promise<{ totalSaved: number; addedStandard: string[]; addedCustom: string[] }> {
   const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/learn-profile`, {
