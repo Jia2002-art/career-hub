@@ -472,32 +472,52 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
     rawItems.push({ label, value, section, top: r.top, left: r.left });
   }
 
-  // 2) 兼容北森 Phoenix / 自定义 React 下拉框、日期框、学校联想框（无可见 <input>，由 label + 右侧/下方值容器组成）
+  // 2) 兼容北森 Phoenix / 自定义 React 下拉框、日期框、学校联想框（无可见 <input>，由 label 包装 + 右侧/下方值容器组成）
   const labelNodes = querySelectorAllDeep<HTMLElement>(
-    'label, [class*="label"], [class*="Label"], [class*="field-name"], [class*="fieldName"]'
+    'label, [class*="label"], [class*="Label"], [class*="field-name"], [class*="fieldName"], span, div'
   );
   for (const node of labelNodes) {
     if (!isElementVisible(node)) continue;
     if (node.querySelector('input, textarea, select')) continue;
-    if (node.closest('nav, aside, header, footer, [class*="step"], [class*="Step"], [class*="menu"], [class*="sidebar"]')) {
+    // 只看叶子或只含星号/短内联子节点的标签节点，避免整块容器
+    if (node.children.length > 2) continue;
+    if (node.closest('nav, aside, header, footer, button, [role="button"], [class*="step"], [class*="Step"], [class*="menu"], [class*="sidebar"]')) {
       continue;
     }
     const label = cleanLabel(node.textContent || '');
-    if (!label || label.length < 2 || label.length > 22) continue;
+    if (!label || label.length < 2 || label.length > 18) continue;
+    if (/^\d{4}[-/.年]\d{1,2}|^\d+(\.\d+)?$|^(请输入|请选择|必填|选填|删除|添加|上一步|下一步|预览|中文|english)/i.test(label)) {
+      continue;
+    }
 
     const lr = node.getBoundingClientRect();
-    // 找紧邻右侧或正下方的值容器
-    let valHost: HTMLElement | null = node.nextElementSibling as HTMLElement | null;
-    if (!valHost && node.parentElement && node.parentElement.children.length === 1) {
-      valHost = node.parentElement.nextElementSibling as HTMLElement | null;
+    if (lr.width > 220 || lr.height > 44) continue;
+
+    // 向上跳出仅包裹当前标签（含红色 * 号）的容器，最多 4 层，找到紧邻的值容器
+    let valHost: HTMLElement | null = null;
+    let cur: HTMLElement | null = node;
+    for (let depth = 0; cur && depth < 4; depth += 1) {
+      const next = cur.nextElementSibling as HTMLElement | null;
+      if (next && isElementVisible(next)) {
+        const vr = next.getBoundingClientRect();
+        const isRight = vr.left >= lr.right - 20 && Math.abs(vr.top - lr.top) < 44;
+        const isBelow = vr.top >= lr.bottom - 10 && vr.top - lr.bottom < 36 && Math.abs(vr.left - lr.left) < 60;
+        if (isRight || isBelow) {
+          valHost = next;
+          break;
+        }
+      }
+      const parent: HTMLElement | null = cur.parentElement;
+      if (!parent || parent === document.body || parent.querySelector('input, textarea, select')) break;
+      const parentClean = cleanLabel(parent.textContent || '');
+      if (parentClean !== label) break;
+      cur = parent;
     }
-    if (!valHost || !isElementVisible(valHost)) continue;
+
+    if (!valHost) continue;
     const vr = valHost.getBoundingClientRect();
-    const isRight = vr.left >= lr.right - 20 && Math.abs(vr.top - lr.top) < 44;
-    const isBelow = vr.top >= lr.bottom - 10 && vr.top - lr.bottom < 36 && Math.abs(vr.left - lr.left) < 60;
-    if (!isRight && !isBelow) continue;
-    // 避免误抓整块大容器
-    if (vr.height > 180 || valHost.querySelectorAll('input:not([type="hidden"]), textarea, select').length > 2) {
+    // 值容器应像一个输入/下拉框（有一定宽度、不是整块大容器、不覆盖多个字段）
+    if (vr.width < 60 || vr.height > 180 || valHost.querySelectorAll('input:not([type="hidden"]), textarea, select').length > 2) {
       continue;
     }
 
