@@ -310,8 +310,26 @@ _JS_CLICK_RADIO = r"""
 # 用 Shadow DOM + CSSOM 赋值（不用 <style> / innerHTML），避免被页面样式和 CSP 影响。
 _PANEL_JS = r"""
 (() => {
-  if (window.top !== window) return;
-  if (window.__chPanelInstalled) return;
+  // 子 iframe 内也监听 Alt+Q，避免光标停在表单 iframe 内时快捷键失灵
+  if (window.top !== window) {
+    if (window.__chIframeKeyInstalled) return;
+    window.__chIframeKeyInstalled = true;
+    window.addEventListener('keydown', (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q') {
+        e.preventDefault();
+        e.stopPropagation();
+        try { window.top.postMessage({ __chTriggerAutofill: true }, '*'); } catch (err) {}
+      }
+    }, true);
+    return;
+  }
+  if (window.__chPanelInstalled) {
+    if (typeof window.__chMountPanel === 'function') {
+      try { window.__chMountPanel(); } catch (e) {}
+    }
+    return;
+  }
   window.__chPanelInstalled = true;
 
   const HOST_ID = 'ch-af-host';
@@ -613,6 +631,14 @@ _PANEL_JS = r"""
     applyPos();
   }
 
+  window.__chMountPanel = mount;
+
+  window.addEventListener('message', (e) => {
+    if (e && e.data && e.data.__chTriggerAutofill) {
+      trigger();
+    }
+  });
+
   window.addEventListener('keydown', (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q') {
@@ -631,6 +657,10 @@ _PANEL_JS = r"""
         });
         mo.observe(document.documentElement, { childList: true });
       }
+      // 兜底：部分 SPA 首屏水合或切换路由后会重建根节点，低频检查确保浮窗仍在
+      setInterval(() => {
+        if (!document.getElementById(HOST_ID)) mount();
+      }, 2500);
     } catch (e) {}
   };
   if (document.readyState === 'loading') {
@@ -1181,9 +1211,37 @@ class ApplyBrowser:
             self._ctx.set_default_timeout(6000)
             self._ctx.expose_binding("__chAutofill", self._on_panel_autofill)
             self._ctx.add_init_script(_PANEL_JS)
+            self._ctx.on("page", self._on_new_page)
         except Exception:
             pass
         return self._ctx
+
+    def _ensure_panel(self, page: Any) -> None:
+        """兜底注入浮窗脚本（防止初始页、多跳新标签页或 SPA 水合后浮窗丢失）。"""
+        if page is None:
+            return
+        try:
+            if page.is_closed():
+                return
+            url = page.url or ""
+            if not url.startswith(("http://", "https://")):
+                return
+            page.evaluate(_PANEL_JS)
+        except Exception:
+            pass
+
+    def _on_new_page(self, page: Any) -> None:
+        """监听上下文内所有新标签页（含多级 target=_blank / window.open），自动归属当前职位并保底注入浮窗。"""
+        if page is None:
+            return
+        if self._current_job_id:
+            self._bind_page(self._current_job_id, page)
+        self._watch_popup(page)
+        try:
+            page.on("domcontentloaded", lambda: self._ensure_panel(page))
+            page.on("load", lambda: self._ensure_panel(page))
+        except Exception:
+            pass
 
     def _open_task(self, url: str, job_id: str) -> dict[str, Any]:
         ctx = self._ensure_context()
@@ -1210,9 +1268,15 @@ class ApplyBrowser:
             page.bring_to_front()
         except Exception:
             pass
+        self._ensure_panel(page)
         if job_id:
             self._bind_page(job_id, page)
             self._watch_popup(page)
+            try:
+                page.on("domcontentloaded", lambda: self._ensure_panel(page))
+                page.on("load", lambda: self._ensure_panel(page))
+            except Exception:
+                pass
         title = ""
         try:
             title = page.title()
@@ -1247,6 +1311,8 @@ class ApplyBrowser:
             jid = self._job_id_for_page(page)
             if jid:
                 self._bind_page(jid, popup)
+            self._watch_popup(popup)
+            self._ensure_panel(popup)
 
         try:
             page.on("popup", _on_popup)
