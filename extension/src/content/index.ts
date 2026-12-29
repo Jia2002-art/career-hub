@@ -109,10 +109,9 @@ if (document.readyState === 'loading') {
 }
 
 function initializeDetection() {
-  // 延迟检测，等待动态内容加载
+  // 延迟检测，等待动态内容加载（不在普通网页随意注入 DOM 按钮）
   setTimeout(() => {
     detectedFields = formDetector.detectFields();
-    injectAIButtons();
   }, 1000);
 
   // 开始监听 DOM 变化
@@ -120,7 +119,6 @@ function initializeDetection() {
     detectedFields = fields;
     if (fields.length > 0) {
       console.log(`Re-detected ${fields.length} fields`);
-      injectAIButtons();
     }
   });
 }
