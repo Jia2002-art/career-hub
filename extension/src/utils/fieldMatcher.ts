@@ -84,6 +84,25 @@ export class FieldMatcher {
       }
     }
 
+    const hasProjectContext = /项目|project/.test(searchText);
+    if (hasProjectContext) {
+      if (/名称|名字|项目名|name|title/.test(searchText) && !/公司|学校|学院|专业/.test(searchText)) {
+        return { fieldType: FieldType.PROJECT_NAME, confidence: 0.98 };
+      }
+      if (/职务|角色|职位|担任|role|position/.test(searchText)) {
+        return { fieldType: FieldType.PROJECT_ROLE, confidence: 0.96 };
+      }
+      if (/结束|终止|to|end|finish/.test(searchText)) {
+        return { fieldType: FieldType.PROJECT_END_DATE, confidence: 0.96 };
+      }
+      if (/开始|起始|from|begin|start/.test(searchText)) {
+        return { fieldType: FieldType.PROJECT_START_DATE, confidence: 0.96 };
+      }
+      if (/描述|详情|内容|职责|业绩|成果|description|detail/.test(searchText)) {
+        return { fieldType: FieldType.PROJECT_DESCRIPTION, confidence: 0.96 };
+      }
+    }
+
     const hasAwardContext = /奖项|获奖|荣誉|award|honou?r/.test(searchText);
     if (hasAwardContext) {
       if (/名称|名字|name|title/.test(searchText)) {
@@ -332,10 +351,18 @@ export class FieldMatcher {
       labelText = `${labelText} award-context 奖项`;
     }
 
+    // 项目经历上下文消歧（职务 / 角色 / 开始时间 / 结束时间 / 描述）
+    const pageHeadingForCtx = (document.querySelector('h1, h2, h3, [class*="title"]')?.textContent || '').trim();
+    const combinedSectionCtx = `${moduleContext} ${pageHeadingForCtx}`;
+    if (/项目经历|项目经验/.test(combinedSectionCtx) && !/教育经历|实习经历|工作经历/.test(moduleContext)) {
+      if (/^(职务|角色|职责|职位|开始时间|起始时间|开始日期|结束时间|结束日期|描述|详情|项目描述|项目名称)$/.test(labelText)) {
+        labelText = `${labelText} project-context 项目`;
+      }
+    }
+
     // 单独的「开始时间 / 结束时间」结合所在模块（教育经历 vs 实习经历）消歧
     if (/^(开始时间|起始时间|开始日期|结束时间|结束日期)$/.test(labelText)) {
-      const pageTitle = (document.querySelector('h1, h2, h3, [class*="title"]')?.textContent || '').trim();
-      const ctx = `${moduleContext} ${pageTitle}`;
+      const ctx = combinedSectionCtx;
       if (/教育经历|教育背景|学历信息/.test(ctx)) {
         labelText = labelText.includes('开始') || labelText.includes('起始')
           ? `${labelText} 入学时间 educationstart`

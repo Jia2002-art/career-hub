@@ -241,10 +241,6 @@ async function fillSection(
     await enhanceDetectionWithLLM();
 
     const matchedFields = filterFieldsBySection(detectedFields, section);
-    const fieldsToFill = onlyEmpty
-      ? matchedFields.filter(field => !getControlValue(field.element))
-      : matchedFields;
-    const skippedCount = matchedFields.length - fieldsToFill.length;
 
     const fileInputs = formDetector.findFileInputs();
     const targetFileInputs = onlyEmpty
@@ -255,9 +251,16 @@ async function fillSection(
       throw new Error('未检测到可填充的表单字段');
     }
 
-    // 填充表单
-    if (fieldsToFill.length > 0) {
-      await formFiller.fillForm(fieldsToFill, response.data);
+    // 填充表单（onlyEmpty 时保留完整列表以保持多段教育/实习/项目下标对齐，仅跳过已有值的字段）
+    let filledCount = 0;
+    let skippedCount = 0;
+    if (matchedFields.length > 0) {
+      const res = await formFiller.fillForm(matchedFields, response.data, {
+        onlyEmpty,
+        isFieldFilled: (el) => Boolean(getControlValue(el)),
+      });
+      filledCount = res.filledCount;
+      skippedCount = res.skippedCount;
     }
 
     // 处理简历文件上传
@@ -278,10 +281,10 @@ async function fillSection(
     }
 
     // 显示成功消息
-    if (fieldsToFill.length > 0 || uploadedCount > 0) {
+    if (filledCount > 0 || uploadedCount > 0) {
       showSuccessMessage();
     }
-    return { filledCount: fieldsToFill.length, skippedCount, uploadedCount };
+    return { filledCount, skippedCount, uploadedCount };
   } catch (error) {
     console.error('Fill form error:', error);
     throw error;

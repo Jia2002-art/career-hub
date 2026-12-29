@@ -32,6 +32,14 @@ const EXPERIENCE_FIELD_TYPES = new Set<FieldType>([
   FieldType.DESCRIPTION,
 ]);
 
+const PROJECT_FIELD_TYPES = new Set<FieldType>([
+  FieldType.PROJECT_NAME,
+  FieldType.PROJECT_ROLE,
+  FieldType.PROJECT_START_DATE,
+  FieldType.PROJECT_END_DATE,
+  FieldType.PROJECT_DESCRIPTION,
+]);
+
 export class FormFiller {
   // 字节等网申页面常见模式：经历条目需要先点击“添加”才会出现空白行
   async prepareDynamicSections(profile: UserProfile, section: FillSection = 'all'): Promise<void> {
@@ -90,16 +98,30 @@ export class FormFiller {
     return element.value === value;
   }
 
-  // 填充所有检测到的字段
-  async fillForm(fields: DetectedField[], profile: UserProfile): Promise<void> {
-    console.log(`Filling ${fields.length} form fields`);
+  // 填充所有检测到的字段（onlyEmpty 模式下先按完整顺序计算多段下标，再跳过已填字段，避免后段错位）
+  async fillForm(
+    fields: DetectedField[],
+    profile: UserProfile,
+    options?: { onlyEmpty?: boolean; isFieldFilled?: (el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => boolean }
+  ): Promise<{ filledCount: number; skippedCount: number }> {
+    const onlyEmpty = Boolean(options?.onlyEmpty);
+    const isFieldFilled = options?.isFieldFilled || ((el) => Boolean((el.value || '').trim()));
+    console.log(`Filling ${fields.length} form fields (onlyEmpty=${onlyEmpty})`);
 
     const educationIndexes: Partial<Record<FieldType, number>> = {};
     const experienceIndexes: Partial<Record<FieldType, number>> = {};
+    const projectIndexes: Partial<Record<FieldType, number>> = {};
     const awardRowIndexes = new Map<Element, number>();
     let fallbackAwardIndex = -1;
-    await this.fillDateRangeFields(fields, profile);
-    const orderedFields = fields.filter(field => !this.isDateRangeField(field.fieldType as FieldType));
+    let filledCount = 0;
+    let skippedCount = 0;
+
+    if (!onlyEmpty) {
+      await this.fillDateRangeFields(fields, profile);
+    }
+    const orderedFields = onlyEmpty
+      ? fields
+      : fields.filter(field => !this.isDateRangeField(field.fieldType as FieldType));
     const awardElements = orderedFields
       .filter(field => AWARD_FIELD_TYPES.has(field.fieldType as FieldType))
       .map(field => field.element);
@@ -108,11 +130,19 @@ export class FormFiller {
       this.getAwardRowContainer(element, awardElements),
     ]));
 
+    // 统计页面上已经填好的项目名，用于在补充空项时兜底挑选未填过的项目
+    const usedProjectNames = new Set(
+      orderedFields
+        .filter(f => (f.fieldType as FieldType) === FieldType.PROJECT_NAME && isFieldFilled(f.element))
+        .map(f => (f.element.value || '').trim().toLowerCase())
+    );
+
     for (const field of orderedFields) {
       try {
         const fieldType = field.fieldType as FieldType;
         const educationIndex = this.getNextEducationIndex(fieldType, educationIndexes);
         const experienceIndex = this.getNextExperienceIndex(fieldType, experienceIndexes);
+        const projectIndex = this.getNextProjectIndex(fieldType, projectIndexes);
         const awardRow = awardRows.get(field.element) || null;
         const awardIndex = AWARD_FIELD_TYPES.has(fieldType)
           ? this.getAwardIndex(awardRow, fieldType, awardRowIndexes, fallbackAwardIndex)
@@ -120,9 +150,43 @@ export class FormFiller {
         if (AWARD_FIELD_TYPES.has(fieldType) && !awardRow && fieldType === FieldType.AWARD_NAME) {
           fallbackAwardIndex += 1;
         }
-        const value = this.getValueForField(fieldType, profile, educationIndex, experienceIndex, awardIndex);
-        if (value !== null && value !== undefined) {
+
+        // 先推进所有多段索引，再判断是否已填跳过
+        if (onlyEmpty && isFieldFilled(field.element)) {
+          skippedCount += 1;
+          continue;
+        }
+
+        let effectiveProjectIndex = projectIndex;
+        if (
+          onlyEmpty &&
+          fieldType === FieldType.PROJECT_NAME &&
+          typeof projectIndex === 'number' &&
+          profile.projects.length > 0
+        ) {
+          const candidate = profile.projects[projectIndex];
+          if (!candidate || usedProjectNames.has((candidate.name || '').trim().toLowerCase())) {
+            const unusedIdx = profile.projects.findIndex(
+              p => p.name && !usedProjectNames.has(p.name.trim().toLowerCase())
+            );
+            if (unusedIdx >= 0) effectiveProjectIndex = unusedIdx;
+          }
+        }
+
+        const value = this.getValueForField(
+          fieldType,
+          profile,
+          educationIndex,
+          experienceIndex,
+          awardIndex,
+          effectiveProjectIndex
+        );
+        if (value !== null && value !== undefined && String(value).trim()) {
           await this.fillField(field.element, value);
+          filledCount += 1;
+          if (fieldType === FieldType.PROJECT_NAME) {
+            usedProjectNames.add(String(value).trim().toLowerCase());
+          }
         }
       } catch (error) {
         console.error(`Failed to fill field ${field.fieldType}:`, error);
@@ -130,7 +194,8 @@ export class FormFiller {
     }
 
     this.dismissOpenPopups();
-    console.log('Form filling completed');
+    console.log(`Form filling completed: filled=${filledCount}, skipped=${skippedCount}`);
+    return { filledCount, skippedCount };
   }
 
   private async fillDateRangeFields(fields: DetectedField[], profile: UserProfile): Promise<void> {
@@ -317,6 +382,17 @@ export class FormFiller {
     return index;
   }
 
+  private getNextProjectIndex(
+    fieldType: FieldType,
+    projectIndexes: Partial<Record<FieldType, number>>
+  ): number | undefined {
+    if (!PROJECT_FIELD_TYPES.has(fieldType)) return undefined;
+
+    const index = projectIndexes[fieldType] ?? 0;
+    projectIndexes[fieldType] = index + 1;
+    return index;
+  }
+
   private getAwardIndex(
     row: Element | null,
     fieldType: FieldType,
@@ -413,13 +489,16 @@ export class FormFiller {
     profile: UserProfile,
     educationIndex = 0,
     experienceIndex = 0,
-    awardIndex = 0
+    awardIndex = 0,
+    projectIndex = 0
   ): string | null {
     const education = profile.education[educationIndex];
     const experience = profile.experience[experienceIndex];
+    const project = profile.projects[projectIndex];
     const award = profile.awards[awardIndex];
     const educationDates = this.getOrderedDateRange(education?.startDate, education?.endDate);
     const experienceDates = this.getOrderedDateRange(experience?.startDate, experience?.endDate);
+    const projectDates = this.getOrderedDateRange(project?.startDate, project?.endDate);
     const extendedValue = getExtendedProfileFieldValue(fieldType, profile, educationIndex);
     if (extendedValue !== undefined) return extendedValue;
 
@@ -486,6 +565,21 @@ export class FormFiller {
 
       case FieldType.DESCRIPTION:
         return experience?.description || null;
+
+      case FieldType.PROJECT_NAME:
+        return project?.name || null;
+
+      case FieldType.PROJECT_ROLE:
+        return project?.role || null;
+
+      case FieldType.PROJECT_START_DATE:
+        return projectDates.start || null;
+
+      case FieldType.PROJECT_END_DATE:
+        return projectDates.end || null;
+
+      case FieldType.PROJECT_DESCRIPTION:
+        return project?.description || null;
 
       case FieldType.AWARD_NAME:
         return award?.name || null;
