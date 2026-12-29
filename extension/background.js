@@ -42,6 +42,10 @@ const ROUTES = {
     method: 'POST',
     body: JSON.stringify(msg.payload || {}),
   }),
+  'ch:learn-profile': (msg) => apiFetch('/api/extension/learn-profile', {
+    method: 'POST',
+    body: JSON.stringify(msg.payload || {}),
+  }),
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

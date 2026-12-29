@@ -259,6 +259,11 @@ class ExtensionRegisterRequest(BaseModel):
     note: str = ""
 
 
+class ExtensionLearnRequest(BaseModel):
+    fields: list[dict[str, Any]] = Field(default_factory=list)
+    overwrite: bool = False
+
+
 class ScheduleUpdateRequest(BaseModel):
     enabled: bool | None = None
     interval_minutes: int | None = None
@@ -1433,6 +1438,44 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             source="extension",
         )
         return {"application": rec, "linked_job_id": ""}
+
+    @app.post("/api/extension/learn-profile")
+    def extension_learn_profile(req: ExtensionLearnRequest) -> dict[str, Any]:
+        """将用户在网页表单里手动补填的字段回写到本机填表资料（标准字段优先，其余进 custom_fields）。"""
+        from .autofill import guess_field
+
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        custom = dict(prof.get("custom_fields") or {})
+        standard_keys = {f["key"] for f in PROFILE_FIELDS}
+        added_standard: list[str] = []
+        added_custom: list[str] = []
+
+        for item in req.fields[:60]:
+            label = str(item.get("label") or "").strip()[:50]
+            value = str(item.get("value") or "").strip()[:300]
+            if not label or not value:
+                continue
+            key = guess_field(label)
+            if key and key in standard_keys:
+                if req.overwrite or not str(prof.get(key) or "").strip():
+                    prof[key] = value
+                    if key not in added_standard:
+                        added_standard.append(key)
+            else:
+                if req.overwrite or not str(custom.get(label) or "").strip():
+                    custom[label] = value
+                    if label not in added_custom:
+                        added_custom.append(label)
+
+        prof["custom_fields"] = custom
+        saved = save_autofill_profile(prof, app.state.autofill_profile_path)
+        return {
+            "ok": True,
+            "added_standard": added_standard,
+            "added_custom": added_custom,
+            "total_saved": len(added_standard) + len(added_custom),
+            "profile": saved,
+        }
 
     # 构建后的前端静态资源
     if DIST_DIR.exists():

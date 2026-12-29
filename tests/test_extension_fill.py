@@ -134,6 +134,22 @@ class ExtensionApiTests(unittest.TestCase):
                 # 尚未上传/生成 PDF 时返回 404
                 self.assertEqual(client.get("/api/extension/resume-pdf").status_code, 404)
 
+                # 回写补全资料：标准字段归入主字段，未知字段归入 custom_fields
+                learned = client.post("/api/extension/learn-profile", json={
+                    "fields": [
+                        {"label": "政治面貌", "value": "共青团员"},
+                        {"label": "期望月薪", "value": "25k"},
+                        {"label": "姓名", "value": "不应该覆盖已有姓名"},
+                    ]
+                })
+                self.assertEqual(learned.status_code, 200)
+                ldata = learned.json()
+                self.assertIn("political_status", ldata["added_standard"])
+                self.assertIn("期望月薪", ldata["added_custom"])
+                self.assertEqual(ldata["profile"]["name"], "李四")
+                self.assertEqual(ldata["profile"]["political_status"], "共青团员")
+                self.assertEqual(ldata["profile"]["custom_fields"]["期望月薪"], "25k")
+
 
 if __name__ == "__main__":
     unittest.main()

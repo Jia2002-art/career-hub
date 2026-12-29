@@ -1,8 +1,8 @@
-// Career Hub 网申助手内容脚本 v1.1：
-// 1. 规则 + AI 语义混合自动填表（支持北森 Phoenix / Moka / AntD / Element / 原生表单）
-// 2. DataTransfer 自动上传最新简历 PDF（直连本机 Career Hub）
+// Career Hub 网申助手内容脚本 v1.2：
+// 1. 规则 + AI 语义混合填表（支持北森 Phoenix / Moka / AntD / Element：文本、只读下拉框、隐藏式单选、原生下拉）
+// 2. DataTransfer 自动上传最新简历 PDF
 // 3. AI 框选补填（拖拽画框，仅对该区域空白字段走 AI 语义映射）
-// 4. 页内信息浮窗（Shadow DOM 隔离，逐字段点击直接写入当前聚焦框并复制，一键登记投递）
+// 4. 页内常驻悬浮信息抽屉（仅点 × 关闭，点外部绝不关闭；支持逐字段点填、回写手动补填的新信息到资料库、登记已投递）
 (() => {
   if (window.__chExtLoaded) return
   window.__chExtLoaded = true
@@ -21,11 +21,16 @@
     '.field-title', '.item-title', '.question-title', '[class*="label"]', '[class*="Label"]',
     '[class*="field-title"]', '[class*="fieldTitle"]', '[class*="item-title"]', '[class*="itemTitle"]',
   ].join(',')
-  const CUSTOM_SELECT_SEL = '.ant-select,.el-select,.arco-select,.ivu-select,.phoenix-select,[role="combobox"]'
+  const CUSTOM_SELECT_SEL = [
+    '.ant-select', '.el-select', '.arco-select', '.ivu-select', '.phoenix-select',
+    '[role="combobox"]', '[class*="select-selector"]', '[class*="Select-control"]',
+  ].join(',')
   const OPTION_SEL = [
     '.ant-select-item-option', '.el-select-dropdown__item', '.arco-select-option',
     '.ivu-select-item', '.phoenix-select-dropdown-menu-item', '[class*="select-item"]',
+    '[class*="dropdown-item"]', '[class*="option-item"]', '[class*="select-option"]',
     '[role="option"]', '.ant-cascader-menu-item',
+    '[class*="dropdown"] li', '[class*="popper"] li', '[class*="popup"] li', '[class*="select-list"] li',
   ].join(',')
 
   const clean = (s) => String(s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()
@@ -33,7 +38,6 @@
   const textOf = (el) => clean(el ? (el.innerText || el.textContent || '') : '')
   const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
-  // 记录用户最近一次聚焦的可编辑控件，供浮窗点击直接写入
   let lastEditable = null
   document.addEventListener('focusin', (e) => {
     const t = e.target
@@ -53,9 +57,16 @@
     return r.width > 1 && r.height > 1
   }
 
+  const radioVisible = (el) => {
+    if (visible(el)) return true
+    const wrap = el.closest('label, .ant-radio-wrapper, .el-radio, .phoenix-radio, [class*="radio"]') || el.parentElement
+    return visible(wrap)
+  }
+
   const inRect = (el, box) => {
     if (!box) return true
-    const r = el.getBoundingClientRect()
+    const target = visible(el) ? el : (el.closest('label') || el.parentElement || el)
+    const r = target.getBoundingClientRect()
     const cx = r.left + r.width / 2
     const cy = r.top + r.height / 2
     return cx >= box.left && cx <= box.right && cy >= box.top && cy <= box.bottom
@@ -104,6 +115,16 @@
     return ''
   }
 
+  const looksLikeDropdownInput = (el) => {
+    if (!el || el.tagName.toLowerCase() !== 'input') return false
+    const ph = (el.getAttribute('placeholder') || '').toLowerCase()
+    const cls = `${el.className || ''} ${el.parentElement?.className || ''}`.toLowerCase()
+    if (/请选择|select|choose/.test(ph)) return true
+    if (el.readOnly && /select|dropdown|picker|cascader|combo/.test(cls)) return true
+    if (el.getAttribute('aria-haspopup') === 'listbox' || el.getAttribute('role') === 'combobox') return true
+    return false
+  }
+
   function scanControls(filterBox = null, onlyEmpty = false) {
     document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR))
     const controls = []
@@ -112,6 +133,7 @@
 
     const customRoots = []
     document.querySelectorAll(CUSTOM_SELECT_SEL).forEach(el => {
+      if (el.closest('#ch-ext-drawer-host')) return
       if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || !visible(el) || !inRect(el, filterBox)) return
       const outer = el.closest('.ant-select,.el-select,.arco-select,.ivu-select,.phoenix-select')
       const root = outer || el
@@ -121,6 +143,8 @@
       if (/disabled/.test(cls) || root.getAttribute('aria-disabled') === 'true') return
       customRoots.push(root)
       const inp = root.querySelector('input')
+      const curVal = clip(textOf(root) || inp?.value || '', 60)
+      if (onlyEmpty && curVal && !/^(请选择|select)/i.test(curVal)) return
       controls.push({
         idx: tag(root),
         kind: 'custom_select',
@@ -141,18 +165,25 @@
       const tagName = el.tagName.toLowerCase()
       const type = (el.getAttribute('type') || (tagName === 'input' ? 'text' : tagName)).toLowerCase()
       if (tagName === 'input' && ['hidden', 'submit', 'button', 'reset', 'image', 'password', 'search'].includes(type)) return
-      if (el.closest('.ant-select,.el-select,.arco-select,.ivu-select,.phoenix-select')) return
+      if (customRoots.some(r => r.contains(el))) return
       if (tagName === 'input' && type === 'file') {
         if (!filterBox || inRect(el, filterBox)) {
           controls.push({ idx: tag(el), kind: 'file', type: 'file', label: labelFor(el), disabled: !!el.disabled })
         }
         return
       }
-      if (!visible(el) || !inRect(el, filterBox)) return
+      const isVis = type === 'radio' ? radioVisible(el) : visible(el)
+      if (!isVis || !inRect(el, filterBox)) return
+      const isDropdownInput = tagName === 'input' && type === 'text' && looksLikeDropdownInput(el)
       if (onlyEmpty && tagName !== 'select' && type !== 'radio' && type !== 'checkbox' && clean(el.value)) return
+      const kind = tagName === 'select'
+        ? 'select'
+        : (type === 'radio' || type === 'checkbox'
+          ? type
+          : (isDropdownInput ? 'custom_select' : 'text'))
       const base = {
         idx: tag(el),
-        kind: tagName === 'select' ? 'select' : (type === 'radio' || type === 'checkbox' ? type : 'text'),
+        kind,
         type,
         label: labelFor(el),
         placeholder: clip(el.getAttribute('placeholder'), 60),
@@ -161,12 +192,12 @@
         id: el.id || '',
         autocomplete: el.getAttribute('autocomplete') || '',
         disabled: !!el.disabled,
-        readonly: !!el.readOnly,
+        readonly: isDropdownInput ? false : !!el.readOnly,
       }
       if (tagName === 'select') {
         base.options = Array.from(el.options).map(o => ({ value: o.value || '', text: clip(o.text || '', 60) }))
       } else if (type === 'radio') {
-        const wrap = el.closest('label')
+        const wrap = el.closest('label, .ant-radio-wrapper, .el-radio, .phoenix-radio')
         base.option_text = clip((wrap ? textOf(wrap) : textOf(el.nextElementSibling)) || el.value, 40)
         base.value = el.value || ''
       }
@@ -174,6 +205,52 @@
     })
 
     return controls
+  }
+
+  // 扫描当前页面所有「已填写」的字段，供回写补充到 Career Hub 资料库
+  function scanFilledValues() {
+    const seen = new Set()
+    const out = []
+    const add = (label, value) => {
+      const l = clean(label).replace(/^[*＊]+|[*＊:：]+$/g, '').trim()
+      const v = clean(value)
+      if (!l || !v || l.length > 40 || v.length > 260) return
+      if (/^(请选择|请输入|请填写|是|否|同意)$/.test(v)) return
+      const key = `${l}::${v}`
+      if (seen.has(key)) return
+      seen.add(key)
+      out.push({ label: l, value: v })
+    }
+
+    document.querySelectorAll('input,textarea,select').forEach(el => {
+      if (el.closest('#ch-ext-drawer-host')) return
+      const tag = el.tagName.toLowerCase()
+      const type = (el.getAttribute('type') || 'text').toLowerCase()
+      if (tag === 'input' && ['hidden', 'submit', 'button', 'reset', 'image', 'password', 'file', 'checkbox'].includes(type)) return
+      if (type === 'radio') {
+        if (!el.checked) return
+        const wrap = el.closest('label, .ant-radio-wrapper, .el-radio, .phoenix-radio')
+        const opt = wrap ? textOf(wrap) : el.value
+        add(labelFor(el), opt)
+        return
+      }
+      if (!visible(el)) return
+      if (tag === 'select') {
+        const opt = el.options[el.selectedIndex]
+        if (opt && opt.value) add(labelFor(el), opt.text)
+      } else if (clean(el.value)) {
+        add(labelFor(el) || el.getAttribute('placeholder') || el.name, el.value)
+      }
+    })
+
+    document.querySelectorAll(CUSTOM_SELECT_SEL).forEach(el => {
+      if (el.closest('#ch-ext-drawer-host') || !visible(el)) return
+      const lbl = labelFor(el)
+      const val = textOf(el)
+      if (lbl && val && val !== lbl) add(lbl, val)
+    })
+
+    return out
   }
 
   function setNativeValue(el, value) {
@@ -198,7 +275,6 @@
   async function uploadResumePdf() {
     const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter(el => !el.disabled)
     if (!fileInputs.length) return { ok: false, error: '当前页面未找到文件上传控件' }
-    // 优先选带「简历 / resume / cv / 附件」语义或 accept 含 pdf 的 file input
     let target = fileInputs[0]
     let bestScore = -1
     for (const el of fileInputs) {
@@ -224,6 +300,18 @@
     return { ok: true, filename: file.name }
   }
 
+  function findMatchingOption(targetLower) {
+    const opts = Array.from(document.querySelectorAll(OPTION_SEL)).filter(o => {
+      if (!visible(o) || o.closest('#ch-ext-drawer-host')) return false
+      const t = textOf(o)
+      return t.length > 0 && t.length <= 50
+    })
+    return opts.find(o => textOf(o).toLowerCase() === targetLower)
+      || opts.find(o => textOf(o).toLowerCase().includes(targetLower))
+      || opts.find(o => targetLower.includes(textOf(o).toLowerCase()) && textOf(o).length >= 2)
+      || null
+  }
+
   async function applyPlan(plans) {
     let filled = 0
     let failed = 0
@@ -232,8 +320,13 @@
       if (!el) { failed++; continue }
       try {
         if (item.kind === 'radio') {
-          const wrap = el.closest('label') || el
+          const wrap = el.closest('label, .ant-radio-wrapper, .el-radio, .phoenix-radio') || el
+          wrap.scrollIntoView({ block: 'center' })
           wrap.click()
+          if (el instanceof HTMLInputElement && !el.checked) {
+            el.checked = true
+            el.dispatchEvent(new Event('change', { bubbles: true }))
+          }
           filled++
         } else if (item.kind === 'select') {
           const val = String(item.value || '')
@@ -247,16 +340,27 @@
           }
         } else if (item.kind === 'custom_select') {
           el.scrollIntoView({ block: 'center' })
+          // 触发 mousedown + click（部分 React/北森下拉监听 mousedown）
+          el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
           el.click()
-          await sleep(220)
+          const innerInp = el.tagName === 'INPUT' ? el : el.querySelector('input')
+          if (innerInp && innerInp !== el) {
+            innerInp.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+            innerInp.click()
+          }
+          await sleep(280)
           const target = String(item.value || '').trim().toLowerCase()
-          const opts = Array.from(document.querySelectorAll(OPTION_SEL)).filter(visible)
-          const hit = opts.find(o => textOf(o).toLowerCase() === target)
-            || opts.find(o => textOf(o).toLowerCase().includes(target))
-            || opts.find(o => target.includes(textOf(o).toLowerCase()) && textOf(o).length >= 2)
+          let hit = findMatchingOption(target)
+          if (!hit && innerInp && !innerInp.readOnly) {
+            // 搜索型下拉：输入关键字触发过滤选项
+            setNativeValue(innerInp, String(item.value || '').slice(0, 20))
+            await sleep(380)
+            hit = findMatchingOption(target)
+          }
           if (hit) {
+            hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
             hit.click()
-            await sleep(120)
+            await sleep(140)
             filled++
           } else {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -274,7 +378,6 @@
     return { filled, failed }
   }
 
-  // 页内轻提示
   let toastTimer = null
   function showToast(text, isErr = false) {
     if (!IS_TOP) return
@@ -291,7 +394,7 @@
     const box = document.createElement('div')
     Object.assign(box.style, {
       position: 'fixed', left: '50%', bottom: '24px', transform: 'translateX(-50%)',
-      zIndex: '2147483647', maxWidth: '420px', padding: '9px 16px', borderRadius: '999px',
+      zIndex: '2147483647', maxWidth: '440px', padding: '9px 16px', borderRadius: '999px',
       background: isErr ? '#991b1b' : '#0f172a', color: '#fff',
       fontSize: '12.5px', lineHeight: '1.4', boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
       fontFamily: '-apple-system, "Segoe UI", "Microsoft YaHei", sans-serif',
@@ -299,7 +402,7 @@
     box.textContent = text
     root.appendChild(box)
     clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => { host.remove() }, 4000)
+    toastTimer = setTimeout(() => { host.remove() }, 4200)
   }
 
   async function copyText(val) {
@@ -443,7 +546,6 @@
       }
       cleanup()
       if (box.right - box.left < 20 || box.bottom - box.top < 20) return
-      // 提取框内标题上下文给 AI
       const heading = Array.from(document.querySelectorAll('h1,h2,h3,h4,legend,.title,[class*="title"]'))
         .filter(el => visible(el) && inRect(el, box))
         .map(el => textOf(el)).filter(Boolean).slice(0, 3).join(' / ')
@@ -451,10 +553,16 @@
     })
   }
 
-  // ---- 页内悬浮信息抽屉（仅顶层窗口） ----
+  // ---- 页内常驻悬浮信息抽屉（仅点击 × 关闭，点击外部绝不关闭） ----
   let drawerOpen = false
   let drawerTab = 'basic'
   let bundleCache = null
+  let learnItems = []
+
+  async function refreshBundle() {
+    const res = await chrome.runtime.sendMessage({ type: 'ch:bundle' })
+    if (res?.ok) bundleCache = res.data
+  }
 
   async function ensureDrawer(openNow = false) {
     if (!IS_TOP) return
@@ -467,10 +575,7 @@
       host.attachShadow({ mode: 'open' })
     }
     if (openNow) drawerOpen = true
-    if (drawerOpen && !bundleCache) {
-      const res = await chrome.runtime.sendMessage({ type: 'ch:bundle' })
-      if (res?.ok) bundleCache = res.data
-    }
+    if (drawerOpen && !bundleCache) await refreshBundle()
     renderDrawer(host.shadowRoot)
   }
 
@@ -480,7 +585,7 @@
     style.textContent = `
       * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
       .handle {
-        position: fixed; right: 0; top: 44%; z-index: 2147483645;
+        position: fixed; right: 0; top: 42%; z-index: 2147483645;
         background: #2563eb; color: #fff; border: 0; border-radius: 10px 0 0 10px;
         padding: 10px 8px; cursor: pointer; font-size: 12px; font-weight: 600;
         writing-mode: vertical-rl; letter-spacing: 2px;
@@ -488,9 +593,9 @@
       }
       .handle:hover { background: #1d4ed8; }
       .panel {
-        position: fixed; right: 12px; top: 64px; bottom: 24px; width: 320px; z-index: 2147483645;
+        position: fixed; right: 12px; top: 56px; bottom: 20px; width: 332px; z-index: 2147483645;
         background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px;
-        box-shadow: 0 14px 36px rgba(15,23,42,0.2); display: flex; flex-direction: column; overflow: hidden;
+        box-shadow: 0 14px 36px rgba(15,23,42,0.22); display: flex; flex-direction: column; overflow: hidden;
         color: #0f172a; font-size: 12.5px;
       }
       .head {
@@ -498,8 +603,11 @@
         padding: 10px 12px; background: #0f172a; color: #fff;
       }
       .head strong { font-size: 13px; }
-      .xbtn { border: 0; background: transparent; color: #cbd5e1; cursor: pointer; font-size: 16px; }
-      .xbtn:hover { color: #fff; }
+      .xbtn {
+        border: 0; background: rgba(255,255,255,0.12); color: #fff; cursor: pointer;
+        font-size: 12px; padding: 3px 9px; border-radius: 6px;
+      }
+      .xbtn:hover { background: rgba(255,255,255,0.24); }
       .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; padding: 8px 10px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
       .abtn {
         padding: 6px 4px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff;
@@ -509,8 +617,8 @@
       .abtn:hover { filter: brightness(0.96); }
       .tabs { display: flex; border-bottom: 1px solid #e2e8f0; background: #fff; }
       .tab {
-        flex: 1; border: 0; background: transparent; padding: 8px 4px; cursor: pointer;
-        font-size: 12px; font-weight: 600; color: #64748b; border-bottom: 2px solid transparent;
+        flex: 1; border: 0; background: transparent; padding: 8px 2px; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; color: #64748b; border-bottom: 2px solid transparent;
       }
       .tab.on { color: #2563eb; border-bottom-color: #2563eb; }
       .body { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 7px; }
@@ -519,10 +627,14 @@
         cursor: pointer; text-align: left; transition: border-color .12s;
       }
       .item:hover { border-color: #2563eb; background: #eff6ff; }
+      .learn-row {
+        display: flex; align-items: flex-start; gap: 7px; padding: 7px 9px;
+        border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc;
+      }
       .lbl { font-size: 11px; color: #64748b; margin-bottom: 2px; }
       .val { font-size: 12px; color: #0f172a; word-break: break-word; white-space: pre-wrap; max-height: 78px; overflow: hidden; }
       .sec-title { font-size: 11.5px; font-weight: 700; color: #2563eb; margin: 4px 0 2px; }
-      .tip { font-size: 11px; color: #64748b; padding: 4px 2px; }
+      .tip { font-size: 11px; color: #64748b; padding: 2px; line-height: 1.45; }
       .inp { width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 12px; margin-bottom: 6px; }
     `
     root.appendChild(style)
@@ -531,7 +643,7 @@
       const btn = document.createElement('button')
       btn.className = 'handle'
       btn.textContent = '⚡ 网申助手'
-      btn.title = '展开 Career Hub 信息浮窗（Alt+W）'
+      btn.title = '展开 Career Hub 悬浮窗（Alt+W），展开后仅点「关闭」才会收起'
       btn.onclick = () => { drawerOpen = true; ensureDrawer(true) }
       root.appendChild(btn)
       return
@@ -546,7 +658,7 @@
     title.textContent = 'Career Hub 网申助手'
     const closeBtn = document.createElement('button')
     closeBtn.className = 'xbtn'
-    closeBtn.textContent = '×'
+    closeBtn.textContent = '关闭 ×'
     closeBtn.onclick = () => { drawerOpen = false; renderDrawer(root) }
     head.append(title, closeBtn)
 
@@ -559,7 +671,7 @@
     const bBox = document.createElement('button')
     bBox.className = 'abtn'
     bBox.textContent = '🎯 框选补填'
-    bBox.onclick = () => { drawerOpen = false; renderDrawer(root); startBoxSelect() }
+    bBox.onclick = () => startBoxSelect()
     const bPdf = document.createElement('button')
     bPdf.className = 'abtn'
     bPdf.textContent = '📎 传 PDF'
@@ -571,11 +683,18 @@
 
     const tabs = document.createElement('div')
     tabs.className = 'tabs'
-    for (const [id, label] of [['basic', '基本信息'], ['resume', '简历经历'], ['reg', '登记投递']]) {
+    for (const [id, label] of [['basic', '基本信息'], ['resume', '简历经历'], ['learn', '💾 回写补全'], ['reg', '登记投递']]) {
       const t = document.createElement('button')
       t.className = `tab ${drawerTab === id ? 'on' : ''}`
       t.textContent = label
-      t.onclick = () => { drawerTab = id; renderDrawer(root) }
+      t.onclick = () => {
+        drawerTab = id
+        if (id === 'learn') {
+          const existingVals = new Set((bundleCache?.basic_items || []).map(x => clean(x.value)))
+          learnItems = scanFilledValues().map(f => ({ ...f, checked: !existingVals.has(clean(f.value)) }))
+        }
+        renderDrawer(root)
+      }
       tabs.appendChild(t)
     }
 
@@ -590,12 +709,11 @@
     } else if (drawerTab === 'basic') {
       const hint = document.createElement('div')
       hint.className = 'tip'
-      hint.textContent = '先点中网页输入框，再点下方卡片即可直接写入并复制：'
+      hint.textContent = '浮窗保持常驻（仅点右上角关闭）。先点中网页输入框，再点下方卡片即可直接写入并复制：'
       body.appendChild(hint)
       for (const it of (bundleCache.basic_items || [])) {
         const card = document.createElement('button')
         card.className = 'item'
-        card.innerHTML = ''
         const l = document.createElement('div')
         l.className = 'lbl'
         l.textContent = `${it.label} · ${it.group}`
@@ -632,6 +750,74 @@
           body.appendChild(card)
         }
       }
+    } else if (drawerTab === 'learn') {
+      const hint = document.createElement('div')
+      hint.className = 'tip'
+      hint.textContent = '手动填完表单后，勾选下面新增的信息回写到 Career Hub 资料库，下次投递就会自动填写：'
+      body.appendChild(hint)
+
+      const rescanBtn = document.createElement('button')
+      rescanBtn.className = 'abtn'
+      rescanBtn.style.width = '100%'
+      rescanBtn.textContent = '↻ 重新扫描当前页已填字段'
+      rescanBtn.onclick = () => {
+        const existingVals = new Set((bundleCache?.basic_items || []).map(x => clean(x.value)))
+        learnItems = scanFilledValues().map(f => ({ ...f, checked: !existingVals.has(clean(f.value)) }))
+        renderDrawer(root)
+      }
+      body.appendChild(rescanBtn)
+
+      if (!learnItems.length) {
+        const empty = document.createElement('div')
+        empty.className = 'tip'
+        empty.textContent = '当前页暂未扫描到已填写的字段。你先在网页表单里补填完，再点上方「重新扫描」。'
+        body.appendChild(empty)
+      } else {
+        for (const item of learnItems) {
+          const row = document.createElement('label')
+          row.className = 'learn-row'
+          const cb = document.createElement('input')
+          cb.type = 'checkbox'
+          cb.checked = !!item.checked
+          cb.onchange = () => { item.checked = cb.checked }
+          const info = document.createElement('div')
+          info.style.flex = '1'
+          const l = document.createElement('div')
+          l.className = 'lbl'
+          l.textContent = item.label
+          const v = document.createElement('div')
+          v.className = 'val'
+          v.textContent = item.value
+          info.append(l, v)
+          row.append(cb, info)
+          body.appendChild(row)
+        }
+        const saveBtn = document.createElement('button')
+        saveBtn.className = 'abtn pri'
+        saveBtn.style.width = '100%'
+        saveBtn.style.padding = '8px'
+        saveBtn.textContent = '💾 保存勾选字段到 Career Hub 资料库'
+        saveBtn.onclick = async () => {
+          const picked = learnItems.filter(x => x.checked).map(x => ({ label: x.label, value: x.value }))
+          if (!picked.length) {
+            showToast('请至少勾选 1 个要补充保存的字段', true)
+            return
+          }
+          const res = await chrome.runtime.sendMessage({
+            type: 'ch:learn-profile',
+            payload: { fields: picked, overwrite: false },
+          })
+          if (res?.ok) {
+            await refreshBundle()
+            showToast(`✓ 已补充保存 ${res.data.total_saved} 项到 Career Hub 资料库，下次将自动填写`)
+            drawerTab = 'basic'
+            renderDrawer(root)
+          } else {
+            showToast(`保存失败：${res?.error || '未知错误'}`, true)
+          }
+        }
+        body.appendChild(saveBtn)
+      }
     } else {
       const cInp = document.createElement('input')
       cInp.className = 'inp'
@@ -660,7 +846,6 @@
     root.appendChild(panel)
   }
 
-  // 在疑似招聘/表单页自动挂载右侧极简把手（不挡视线）
   if (IS_TOP && /italent|moka|mokahr|zhiye|beisen|jobs\.|careers\.|campus\.|join\.|zhaopin|liepin|lagou|shixiseng|nowcoder|boss|zhipin/i.test(location.href)) {
     setTimeout(() => { ensureDrawer(false) }, 900)
   }
