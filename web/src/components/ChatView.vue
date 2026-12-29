@@ -56,6 +56,12 @@ const TOOL_LABELS: Record<string, string> = {
   create_resume: '新建简历',
   save_resume_version: '保存简历新版本',
   rollback_resume: '回滚简历版本',
+  list_job_recommendations: '查询推荐职位',
+  list_job_sources: '查看职位信息源',
+  fetch_job_sources: '拉取职位信息源',
+  block_company: '屏蔽/恢复公司',
+  get_autofill_profile: '读取求职资料库',
+  update_autofill_profile: '更新求职资料库',
 }
 
 function toolLabel(name: string): string {
@@ -541,7 +547,7 @@ onBeforeUnmount(() => {
     <div class="chat-topbar">
       <div class="chat-topbar-left">
         <h2>AI 对话助手</h2>
-        <span class="chat-cap-pill">22 项本地工具 · 支持直读/润色/出 PDF · 写操作需确认</span>
+        <span class="chat-cap-pill">28 项本地工具 · 覆盖面经/简历/职位/资料/投递 · 写操作需确认</span>
       </div>
     </div>
 

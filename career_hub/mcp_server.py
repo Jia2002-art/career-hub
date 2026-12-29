@@ -18,8 +18,15 @@ from pathlib import Path
 from typing import Any
 
 from .applications import ApplicationStore
+from .autofill import (
+    DEFAULT_PROFILE_PATH as DEFAULT_AUTOFILL_PROFILE_PATH,
+    load_profile as load_autofill_profile,
+    profile_ready,
+    save_profile as save_autofill_profile,
+)
 from .classifier import is_promotional_post
 from .diagnostician import diagnose
+from .jobs import DEFAULT_JOBS_DB, JobStore
 from .pipeline import run_export, run_import, run_nowcoder
 from .profile import Profile, match_post, profile_summary, suggest_from_favorites
 from .resume_builder import build_resume, list_styles
@@ -74,10 +81,14 @@ class MCPServer:
         export_dir: Path = DEFAULT_EXPORT_DIR,
         raw_dir: Path = DEFAULT_RAW_DIR,
         apps: ApplicationStore | None = None,
+        jobs: JobStore | None = None,
+        autofill_profile_path: Path = DEFAULT_AUTOFILL_PROFILE_PATH,
     ) -> None:
         self.store = store or Store(DEFAULT_DB)
         self.resumes = resumes or ResumeStore(DEFAULT_RESUME_DB)
         self.apps = apps or ApplicationStore(self.resumes.db_path, resumes=self.resumes)
+        self.jobs = jobs or JobStore(DEFAULT_JOBS_DB, applications=self.apps, resumes=self.resumes)
+        self.autofill_profile_path = Path(autofill_profile_path)
         self.export_dir = export_dir
         self.raw_dir = raw_dir
 
@@ -287,6 +298,78 @@ class MCPServer:
                     "confirm": {"type": "boolean", "default": False},
                 }, ["app_id"]),
             },
+            {
+                "name": "list_job_recommendations",
+                "description": "查询职位推荐列表（已自动排除已投递与已屏蔽公司，按表内更新时间倒序），返回统计与职位详情（公司、岗位、地点、内推码、链接）。",
+                "inputSchema": _schema({
+                    "q": {"type": "string", "default": "", "description": "按公司/岗位/地点/备注关键词筛选"},
+                    "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100},
+                }),
+            },
+            {
+                "name": "list_job_sources",
+                "description": "列出已配置的职位信息源（名称、地址、类型、启用状态、上次拉取状态）与当前屏蔽公司列表。",
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "fetch_job_sources",
+                "description": "【写操作·需确认】拉取职位信息源并自动去重入库；不传 source_id 则拉取全部已启用源。",
+                "inputSchema": _schema({
+                    "source_id": {"type": "string", "default": "", "description": "可选：指定单个信息源 id"},
+                    "confirm": {"type": "boolean", "default": False},
+                }),
+            },
+            {
+                "name": "block_company",
+                "description": "【写操作·需确认】屏蔽或取消屏蔽某家公司，屏蔽后该公司职位不再出现在职位推荐列表。",
+                "inputSchema": _schema({
+                    "company": {"type": "string", "description": "公司名称"},
+                    "reason": {"type": "string", "default": "不感兴趣"},
+                    "unblock": {"type": "boolean", "default": False, "description": "传 true 表示恢复/取消屏蔽"},
+                    "confirm": {"type": "boolean", "default": False},
+                }, ["company"]),
+            },
+            {
+                "name": "get_autofill_profile",
+                "description": "读取本地结构化求职资料库（个人基本信息、多段教育/实习/项目经历、技能、获奖、证书与自定义字段），供网申填表与浏览器扩展同步使用。",
+                "inputSchema": _schema({}),
+            },
+            {
+                "name": "update_autofill_profile",
+                "description": "【写操作·需确认】更新本地结构化求职资料库。只覆盖传入的字段，未传字段保持不变。",
+                "inputSchema": _schema({
+                    "name": {"type": "string"},
+                    "gender": {"type": "string"},
+                    "phone": {"type": "string"},
+                    "email": {"type": "string"},
+                    "birthday": {"type": "string"},
+                    "political_status": {"type": "string"},
+                    "wechat": {"type": "string"},
+                    "ethnicity": {"type": "string"},
+                    "hometown": {"type": "string"},
+                    "school": {"type": "string"},
+                    "major": {"type": "string"},
+                    "degree": {"type": "string"},
+                    "graduation_year": {"type": "string"},
+                    "target_city": {"type": "string"},
+                    "current_city": {"type": "string"},
+                    "target_position": {"type": "string"},
+                    "referral_code": {"type": "string"},
+                    "available_time": {"type": "string"},
+                    "github": {"type": "string"},
+                    "self_evaluation": {"type": "string"},
+                    "hobbies": {"type": "string"},
+                    "resume_id": {"type": "string"},
+                    "education": {"type": "array", "items": {"type": "object"}},
+                    "experience": {"type": "array", "items": {"type": "object"}},
+                    "projects": {"type": "array", "items": {"type": "object"}},
+                    "awards": {"type": "array", "items": {"type": "object"}},
+                    "certifications": {"type": "array", "items": {"type": "object"}},
+                    "skills": {"type": "array", "items": {"type": "string"}},
+                    "custom_fields": {"type": "object"},
+                    "confirm": {"type": "boolean", "default": False},
+                }),
+            },
         ]
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -452,7 +535,6 @@ class MCPServer:
             return _ok(build_resume(content, a.get("style_id", "backend-impact"), role, self.store))
 
         if name == "export_resume_pdf":
-            from .autofill import load_profile as load_autofill_profile
             from .resume_pdf_export import PdfExportError, render_resume_pdf
 
             r = self.resumes.get_resume(a["resume_id"])
@@ -467,7 +549,7 @@ class MCPServer:
                     ver["content"],
                     title=r["title"],
                     target_role=r.get("target_role", ""),
-                    profile=load_autofill_profile(),
+                    profile=load_autofill_profile(self.autofill_profile_path),
                     include_photo=bool(a.get("include_photo", True)),
                 )
             except PdfExportError as exc:
@@ -649,6 +731,77 @@ class MCPServer:
                 return _ok(self.apps.advance(rec["id"], stage or None, a.get("date", ""), a.get("note", "")))
             except ValueError as exc:
                 return _fail(str(exc))
+
+        if name == "list_job_recommendations":
+            q = str(a.get("q") or "")
+            limit = min(max(1, int(a.get("limit", 20))), 100)
+            return _ok(self.jobs.recommendations(q=q, limit=limit))
+
+        if name == "list_job_sources":
+            return _ok({
+                "sources": self.jobs.list_sources(),
+                "blocked_companies": self.jobs.list_blocked(),
+            })
+
+        if name == "fetch_job_sources":
+            sid = str(a.get("source_id") or "").strip()
+            if sid:
+                src = self.jobs.get_source(sid)
+                if not src:
+                    return _fail("信息源不存在")
+                preview = {"mode": "single", "source_id": sid, "name": src["name"], "url": src["url"]}
+            else:
+                enabled = [s for s in self.jobs.list_sources() if s["enabled"]]
+                preview = {
+                    "mode": "all_enabled",
+                    "count": len(enabled),
+                    "sources": [s["name"] for s in enabled],
+                }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            if sid:
+                return _ok(self.jobs.fetch_source(sid))
+            return _ok({"items": self.jobs.fetch_all()})
+
+        if name == "block_company":
+            company = str(a.get("company") or "").strip()
+            if not company:
+                return _fail("公司名称不能为空")
+            unblock = bool(a.get("unblock", False))
+            preview = {
+                "company": company,
+                "action": "取消屏蔽（恢复推荐）" if unblock else f"屏蔽该公司（原因：{a.get('reason') or '不感兴趣'}）",
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            if unblock:
+                from .jobs import norm_company
+                return _ok({"company": company, "unblocked": self.jobs.unblock_company(norm_company(company))})
+            return _ok(self.jobs.block_company(company, str(a.get("reason") or "不感兴趣")))
+
+        if name == "get_autofill_profile":
+            prof = load_autofill_profile(self.autofill_profile_path)
+            return _ok({"profile": prof, "ready": profile_ready(prof)})
+
+        if name == "update_autofill_profile":
+            current = load_autofill_profile(self.autofill_profile_path)
+            patch = {k: v for k, v in a.items() if k != "confirm" and v is not None}
+            if not patch:
+                return _fail("请至少提供一个要更新的资料字段")
+            merged = {**current, **patch}
+            if isinstance(patch.get("custom_fields"), dict):
+                merged["custom_fields"] = {**(current.get("custom_fields") or {}), **patch["custom_fields"]}
+            preview = {
+                "updated_fields": sorted(patch.keys()),
+                "education_count": len(merged.get("education") or []),
+                "experience_count": len(merged.get("experience") or []),
+                "projects_count": len(merged.get("projects") or []),
+                "skills_count": len(merged.get("skills") or []),
+            }
+            if not a.get("confirm"):
+                return _pending(name, preview)
+            saved = save_autofill_profile(merged, self.autofill_profile_path)
+            return _ok({"profile": saved, "ready": profile_ready(saved)})
 
         return _fail(f"未知工具：{name}")
 

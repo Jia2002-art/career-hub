@@ -34,6 +34,7 @@ SYSTEM_PROMPT = """你是 career-hub 的个人求职助手，帮助用户检索�
 WRITE_TOOLS = {
     "nowcoder_collect", "import_files", "update_profile", "add_application",
     "advance_application", "create_resume", "save_resume_version", "rollback_resume",
+    "fetch_job_sources", "block_company", "update_autofill_profile",
 }
 
 EventCallback = Callable[[str, dict[str, Any]], None]

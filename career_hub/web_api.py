@@ -301,7 +301,10 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     chat_store = ChatStore(chat_db_path)
     jobs = JobStore(jobs_db_path, applications=apps, resumes=resumes)
     apply_browser = ApplyBrowser()
-    mcp = MCPServer(store=store, resumes=resumes, export_dir=export_dir, raw_dir=raw_dir)
+    mcp = MCPServer(
+        store=store, resumes=resumes, export_dir=export_dir, raw_dir=raw_dir,
+        apps=apps, jobs=jobs, autofill_profile_path=autofill_profile_path,
+    )
 
     def _run_scheduled_posts(cfg: dict[str, Any]) -> dict[str, Any]:
         result = run_nowcoder(

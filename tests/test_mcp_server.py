@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from career_hub.jobs import JobStore  # noqa: E402
 from career_hub.mcp_server import MCPServer  # noqa: E402
 from career_hub.resume_store import ResumeStore  # noqa: E402
 from career_hub.store import Store  # noqa: E402
@@ -24,6 +25,8 @@ class MCPServerTests(unittest.TestCase):
         self.server = MCPServer(
             store=Store(base / "posts.db"),
             resumes=ResumeStore(base / "resumes.db"),
+            jobs=JobStore(base / "jobs.db"),
+            autofill_profile_path=base / "autofill_profile.json",
             export_dir=base / "exports",
             raw_dir=base / "raw",
         )
@@ -58,9 +61,12 @@ class MCPServerTests(unittest.TestCase):
         self.assertIn("application_stats", names)
         self.assertIn("add_application", names)
         self.assertIn("advance_application", names)
-        self.assertEqual(len(names), 22)
+        self.assertEqual(len(names), 28)
         self.assertIn("get_resume", names)
         self.assertIn("export_resume_pdf", names)
+        self.assertIn("list_job_recommendations", names)
+        self.assertIn("get_autofill_profile", names)
+        self.assertIn("update_autofill_profile", names)
         for tool in listed["result"]["tools"]:
             if tool["name"] in ("nowcoder_collect", "create_resume", "rollback_resume"):
                 self.assertIn("confirm", tool["inputSchema"]["properties"])
@@ -121,6 +127,67 @@ class MCPServerTests(unittest.TestCase):
         self.assertEqual(preview["preview"]["max_requests"], 16)
         self.assertEqual(preview["preview"]["delay_seconds"], 2.0)
 
+    def test_jobs_and_autofill_tools(self) -> None:
+        # 职位推荐与信息源只读查询
+        sources = self._result("list_job_sources")
+        self.assertIn("sources", sources)
+        self.assertIn("blocked_companies", sources)
+
+        recs = self._result("list_job_recommendations", {"limit": 5})
+        self.assertIn("items", recs)
+        self.assertEqual(recs["total"], 0)
+
+        # 拉取信息源需要两步确认
+        fetch_preview = self._result("fetch_job_sources")
+        self.assertTrue(fetch_preview["requires_confirmation"])
+        self.assertEqual(fetch_preview["action"], "fetch_job_sources")
+
+        # 屏蔽/取消屏蔽公司（两步确认）
+        block_preview = self._result("block_company", {"company": "某某外包公司"})
+        self.assertTrue(block_preview["requires_confirmation"])
+        self.assertEqual(self.server.jobs.list_blocked(), [])
+
+        blocked = self._result("block_company", {"company": "某某外包公司", "confirm": True})
+        self.assertEqual(blocked["company"], "某某外包公司")
+        self.assertEqual(len(self.server.jobs.list_blocked()), 1)
+
+        unblocked = self._result("block_company", {"company": "某某外包公司", "unblock": True, "confirm": True})
+        self.assertTrue(unblocked["unblocked"])
+        self.assertEqual(self.server.jobs.list_blocked(), [])
+
+        # 网申结构化资料读取与更新（两步确认）
+        prof0 = self._result("get_autofill_profile")
+        self.assertFalse(prof0["ready"])
+
+        upd_preview = self._result("update_autofill_profile", {
+            "name": "张三",
+            "phone": "13800138000",
+            "email": "zhangsan@example.com",
+            "education": [{"school": "浙江大学", "major": "计算机科学与技术", "degree": "硕士"}],
+        })
+        self.assertTrue(upd_preview["requires_confirmation"])
+        self.assertEqual(upd_preview["action"], "update_autofill_profile")
+        self.assertFalse(self._result("get_autofill_profile")["ready"])
+
+        updated = self._result("update_autofill_profile", {
+            "name": "张三",
+            "phone": "13800138000",
+            "email": "zhangsan@example.com",
+            "education": [{"school": "浙江大学", "major": "计算机科学与技术", "degree": "硕士"}],
+            "confirm": True,
+        })
+        self.assertTrue(updated["ready"])
+        self.assertEqual(updated["profile"]["name"], "张三")
+        self.assertEqual(updated["profile"]["education"][0]["school"], "浙江大学")
+
+        # 增量合并更新，不丢失已有字段
+        merged = self._result("update_autofill_profile", {
+            "github": "https://github.com/zhangsan",
+            "confirm": True,
+        })
+        self.assertEqual(merged["profile"]["name"], "张三")
+        self.assertEqual(merged["profile"]["github"], "https://github.com/zhangsan")
+
     def test_stdio_transport(self) -> None:
         messages = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
@@ -139,7 +206,7 @@ class MCPServerTests(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         responses = [json.loads(ln) for ln in lines]
         self.assertEqual(responses[0]["id"], 1)
-        self.assertEqual(len(responses[1]["result"]["tools"]), 22)
+        self.assertEqual(len(responses[1]["result"]["tools"]), 28)
         self.assertFalse(responses[2]["result"]["isError"])
 
 
