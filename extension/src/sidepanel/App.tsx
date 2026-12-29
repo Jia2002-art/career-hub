@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { MessageService } from '../shared/message';
 import type {
   FocusedFieldWriteResult,
+  Message,
+  MessageResponse,
   UserProfile,
 } from '../shared/types';
+import type { LLMConfig } from '../services/llm/types';
 import {
   getSidepanelModeFromSearch,
   getTargetWindowIdFromSearch,
@@ -11,6 +14,7 @@ import {
 } from './navigation';
 import { ProfileSections } from './ProfileSections.tsx';
 import { shouldReloadProfile } from '../shared/profileStorageChange';
+import { openCareerHubTab, pushCurrentTabToCareerHub, syncFromCareerHub } from '../shared/careerHubBridge';
 
 type DocumentPictureInPictureApi = {
   window: Window | null;
@@ -24,13 +28,9 @@ type DocumentPictureInPictureApi = {
 
 const locationSearch = typeof window === 'undefined' ? '' : window.location.search;
 const targetWindowId = getTargetWindowIdFromSearch(locationSearch);
-const subtitleText = '点击下方信息字段即可自动复制对应内容；若先点击网页输入框再点击字段，可自动写入，写入失败时也可手动粘贴';
+const subtitleText = '本浮窗保持常驻，仅点击右上角关闭按钮才会收起。先点击网页输入框再点下方字段可直接写入并复制。';
 const hasTargetWindowId = typeof targetWindowId === 'number';
-// 提示气泡显示时长（毫秒）
-const TOAST_DURATION_MS = 1000;
-// 浮动小窗与原生侧边栏共用本页面，按模式决定右上角按钮：
-// - 浮窗(float)：可置顶小窗，但隐藏「打开浮窗」，避免在浮窗里再开浮窗
-// - 侧边栏(panel)：可再开浮窗，但隐藏仅浮窗可用的「置顶小窗」
+const TOAST_DURATION_MS = 2400;
 const sidepanelMode = getSidepanelModeFromSearch(locationSearch);
 const isFloatMode = sidepanelMode === 'float';
 
@@ -40,10 +40,11 @@ export default function App() {
   const [workingKey, setWorkingKey] = useState<string | null>(null);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState<string>('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    void loadInitialData();
+    void bootAndSync();
     const handleStorageChange = (
       changes: Record<string, chrome.storage.StorageChange>,
       areaName: string
@@ -59,21 +60,138 @@ export default function App() {
     };
   }, []);
 
-  const loadInitialData = async () => {
-    setLoading(true);
-    const profileResponse = await MessageService.sendMessage<UserProfile>({
-      type: 'GET_USER_PROFILE',
-    });
-
-    setProfile(profileResponse.success && profileResponse.data ? profileResponse.data : null);
-    setLoading(false);
-  };
-
-  // 显示一个 1 秒后自动消失的提示气泡
   const showToast = (text: string) => {
     setToast(text);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), TOAST_DURATION_MS);
+  };
+
+  const loadInitialData = async () => {
+    const profileResponse = await MessageService.sendMessage<UserProfile>({
+      type: 'GET_USER_PROFILE',
+    });
+    setProfile(profileResponse.success && profileResponse.data ? profileResponse.data : null);
+    setLoading(false);
+  };
+
+  const bootAndSync = async () => {
+    setLoading(true);
+    try {
+      // 打开侧边栏时静默从本机 Career Hub 同步最新资料、PDF 与模型 API 配置
+      await syncFromCareerHub();
+    } catch {
+      // 本机服务未启动时仍使用上次缓存的资料
+    }
+    await loadInitialData();
+  };
+
+  const getActiveTab = async () => {
+    const query = hasTargetWindowId
+      ? { active: true, windowId: targetWindowId }
+      : { active: true, currentWindow: true };
+    const [tab] = await chrome.tabs.query(query);
+    if (!tab?.id) throw new Error('没有可用的当前招聘页');
+    return tab;
+  };
+
+  const sendMessageToActiveTab = async <T,>(tabId: number, message: Message): Promise<MessageResponse<T>> => {
+    let response = await MessageService.sendMessageToTab<T>(tabId, message);
+    if (!response.success && /Receiving end does not exist|Could not establish connection/i.test(response.error || '')) {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+      response = await MessageService.sendMessageToTab<T>(tabId, message);
+    }
+    return response;
+  };
+
+  const ensureLlmSynced = async (): Promise<void> => {
+    let resp = await MessageService.sendMessage<LLMConfig>({ type: 'GET_LLM_CONFIG' });
+    if (!resp.success || !resp.data?.apiKey?.trim() || !resp.data?.model?.trim()) {
+      try {
+        await syncFromCareerHub();
+      } catch {
+        throw new Error('无法连接本机 Career Hub，请确认 python run.py tray 正在运行');
+      }
+      resp = await MessageService.sendMessage<LLMConfig>({ type: 'GET_LLM_CONFIG' });
+    }
+    if (!resp.success || !resp.data?.apiKey?.trim() || !resp.data?.model?.trim()) {
+      openCareerHubTab('chat');
+      throw new Error('请先在 Career Hub「AI 对话 → 模型配置」中填写 API Key');
+    }
+  };
+
+  const handleQuickFill = async () => {
+    if (actionBusy) return;
+    setActionBusy('fill');
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab(tab.id!, { type: 'FILL_FORM' });
+      showToast(res.success ? '✓ 快速填充完成，请核对后自行提交' : `填充失败：${res.error || '未知错误'}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '快速填充失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handleAIScanFill = async () => {
+    if (actionBusy) return;
+    setActionBusy('ai-scan');
+    try {
+      await ensureLlmSynced();
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab(tab.id!, { type: 'START_AI_PAGE_FILL' });
+      showToast(res.success ? '✓ 已启动 AI 扫描填充（使用 Career Hub 模型配置）' : `AI 扫描失败：${res.error || '未知错误'}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'AI 扫描填充失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handleAIRegionFill = async () => {
+    if (actionBusy) return;
+    setActionBusy('ai-region');
+    try {
+      await ensureLlmSynced();
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab(tab.id!, { type: 'START_AI_REGION_FILL' });
+      showToast(res.success ? '请在网页上框选需要补填的区域（Esc 取消）' : `启动框选失败：${res.error || '未知错误'}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'AI 框选补填失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handleManualSync = async () => {
+    if (actionBusy) return;
+    setActionBusy('sync');
+    try {
+      const res = await syncFromCareerHub();
+      await loadInitialData();
+      const extras = [
+        res.hasPdf ? 'PDF' : '',
+        res.llmSynced ? `AI(${res.llmModel})` : '',
+      ].filter(Boolean).join(' + ');
+      showToast(`✓ 已同步：教育${res.educationCount} · 实习${res.experienceCount} · 项目${res.projectCount}${extras ? ' · ' + extras : ''}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '同步失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handlePushApplication = async () => {
+    if (actionBusy) return;
+    setActionBusy('push');
+    try {
+      const r = await pushCurrentTabToCareerHub(hasTargetWindowId ? targetWindowId : undefined);
+      showToast(`✓ 已登记「${r.company} · ${r.position}」到 Career Hub 投递追踪`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '登记失败');
+    } finally {
+      setActionBusy('');
+    }
   };
 
   const handleFieldClick = async (key: string, value: string) => {
@@ -81,26 +199,19 @@ export default function App() {
     setWorkingKey(key);
 
     try {
-      // 先尝试写入网页聚焦的输入框（成功与否都会继续尝试复制）
-      const query = hasTargetWindowId
-        ? { active: true, windowId: targetWindowId }
-        : { active: true, currentWindow: true };
-      const [tab] = await chrome.tabs.query(query);
-      if (tab?.id) {
-        await MessageService.sendMessage<FocusedFieldWriteResult>({
-          type: 'WRITE_FOCUSED_FIELD',
-          payload: { tabId: tab.id, value },
-        }).catch(() => undefined);
-      }
+      const tab = await getActiveTab();
+      await MessageService.sendMessage<FocusedFieldWriteResult>({
+        type: 'WRITE_FOCUSED_FIELD',
+        payload: { tabId: tab.id!, value },
+      }).catch(() => undefined);
     } catch {
-      // 写入失败无需单独提示，下面统一以「复制」为准
+      // 写入失败仍复制
     } finally {
-      // 不管是否成功写入，都尝试复制；仅在复制成功时弹出提示
       try {
         await navigator.clipboard.writeText(value);
-        showToast('已复制到剪贴板');
+        showToast('✓ 已写入并复制到剪贴板');
       } catch {
-        // 复制也失败时不弹提示（按需求仅保留复制成功提示）
+        // ignore
       }
       setWorkingKey(null);
     }
@@ -133,7 +244,7 @@ export default function App() {
       });
 
       copyStylesToPictureWindow(openerDocument, pictureWindow.document);
-      pictureWindow.document.title = '网申信息置顶小窗';
+      pictureWindow.document.title = 'Career Hub 网申置顶浮窗';
       pictureWindow.document.body.appendChild(root);
       setPipWindow(pictureWindow);
 
@@ -154,7 +265,6 @@ export default function App() {
 
   const handleOpenFloatWindow = async () => {
     try {
-      // 复用侧边栏页面以浮动小窗形式打开，沿用当前的目标网页窗口
       await openInfoFloatWindow(hasTargetWindowId ? targetWindowId : undefined);
     } catch (error) {
       showToast(error instanceof Error ? error.message : '打开浮窗失败');
@@ -162,30 +272,18 @@ export default function App() {
   };
 
   if (loading) {
-    return <main className="panel-state">正在加载信息...</main>;
-  }
-
-  if (!profile) {
-    return (
-      <main className="panel-state">
-        <h1>网申信息浮窗</h1>
-        <p>尚未保存个人信息。</p>
-        <button className="primary-action" onClick={() => chrome.runtime.openOptionsPage()}>
-          设置个人信息
-        </button>
-      </main>
-    );
+    return <main className="panel-state">正在从 Career Hub 同步资料...</main>;
   }
 
   return (
     <main className="panel">
       <header className="panel-header">
         <div className="panel-header-main">
-          <h1>网申信息浮窗</h1>
+          <h1>Career Hub 网申助手</h1>
           <div className="header-actions">
             {!isFloatMode && (
               <button className="pip-button" onClick={() => void handleOpenFloatWindow()}>
-                打开浮窗
+                独立浮窗
               </button>
             )}
             {isFloatMode && (
@@ -193,19 +291,81 @@ export default function App() {
                 {pipWindow && !pipWindow.closed ? '退出置顶' : '置顶小窗'}
               </button>
             )}
-            <button className="settings-button" onClick={() => chrome.runtime.openOptionsPage()}>
-              设置
+            <button className="settings-button" onClick={() => openCareerHubTab('autofill')}>
+              编辑资料
             </button>
           </div>
         </div>
         <p className="panel-subtitle">{subtitleText}</p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 10 }}>
+          <button
+            className="primary-action"
+            style={{ padding: '7px 6px', fontSize: 12 }}
+            disabled={!profile || !!actionBusy}
+            onClick={() => void handleQuickFill()}
+          >
+            {actionBusy === 'fill' ? '填充中...' : '⚡ 快速填充'}
+          </button>
+          <button
+            className="pip-button"
+            style={{ padding: '7px 6px', fontSize: 12 }}
+            disabled={!profile || !!actionBusy}
+            onClick={() => void handleAIScanFill()}
+          >
+            {actionBusy === 'ai-scan' ? '扫描中...' : '✨ AI 扫描'}
+          </button>
+          <button
+            className="pip-button"
+            style={{ padding: '7px 6px', fontSize: 12 }}
+            disabled={!profile || !!actionBusy}
+            onClick={() => void handleAIRegionFill()}
+          >
+            {actionBusy === 'ai-region' ? '启动中...' : '🎯 框选补填'}
+          </button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 6 }}>
+          <button
+            className="settings-button"
+            style={{ padding: '6px 4px', fontSize: 11.5 }}
+            disabled={!!actionBusy}
+            onClick={() => void handleManualSync()}
+          >
+            {actionBusy === 'sync' ? '同步中...' : '⬇ 同步资料'}
+          </button>
+          <button
+            className="settings-button"
+            style={{ padding: '6px 4px', fontSize: 11.5 }}
+            disabled={!!actionBusy}
+            onClick={() => void handlePushApplication()}
+          >
+            {actionBusy === 'push' ? '登记中...' : '⬆ 登记投递'}
+          </button>
+          <button
+            className="settings-button"
+            style={{ padding: '6px 4px', fontSize: 11.5 }}
+            onClick={() => openCareerHubTab('apps')}
+          >
+            投递追踪 ↗
+          </button>
+        </div>
       </header>
 
-      <ProfileSections
-        profile={profile}
-        workingKey={workingKey}
-        onFieldClick={handleFieldClick}
-      />
+      {!profile ? (
+        <section className="panel-state" style={{ minHeight: 200 }}>
+          <p>尚未在 Career Hub 填写求职资料，请先前往填写并保存。</p>
+          <button className="primary-action" onClick={() => openCareerHubTab('autofill')}>
+            打开 Career Hub 求职资料
+          </button>
+        </section>
+      ) : (
+        <ProfileSections
+          profile={profile}
+          workingKey={workingKey}
+          onFieldClick={handleFieldClick}
+        />
+      )}
 
       {toast && <div className="copy-toast" role="status">{toast}</div>}
     </main>

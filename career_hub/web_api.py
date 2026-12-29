@@ -1428,11 +1428,24 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             resume_pdf_base64=pdf_b64,
             resume_file_name=resume_name or (Path(resume_path).name if resume_path else ""),
         )
+        llm_cfg = load_config(app.state.llm_config_path)
+        llm_payload = (
+            {
+                "provider": llm_cfg.provider,
+                "apiKey": llm_cfg.api_key,
+                "baseUrl": llm_cfg.base_url,
+                "model": llm_cfg.model,
+                "temperature": llm_cfg.temperature,
+            }
+            if llm_cfg.is_ready else None
+        )
         return {
             "ok": True,
             "resume_title": r_title,
             "resume_version": r_ver,
             "has_pdf": bool(pdf_b64),
+            "llm_ready": llm_cfg.is_ready,
+            "llm": llm_payload,
             "profile": user_profile,
         }
 

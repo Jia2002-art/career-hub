@@ -1,19 +1,36 @@
 import { StorageService, normalizeUserProfile } from './storage';
+import { LLMProvider, type LLMConfig } from '../services/llm/types';
 import type { UserProfile } from './types';
 
-const CAREER_HUB_BASE = 'http://127.0.0.1:8000';
+export const CAREER_HUB_BASE = 'http://127.0.0.1:8000';
 
 export interface CareerHubSyncResult {
   resumeTitle: string;
   hasPdf: boolean;
+  llmSynced: boolean;
+  llmModel: string;
   educationCount: number;
   experienceCount: number;
   projectCount: number;
 }
 
+const VALID_PROVIDERS = new Set<string>(Object.values(LLMProvider));
+
+function mapProvider(raw: string): LLMProvider {
+  const low = (raw || '').trim().toLowerCase();
+  if (VALID_PROVIDERS.has(low)) return low as LLMProvider;
+  return LLMProvider.CUSTOM;
+}
+
+export function openCareerHubTab(tab: 'autofill' | 'apps' | 'chat' | 'resumes' = 'autofill'): void {
+  chrome.tabs.create({ url: `${CAREER_HUB_BASE}/?tab=${tab}` }).catch(() => undefined);
+}
+
 /**
- * 从本机 Career Hub 拉取个人资料、结构化简历经历与最新 PDF，
- * 合并写入当前激活的 Job-Application-Helper 简历档案（保留你在扩展里已手动补充的字段）。
+ * 从本机 Career Hub 同步：
+ * 1. 结构化求职资料（基本信息 / 教育 / 实习 / 项目 / 技能 / 奖项 / 自定义字段）
+ * 2. 最新简历 PDF（Base64）
+ * 3. Career Hub 已配置的 LLM API（供 AI 扫描填充与 AI 框选补填直接使用）
  */
 export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
   const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/jah-sync`, {
@@ -29,57 +46,45 @@ export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
   }
 
   const incoming = normalizeUserProfile(payload.profile);
-  const existing = await StorageService.getUserProfile();
-
-  let merged: UserProfile;
-  if (!existing) {
-    merged = incoming;
-  } else {
-    const mergedPersonal = { ...existing.personal };
-    for (const [k, v] of Object.entries(incoming.personal || {})) {
-      if (v) {
-        (mergedPersonal as Record<string, unknown>)[k] = v;
-      }
-    }
-    const existingCustomNames = new Set((existing.customInformation || []).map(c => c.name));
-    const addedCustom = (incoming.customInformation || []).filter(c => !existingCustomNames.has(c.name));
-    const mergedSkills = incoming.skills.length
-      ? incoming.skills
-      : Array.from(new Set([...(existing.skills || []), ...(incoming.skills || [])]));
-
-    merged = normalizeUserProfile({
-      ...existing,
-      personal: mergedPersonal,
-      education: incoming.education.length ? incoming.education : existing.education,
-      experience: incoming.experience.length ? incoming.experience : existing.experience,
-      projects: incoming.projects.length ? incoming.projects : existing.projects,
-      awards: incoming.awards.length ? incoming.awards : existing.awards,
-      certifications: incoming.certifications.length ? incoming.certifications : existing.certifications,
-      skills: mergedSkills,
-      customInformation: [...(existing.customInformation || []), ...addedCustom],
-      resume: incoming.resume || existing.resume,
-    });
-  }
-
-  const saved = await StorageService.saveUserProfile(merged);
+  const saved = await StorageService.saveUserProfile(incoming);
   if (!saved) {
     throw new Error('保存到扩展本地存储失败');
+  }
+
+  let llmSynced = false;
+  let llmModel = '';
+  if (payload.llm && payload.llm.apiKey && payload.llm.model) {
+    const llmCfg: LLMConfig = {
+      provider: mapProvider(String(payload.llm.provider || 'custom')),
+      apiKey: String(payload.llm.apiKey),
+      baseUrl: String(payload.llm.baseUrl || ''),
+      model: String(payload.llm.model),
+      temperature: typeof payload.llm.temperature === 'number' ? payload.llm.temperature : 0.2,
+    };
+    await StorageService.saveLLMConfig(llmCfg);
+    llmSynced = true;
+    llmModel = llmCfg.model;
   }
 
   return {
     resumeTitle: String(payload.resume_title || ''),
     hasPdf: Boolean(payload.has_pdf),
-    educationCount: merged.education.length,
-    experienceCount: merged.experience.length,
-    projectCount: merged.projects.length,
+    llmSynced,
+    llmModel,
+    educationCount: incoming.education.length,
+    experienceCount: incoming.experience.length,
+    projectCount: incoming.projects.length,
   };
 }
 
 /**
  * 将当前浏览的招聘页一键登记到本机 Career Hub 的「投递追踪」（自动去重并关联当前简历版本）。
  */
-export async function pushCurrentTabToCareerHub(): Promise<{ company: string; position: string }> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+export async function pushCurrentTabToCareerHub(targetWindowId?: number): Promise<{ company: string; position: string }> {
+  const query = typeof targetWindowId === 'number'
+    ? { active: true, windowId: targetWindowId }
+    : { active: true, currentWindow: true };
+  const [tab] = await chrome.tabs.query(query);
   const title = (tab?.title || '').trim();
   const url = (tab?.url || '').trim();
   const parts = title.split(/[-_|｜·]/).map(s => s.trim()).filter(Boolean);
@@ -89,7 +94,7 @@ export async function pushCurrentTabToCareerHub(): Promise<{ company: string; po
   const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ company, position, url, channel: '官网', note: '通过秋招网申助手登记' }),
+    body: JSON.stringify({ company, position, url, channel: '官网', note: '通过 Career Hub 网申助手登记' }),
   });
   if (!resp.ok) {
     let detail = `登记失败 (${resp.status})`;

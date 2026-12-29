@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "秋招网申助手",
-  "version": "1.0.0",
+  "name": "Career Hub 网申助手",
+  "version": "1.2.0",
   "minimum_chrome_version": "116",
-  "description": "自动识别和填充求职网申表单，支持简历解析",
+  "description": "连接本机 Career Hub：同步求职资料、最新简历 PDF 与模型 API，支持常驻侧边栏、快速填充、AI 扫描填充与 AI 框选补填。",
   "permissions": [
     "storage",
     "scripting",
@@ -24,7 +24,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_popup": "src/popup/index.html",
+    "default_title": "打开 Career Hub 网申侧边栏",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -45,7 +45,6 @@
       "js": ["content.js"]
     }
   ],
-  "options_page": "src/options/index.html",
   "web_accessible_resources": [
     {
       "resources": ["icons/*", "pdf.worker.min.js", "cmaps/*", "standard_fonts/*"],
