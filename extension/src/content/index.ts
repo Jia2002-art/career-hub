@@ -204,6 +204,19 @@ async function handleAIPageFill() {
   }
 }
 
+function isFileInputAlreadyUploaded(input: HTMLInputElement): boolean {
+  if (input.files && input.files.length > 0) return true;
+  let cur: HTMLElement | null = input.parentElement;
+  for (let depth = 0; cur && depth < 4 && cur !== document.body; depth += 1) {
+    const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
+    if (txt.length <= 200 && /(重新上传|替换简历|已上传|\.pdf\b|\.docx?\b)/i.test(txt)) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
 async function fillSection(
   section: FillSection,
   onlyEmpty = false,
@@ -235,7 +248,7 @@ async function fillSection(
 
     const fileInputs = formDetector.findFileInputs();
     const targetFileInputs = onlyEmpty
-      ? fileInputs.filter(input => !input.files || input.files.length === 0)
+      ? fileInputs.filter(input => !isFileInputAlreadyUploaded(input))
       : fileInputs;
 
     if (matchedFields.length === 0 && targetFileInputs.length === 0) {
