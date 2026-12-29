@@ -712,6 +712,8 @@ def _display_label(ctrl: dict[str, Any]) -> str:
 
 
 def _fill_text_control(loc: Any, ctrl: dict[str, Any], value: str) -> None:
+    if loc.count() == 0:
+        raise ValueError("控件已从页面移除（可能因表单重新渲染）")
     type_ = (ctrl.get("type") or "text").lower()
     v = value
     if type_ == "date":
@@ -726,27 +728,27 @@ def _fill_text_control(loc: Any, ctrl: dict[str, Any], value: str) -> None:
     elif type_ == "tel":
         v = re.sub(r"[^\d+\-]", "", value) or value
     try:
-        loc.scroll_into_view_if_needed(timeout=1200)
+        loc.scroll_into_view_if_needed(timeout=800)
     except Exception:
         pass
     try:
-        loc.fill(v, timeout=3500)
+        loc.fill(v, timeout=1800)
     except Exception:
-        loc.evaluate(_JS_SET_VALUE, v, timeout=2500)
+        loc.evaluate(_JS_SET_VALUE, v, timeout=1500)
     else:
         try:
-            actual = loc.input_value(timeout=800)
+            actual = loc.input_value(timeout=600)
         except Exception:
             actual = v
         if not actual and v:
-            loc.evaluate(_JS_SET_VALUE, v, timeout=2500)
+            loc.evaluate(_JS_SET_VALUE, v, timeout=1500)
     if type_ in ("date", "month"):
         try:
-            loc.press("Enter")
+            loc.press("Enter", timeout=800)
         except Exception:
             pass
     try:
-        actual = loc.input_value(timeout=800)
+        actual = loc.input_value(timeout=600)
     except Exception:
         actual = v
     if v and not actual:
@@ -754,6 +756,8 @@ def _fill_text_control(loc: Any, ctrl: dict[str, Any], value: str) -> None:
 
 
 def _fill_select(loc: Any, ctrl: dict[str, Any], value: str) -> None:
+    if loc.count() == 0:
+        raise ValueError("下拉框已从页面移除")
     options = ctrl.get("options") or []
     chosen = choose_option(value, options)
     if not chosen:
@@ -761,30 +765,32 @@ def _fill_select(loc: Any, ctrl: dict[str, Any], value: str) -> None:
         raise ValueError(f"下拉框没有匹配选项（可选：{sample or '空'}）")
     idx, opt = chosen
     try:
-        loc.select_option(index=idx, timeout=3000)
+        loc.select_option(index=idx, timeout=1800)
     except Exception:
-        loc.select_option(label=opt.get("text") or "", timeout=3000)
+        loc.select_option(label=opt.get("text") or "", timeout=1800)
 
 
 def _fill_radio(frame: Any, ctrl: dict[str, Any], value: str) -> None:
     loc = frame.locator(f'[data-ch-af="{ctrl["idx"]}"]')
+    if loc.count() == 0:
+        raise ValueError("单选控件已从页面移除")
     try:
-        loc.check(timeout=1800, force=True)
+        loc.check(timeout=1200, force=True)
     except Exception:
         try:
-            loc.evaluate(_JS_CLICK_RADIO, timeout=1500)
+            loc.evaluate(_JS_CLICK_RADIO, timeout=1000)
         except Exception:
             pass
-    frame.page.wait_for_timeout(120)
+    frame.page.wait_for_timeout(100)
     try:
-        checked = loc.is_checked()
+        checked = loc.is_checked(timeout=800)
     except Exception:
         checked = False
     if not checked:
         try:
-            loc.evaluate(_JS_CLICK_RADIO, timeout=1500)
-            frame.page.wait_for_timeout(150)
-            checked = loc.is_checked()
+            loc.evaluate(_JS_CLICK_RADIO, timeout=1000)
+            frame.page.wait_for_timeout(120)
+            checked = loc.is_checked(timeout=800)
         except Exception:
             checked = False
     if not checked:
@@ -793,30 +799,30 @@ def _fill_radio(frame: Any, ctrl: dict[str, Any], value: str) -> None:
 
 def _fill_custom_select(frame: Any, ctrl: dict[str, Any], value: str) -> None:
     loc = frame.locator(f'[data-ch-af="{ctrl["idx"]}"]')
+    if loc.count() == 0:
+        raise ValueError("下拉组件已从页面移除")
     before = ""
     try:
-        before = (loc.inner_text(timeout=800) or "").strip()
+        before = (loc.inner_text(timeout=600) or "").strip()
     except Exception:
         pass
     try:
-        loc.scroll_into_view_if_needed(timeout=1200)
+        loc.scroll_into_view_if_needed(timeout=800)
     except Exception:
         pass
-    loc.click(timeout=3000)
-    frame.page.wait_for_timeout(350)
+    loc.click(timeout=1800)
+    frame.page.wait_for_timeout(250)
 
     def pick() -> tuple[Any, int, int, str]:
         opts = frame.locator(_OPTION_SELECTOR)
         try:
-            n = min(opts.count(), 60)
+            # 一次 IPC 批量读取所有可见选项文本，避免 60 次串行 inner_text 卡顿
+            raw_texts = opts.evaluate_all(
+                "els => els.slice(0, 60).map(e => (e.innerText || e.textContent || '').trim())"
+            )
+            texts = [str(t or "").strip() for t in (raw_texts or [])]
         except Exception:
-            n = 0
-        texts: list[str] = []
-        for i in range(n):
-            try:
-                texts.append((opts.nth(i).inner_text(timeout=300) or "").strip())
-            except Exception:
-                texts.append("")
+            texts = []
         best_i, best_s = -1, 0
         for i, t in enumerate(texts):
             s = option_match_score(value, t)
@@ -829,8 +835,8 @@ def _fill_custom_select(frame: Any, ctrl: dict[str, Any], value: str) -> None:
     if best_s <= 0:
         # 搜索型下拉：输入关键字触发异步选项
         try:
-            frame.page.keyboard.type(value[:20], delay=30)
-            frame.page.wait_for_timeout(600)
+            frame.page.keyboard.type(value[:20], delay=20)
+            frame.page.wait_for_timeout(450)
         except Exception:
             pass
         opts, best_i, best_s, chosen_text = pick()
@@ -840,14 +846,14 @@ def _fill_custom_select(frame: Any, ctrl: dict[str, Any], value: str) -> None:
         except Exception:
             pass
         raise ValueError("下拉框中没有匹配选项")
-    opts.nth(best_i).click(timeout=2500)
-    frame.page.wait_for_timeout(220)
+    opts.nth(best_i).click(timeout=1800)
+    frame.page.wait_for_timeout(180)
     try:
-        after = (loc.inner_text(timeout=800) or "").strip()
+        after = (loc.inner_text(timeout=600) or "").strip()
     except Exception:
         after = ""
     try:
-        after_input = loc.evaluate("el => (el.querySelector('input') || {}).value || ''", timeout=800)
+        after_input = loc.evaluate("el => (el.querySelector('input') || {}).value || ''", timeout=600)
     except Exception:
         after_input = ""
     combined = f"{after} {after_input}"
@@ -860,8 +866,8 @@ def _fill_custom_select(frame: Any, ctrl: dict[str, Any], value: str) -> None:
     raise ValueError("下拉选择后值未变化")
 
 
-FRAME_SCAN_TIMEOUT_MS = 3000
-AUTOFILL_MAX_SECONDS = 90.0
+FRAME_SCAN_TIMEOUT_MS = 2500
+AUTOFILL_MAX_SECONDS = 35.0
 
 
 def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
@@ -938,6 +944,7 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
 
     resume_used = False
     timed_out = False
+    deferred_resume: tuple[Any, dict[str, Any], str] | None = None
     for frame, controls in collected:
         radio_groups: dict[str, list[dict[str, Any]]] = {}
         for c in controls:
@@ -960,16 +967,9 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
                 if not resume_file:
                     add_manual(label or "简历附件")
                     continue
-                if file_target and (frame, c.get("idx")) == file_target and not resume_used:
-                    loc = frame.locator(f'[data-ch-af="{c["idx"]}"]')
-                    try:
-                        loc.set_input_files(resume_file, timeout=4000)
-                        resume_used = True
-                        report["resume_file"] = Path(resume_file).name
-                        report["entries"].append(_entry("resume", label or "简历附件", Path(resume_file).name, "filled"))
-                    except Exception as exc:  # noqa: BLE001
-                        report["entries"].append(_entry("resume", label or "简历附件", Path(resume_file).name,
-                                                        "failed", f"上传失败：{exc}"))
+                if file_target and (frame, c.get("idx")) == file_target and deferred_resume is None:
+                    # 简历上传放到所有文本/下拉之后执行，避免招聘页「上传简历自动解析」重绘 DOM 导致后续字段失联
+                    deferred_resume = (frame, c, label or "简历附件")
                 else:
                     add_manual(label or "其他附件")
                 continue
@@ -1044,6 +1044,19 @@ def autofill_page(page: Any, values: dict[str, str], resume_file: str = "",
             except Exception as exc:  # noqa: BLE001
                 msg = str(exc).strip().splitlines()[0][:160] if str(exc) else "填写失败"
                 report["entries"].append(_entry(key, label, value, "failed", msg))
+
+    # 最后再上传简历附件（避免顶部「上传简历自动解析」重绘表单打断其他字段）
+    if deferred_resume is not None and not resume_used:
+        r_frame, r_ctrl, r_label = deferred_resume
+        loc = r_frame.locator(f'[data-ch-af="{r_ctrl["idx"]}"]')
+        try:
+            loc.set_input_files(resume_file, timeout=4000)
+            resume_used = True
+            report["resume_file"] = Path(resume_file).name
+            report["entries"].append(_entry("resume", r_label, Path(resume_file).name, "filled"))
+        except Exception as exc:  # noqa: BLE001
+            report["entries"].append(_entry("resume", r_label, Path(resume_file).name,
+                                            "failed", f"上传失败：{exc}"))
 
     # 清理页面上的临时标记（locator.evaluate 带超时，避免卡在异常帧上）
     for frame, _ in collected:
