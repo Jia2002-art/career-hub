@@ -232,15 +232,60 @@ export class FieldMatcher {
       }
     }
 
-    // 如果还是没有，查找前面的兄弟节点
+    // 如果还是没有，向上最多 6 层查找前一个兄弟节点（兼容北森 Phoenix / CSS Modules 哈希类名 / 自定义 React/Vue 表单）
     if (!labelText) {
-      let prevSibling = element.previousElementSibling;
-      while (prevSibling) {
-        if (prevSibling.tagName === 'LABEL' || prevSibling.tagName === 'SPAN') {
-          labelText = prevSibling.textContent || '';
-          break;
+      let cur: HTMLElement | null = element;
+      for (let depth = 0; cur && depth < 6; depth += 1) {
+        let sib = cur.previousElementSibling as HTMLElement | null;
+        while (sib) {
+          if (!sib.querySelector('input, textarea, select')) {
+            const raw = (sib.textContent || '')
+              .replace(/^\s*[*＊]+\s*/, '')
+              .replace(/\s*[:：]\s*$/, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (raw && raw.length <= 36 && !/^(必填|选填|不能为空|请输入|请选择|删除|添加)$/.test(raw)) {
+              labelText = raw;
+              break;
+            }
+          }
+          sib = sib.previousElementSibling as HTMLElement | null;
         }
-        prevSibling = prevSibling.previousElementSibling;
+        if (labelText) break;
+        // 如果父容器已经包含多个输入控件，停止继续向上，避免抓到别的字段或整块标题
+        const parent: HTMLElement | null = cur.parentElement;
+        if (!parent || parent === document.body) break;
+        const inputsInParent = parent.querySelectorAll(
+          'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select'
+        ).length;
+        if (inputsInParent > 2) break;
+        cur = parent;
+      }
+    }
+
+    // 兜底：在仅包含当前单个输入控件的最小祖先里提取非提示性短文本
+    if (!labelText) {
+      let cur: HTMLElement | null = element.parentElement;
+      for (let depth = 0; cur && depth < 5 && cur !== document.body; depth += 1) {
+        const inputsInCur = cur.querySelectorAll(
+          'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select'
+        ).length;
+        if (inputsInCur > 1) break;
+        const candidates = Array.from(cur.querySelectorAll<HTMLElement>('label, span, div, p, dt, th'));
+        for (const node of candidates) {
+          if (node.contains(element) || node.querySelector('input, textarea, select')) continue;
+          const raw = (node.textContent || '')
+            .replace(/^\s*[*＊]+\s*/, '')
+            .replace(/\s*[:：]\s*$/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (raw && raw.length >= 2 && raw.length <= 30 && !/^(必填|选填|不能为空|请输入|请选择|删除|添加)$/.test(raw)) {
+            labelText = raw;
+            break;
+          }
+        }
+        if (labelText) break;
+        cur = cur.parentElement;
       }
     }
 
@@ -260,6 +305,21 @@ export class FieldMatcher {
 
     if (/奖项|荣誉|获奖|award|honou?r/i.test(moduleContext)) {
       labelText = `${labelText} award-context 奖项`;
+    }
+
+    // 单独的「开始时间 / 结束时间」结合所在模块（教育经历 vs 实习经历）消歧
+    if (/^(开始时间|起始时间|开始日期|结束时间|结束日期)$/.test(labelText)) {
+      const pageTitle = (document.querySelector('h1, h2, h3, [class*="title"]')?.textContent || '').trim();
+      const ctx = `${moduleContext} ${pageTitle}`;
+      if (/教育经历|教育背景|学历信息/.test(ctx)) {
+        labelText = labelText.includes('开始') || labelText.includes('起始')
+          ? `${labelText} 入学时间 educationstart`
+          : `${labelText} 毕业时间 graduation`;
+      } else if (/实习经历|工作经历/.test(ctx)) {
+        labelText = labelText.includes('开始') || labelText.includes('起始')
+          ? `${labelText} 开始时间 startdate`
+          : `${labelText} 结束时间 enddate`;
+      }
     }
 
     if (fieldContainer && /起止时间|date range|start.*end|start_end/i.test(`${labelText} ${name} ${id}`)) {

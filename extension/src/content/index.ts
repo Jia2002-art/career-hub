@@ -694,10 +694,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'DETECT_FIELDS') {
     detectedFields = formDetector.detectFields();
+    const unmatched = formDetector.getUnmatchedFields();
     sendResponse({
       success: true,
       data: {
         count: detectedFields.length,
+        totalInputs: detectedFields.length + unmatched.length,
+        unmatchedLabels: unmatched.slice(0, 6).map(u => u.identifiers.labelText || u.identifiers.placeholder || '(无标签)'),
         fields: detectedFields.map((f) => ({
           fieldType: f.fieldType,
           confidence: f.confidence

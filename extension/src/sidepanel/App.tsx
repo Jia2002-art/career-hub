@@ -49,6 +49,7 @@ export default function App() {
   const [actionBusy, setActionBusy] = useState<string>('');
   const [harvested, setHarvested] = useState<Array<HarvestedFormField & { id: string; checked: boolean; isNew: boolean }> | null>(null);
   const [harvestOverwrite, setHarvestOverwrite] = useState(false);
+  const [pageStats, setPageStats] = useState<{ totalInputs: number; count: number } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -91,6 +92,24 @@ export default function App() {
       // 本机服务未启动时仍使用上次缓存的资料
     }
     await loadInitialData();
+    void refreshPageStats();
+  };
+
+  const refreshPageStats = async () => {
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab<{ count: number; totalInputs?: number }>(tab.id!, {
+        type: 'DETECT_FIELDS',
+      });
+      if (res.success && res.data) {
+        setPageStats({
+          count: res.data.count || 0,
+          totalInputs: res.data.totalInputs ?? res.data.count ?? 0,
+        });
+      }
+    } catch {
+      setPageStats(null);
+    }
   };
 
   const getActiveTab = async () => {
@@ -484,6 +503,24 @@ export default function App() {
             onClick={() => void handlePushApplication()}
           >
             {actionBusy === 'push' ? '登记中...' : '⬆ 登记投递'}
+          </button>
+        </div>
+
+        <div style={{
+          marginTop: 8, padding: '4px 8px', borderRadius: 6, background: '#f3f4f6',
+          fontSize: 11, color: '#4b5563', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        }}>
+          <span>
+            {pageStats
+              ? `当前页：检测到 ${pageStats.totalInputs} 个输入控件（规则识别 ${pageStats.count} 项）`
+              : '当前页：点击右侧刷新检测表单控件'}
+          </span>
+          <button
+            type="button"
+            style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', fontSize: 11, padding: 0 }}
+            onClick={() => void refreshPageStats()}
+          >
+            刷新检测
           </button>
         </div>
 
