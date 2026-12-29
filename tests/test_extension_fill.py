@@ -150,6 +150,15 @@ class ExtensionApiTests(unittest.TestCase):
                 self.assertEqual(ldata["profile"]["political_status"], "共青团员")
                 self.assertEqual(ldata["profile"]["custom_fields"]["期望月薪"], "25k")
 
+                # Job-Application-Helper 一键同步载荷
+                jah = client.get("/api/extension/jah-sync")
+                self.assertEqual(jah.status_code, 200)
+                jdata = jah.json()
+                self.assertTrue(jdata["ok"])
+                self.assertEqual(jdata["profile"]["personal"]["name"], "李四")
+                self.assertGreaterEqual(len(jdata["profile"]["education"]), 1)
+                self.assertGreaterEqual(len(jdata["profile"]["experience"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

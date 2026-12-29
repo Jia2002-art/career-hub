@@ -1,40 +1,55 @@
 {
   "manifest_version": 3,
-  "name": "Career Hub 网申助手",
-  "version": "1.1.0",
-  "description": "连接本机 Career Hub：规则 + AI 语义填表、AI 框选补填、简历 PDF 自动上传、页内信息浮窗点填与一键登记投递。",
-  "permissions": ["activeTab", "storage"],
+  "name": "秋招网申助手",
+  "version": "1.0.0",
+  "minimum_chrome_version": "116",
+  "description": "自动识别和填充求职网申表单，支持简历解析",
+  "permissions": [
+    "storage",
+    "scripting",
+    "activeTab",
+    "sidePanel",
+    "clipboardWrite",
+    "offscreen"
+  ],
   "host_permissions": [
+    "https://*/*",
     "http://127.0.0.1:8000/*",
     "http://localhost:8000/*"
   ],
-  "background": {
-    "service_worker": "background.js"
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Career Hub 网申助手",
-    "default_popup": "popup.html"
-  },
-  "commands": {
-    "trigger-autofill": {
-      "suggested_key": {
-        "default": "Alt+Q"
-      },
-      "description": "在当前招聘页执行一键智能填表"
-    },
-    "toggle-drawer": {
-      "suggested_key": {
-        "default": "Alt+W"
-      },
-      "description": "展开或收起页内 Career Hub 信息浮窗"
+    "default_popup": "src/popup/index.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
     }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "src/sidepanel/index.html"
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
-      "all_frames": true,
-      "run_at": "document_idle"
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ],
+  "options_page": "src/options/index.html",
+  "web_accessible_resources": [
+    {
+      "resources": ["icons/*", "pdf.worker.min.js", "cmaps/*", "standard_fonts/*"],
+      "matches": ["<all_urls>"]
     }
   ]
 }

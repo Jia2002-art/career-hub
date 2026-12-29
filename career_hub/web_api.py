@@ -35,7 +35,7 @@ from .autofill import (
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
-from .extension_fill import extract_resume_sections, plan_field_values
+from .extension_fill import build_jah_sync_payload, extract_resume_sections, plan_field_values
 from .jobs import DEFAULT_JOBS_DB, JobStore, _now
 from .llm_config import DEFAULT_CONFIG_PATH, clear_api_key, load_config, save_config
 from .mcp_server import MCPServer
@@ -1371,6 +1371,29 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             "mime": "application/pdf",
             "size": len(raw),
             "base64": base64.b64encode(raw).decode("ascii"),
+        }
+
+    @app.get("/api/extension/jah-sync")
+    def extension_jah_sync() -> dict[str, Any]:
+        """为 Job-Application-Helper 扩展提供一键同步的完整 UserProfile + 最新 PDF 载荷。"""
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        content, r_title, r_ver = _active_resume_content(prof)
+        resume_path, resume_name = _resume_file_for_autofill(prof)
+        pdf_b64 = ""
+        if resume_path and Path(resume_path).is_file():
+            pdf_b64 = base64.b64encode(Path(resume_path).read_bytes()).decode("ascii")
+        user_profile = build_jah_sync_payload(
+            prof,
+            resume_content=content,
+            resume_pdf_base64=pdf_b64,
+            resume_file_name=resume_name or (Path(resume_path).name if resume_path else ""),
+        )
+        return {
+            "ok": True,
+            "resume_title": r_title,
+            "resume_version": r_ver,
+            "has_pdf": bool(pdf_b64),
+            "profile": user_profile,
         }
 
     @app.post("/api/extension/plan-fill")

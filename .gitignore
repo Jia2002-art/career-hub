@@ -17,6 +17,8 @@ data/exports/
 # 前端构建产物与依赖
 web/node_modules/
 web/dist/
+extension/node_modules/
+extension/dist/
 *.local
 
 # 编辑器 / 系统
