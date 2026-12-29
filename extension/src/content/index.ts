@@ -315,22 +315,26 @@ function getElementSection(element: Element): FillSection | null {
     cur = cur.parentElement;
   }
 
-  // 兜底：按视觉位置找元素上方最近的可见区块标题（兼容北森分步表单与匿名 div 标题）
+  // 兜底：按视觉位置找元素正上方（同一栏内）最近的可见区块标题，严格排除右侧步骤导航条
   const elRect = element.getBoundingClientRect();
   let bestSection: FillSection | null = null;
   let bestDist = Infinity;
   const headingNodes = document.querySelectorAll<HTMLElement>(
-    'h1, h2, h3, h4, [class*="title"], [class*="Title"], [class*="header"], [class*="Header"], [class*="step"]'
+    'h1, h2, h3, h4, [class*="title"], [class*="Title"], [class*="header"], [class*="Header"]'
   );
   for (const node of Array.from(headingNodes)) {
     if (node.querySelector('input, textarea, select')) continue;
+    if (node.closest('nav, aside, [class*="step"], [class*="Step"], [class*="anchor"], [class*="Anchor"], [class*="menu"], [class*="sidebar"], [class*="Sidebar"]')) {
+      continue;
+    }
     const txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
     if (!txt || txt.length > 20) continue;
     const sec = matchText(txt);
     if (!sec) continue;
     const r = node.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
-    if (r.top <= elRect.top + 8) {
+    // 标题必须在表单左缘附近（不能在当前控件右侧很远的地方）且位于控件上方
+    if (r.left <= elRect.left + 120 && r.top <= elRect.top + 8) {
       const dist = elRect.top - r.top;
       if (dist < bestDist) {
         bestDist = dist;
@@ -418,19 +422,25 @@ function getControlValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLS
     const opt = element.selectedOptions?.[0];
     return ((opt?.textContent || element.value || '')).trim();
   }
+  const direct = (element.value || '').trim();
+  if (direct && !/^(请选择|请输入|select|please\s)/i.test(direct)) {
+    return direct;
+  }
   const container = element.closest<HTMLElement>(
     '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], ' +
-    '.el-select, .ant-select, .arco-select, .t-select, .n-select'
+    '.el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"], [class*="Select"], [class*="picker"], [class*="Picker"]'
   );
   const selectText = (
     container?.querySelector(
       '.ud__select__selector__selectItem, .ant-select-selection-item, ' +
-      '.arco-select-view-value, .t-select__single, .n-base-selection-input__content'
+      '.arco-select-view-value, .t-select__single, .n-base-selection-input__content, ' +
+      '[class*="selected"], [class*="value"], [class*="Value"], [class*="text"]'
     )?.textContent || ''
   ).trim();
-  const raw = (element.value || selectText || '').trim();
-  if (/^(请选择|请输入|select|please\s)/i.test(raw)) return '';
-  return raw;
+  if (selectText && selectText.length <= 120 && !/^(请选择|请输入|select|please\s)/i.test(selectText)) {
+    return selectText;
+  }
+  return '';
 }
 
 function harvestFilledFields(): Array<{ label: string; value: string; section: string; group: string }> {
@@ -471,7 +481,7 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
       activeGroupBySection.set(item.section, item.value);
     } else if (item.section === '项目经历' && /项目名称|项目名/.test(item.label)) {
       activeGroupBySection.set(item.section, item.value);
-    } else if (item.section === '奖项 / 荣誉' && /奖项名称|荣誉名称|名称/.test(item.label)) {
+    } else if (item.section === '奖项 / 荣誉' && /奖项名称|荣誉名称|获奖名称/.test(item.label)) {
       activeGroupBySection.set(item.section, item.value);
     }
 

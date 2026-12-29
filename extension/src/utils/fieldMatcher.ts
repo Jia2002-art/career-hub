@@ -233,6 +233,7 @@ export class FieldMatcher {
     }
 
     const currentVal = (element.value || '').trim();
+    const elRect = element.getBoundingClientRect();
     const isInvalidLabel = (raw: string): boolean => {
       if (!raw || raw.length > 36) return true;
       if (currentVal && raw === currentVal) return true;
@@ -241,8 +242,17 @@ export class FieldMatcher {
       if (/^(必填|选填|不能为空|请输入|请选择|删除|添加|中文|english|zh|en)$/i.test(raw)) return true;
       return false;
     };
+    // 真实字段标签必然在控件框的「左侧」或「正上方」，而不是重叠在输入框内部（如选中值/日期显示）
+    const isOutsideControl = (node: HTMLElement): boolean => {
+      if (elRect.width === 0 || elRect.height === 0) return true;
+      const r = node.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return false;
+      const isLeft = r.right <= elRect.left + 20 && r.bottom > elRect.top - 12 && r.top < elRect.bottom + 12;
+      const isAbove = r.bottom <= elRect.top + 10 && r.left < elRect.right && r.right > elRect.left - 80;
+      return isLeft || isAbove;
+    };
 
-    // 如果还是没有，先跳出输入框/下拉框/日期选择器内部包装，再向上最多 6 层查找前一个兄弟节点
+    // 如果还是没有，先跳出输入框/下拉框/日期选择器内部包装，再向上最多 6 层查找位于控件左侧或上方的前驱兄弟节点
     if (!labelText) {
       const widgetRoot = element.closest<HTMLElement>(
         '.el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
@@ -250,10 +260,10 @@ export class FieldMatcher {
         '[class*="date-picker"], [class*="datePicker"], [class*="select-wrap"], [class*="input-wrap"]'
       );
       let cur: HTMLElement | null = widgetRoot || element;
-      for (let depth = 0; cur && depth < 6; depth += 1) {
+      for (let depth = 0; cur && depth < 7; depth += 1) {
         let sib = cur.previousElementSibling as HTMLElement | null;
         while (sib) {
-          if (!sib.querySelector('input, textarea, select')) {
+          if (!sib.querySelector('input, textarea, select') && isOutsideControl(sib)) {
             const raw = (sib.textContent || '')
               .replace(/^\s*[*＊]+\s*/, '')
               .replace(/\s*[:：]\s*$/, '')
@@ -277,10 +287,10 @@ export class FieldMatcher {
       }
     }
 
-    // 兜底：在仅包含当前单个输入控件的最小祖先里提取非提示性短文本
+    // 兜底：在仅包含当前单个输入控件的最小祖先里提取位于控件左侧或上方的短文本
     if (!labelText) {
       let cur: HTMLElement | null = element.parentElement;
-      for (let depth = 0; cur && depth < 5 && cur !== document.body; depth += 1) {
+      for (let depth = 0; cur && depth < 6 && cur !== document.body; depth += 1) {
         const inputsInCur = cur.querySelectorAll(
           'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select'
         ).length;
@@ -288,6 +298,7 @@ export class FieldMatcher {
         const candidates = Array.from(cur.querySelectorAll<HTMLElement>('label, span, div, p, dt, th'));
         for (const node of candidates) {
           if (node.contains(element) || node.querySelector('input, textarea, select')) continue;
+          if (!isOutsideControl(node)) continue;
           const raw = (node.textContent || '')
             .replace(/^\s*[*＊]+\s*/, '')
             .replace(/\s*[:：]\s*$/, '')
