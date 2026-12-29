@@ -129,6 +129,7 @@ export class FormFiller {
       }
     }
 
+    this.dismissOpenPopups();
     console.log('Form filling completed');
   }
 
@@ -615,10 +616,59 @@ export class FormFiller {
       this.fillSelectField(element as HTMLSelectElement, value);
     } else {
       this.fillInputField(element as HTMLInputElement | HTMLTextAreaElement, value);
+      // 联想/可搜索下拉框输入后会弹出候选列表：先尝试点选精确匹配项，再收起浮层
+      if (
+        element instanceof HTMLInputElement &&
+        (element.getAttribute('role') === 'combobox' ||
+          element.closest('.el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"], [class*="autocomplete"], [class*="combobox"]'))
+      ) {
+        await this.wait(140);
+        this.tryCommitVisibleDropdownOption(value);
+        this.dismissOpenPopups(element);
+      }
     }
 
     // 等待一小段时间，确保事件处理完成
     await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  private tryCommitVisibleDropdownOption(value: string): boolean {
+    const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+    const targetNorm = norm(value);
+    if (!targetNorm) return false;
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '.el-select-dropdown__item, .ant-select-item-option, .arco-select-option, ' +
+        '.t-select-option, .n-base-select-option, [role="option"], [class*="dropdown"] li, [class*="option"]'
+      )
+    ).filter(opt => {
+      const s = window.getComputedStyle(opt);
+      const r = opt.getBoundingClientRect();
+      return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 20 && r.height > 12;
+    });
+    const exact = candidates.find(opt => norm(opt.textContent || '') === targetNorm);
+    if (exact) {
+      exact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      exact.click();
+      return true;
+    }
+    return false;
+  }
+
+  private dismissOpenPopups(el?: HTMLElement): void {
+    try {
+      el?.blur();
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && typeof active.blur === 'function') {
+        active.blur();
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      document.body.click();
+    } catch {
+      // ignore
+    }
   }
 
   private isDatePickerElement(element: HTMLInputElement): boolean {

@@ -499,7 +499,7 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
     }
     const label = cleanLabel(node.textContent || '');
     if (!label || label.length < 2 || label.length > 18) continue;
-    if (/^\d{4}[-/.年]\d{1,2}|^\d+(\.\d+)?$|^(请输入|请选择|必填|选填|删除|添加|上一步|下一步|预览|中文|english)/i.test(label)) {
+    if (/^\d{4}[-/.年]\d{1,2}|^\d+(\.\d+)?$|^(请输入|请选择|必填|选填|删除|添加|上一步|下一步|预览|中文|english|申请信息|基本信息|个人信息|教育经历|实习经历|工作经历|项目经历|获奖情况|附加信息|求职意向|联系方式|简历附件)$/i.test(label)) {
       continue;
     }
 
@@ -529,8 +529,13 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
 
     if (!valHost) continue;
     const vr = valHost.getBoundingClientRect();
-    // 值容器应像一个输入/下拉框（有一定宽度、不是整块大容器、不覆盖多个字段）
-    if (vr.width < 60 || vr.height > 180 || valHost.querySelectorAll('input:not([type="hidden"]), textarea, select').length > 2) {
+    // 值容器应像单个输入/下拉框（不能包含多个控件或嵌套子字段标签）
+    if (
+      vr.width < 60 ||
+      vr.height > 140 ||
+      valHost.querySelectorAll('input:not([type="hidden"]), textarea, select').length > 1 ||
+      valHost.querySelector('label, [class*="form-item"], [class*="formItem"]')
+    ) {
       continue;
     }
 
@@ -546,7 +551,12 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
         .replace(/\b(必填|选填|不能为空)\b/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-      if (txt && txt.length <= 200 && !/^(请选择|请输入|select|please\s)/i.test(txt)) {
+      if (
+        txt &&
+        txt.length <= 200 &&
+        !/^(请选择|请输入|select|please\s)/i.test(txt) &&
+        !/(必填项未填写|不能为空|请填写|请选择)/.test(txt)
+      ) {
         value = txt;
       }
     }
