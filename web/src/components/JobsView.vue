@@ -630,54 +630,14 @@ onMounted(() => {
           <button class="btn ghost sm" @click="copyText(assist.clipboard)">复制备用信息</button>
         </div>
 
-        <div v-if="!assist.autofill_ready" class="autofill-tip tiny">
-          还没有填「填表资料」，一键填表前请先补全姓名 / 手机号 / 邮箱。
-          <button class="link-btn" @click="openProfile">去填写</button>
-        </div>
-
         <div class="row" style="margin: 12px 0">
-          <button class="btn primary sm" :disabled="filling" @click="autofill">
-            <HubIcon name="generate" /> {{ filling ? '正在填表…' : '一键填表' }}
+          <button class="btn primary sm" @click="openUrl(assist.url)">
+            <HubIcon name="arrow" /> 去投递
           </button>
-          <button class="btn ghost sm" :disabled="openingBrowser" @click="openInBrowser">
-            <HubIcon name="arrow" /> {{ openingBrowser ? '正在打开…' : '在内置浏览器打开' }}
-          </button>
-          <button class="btn ghost sm" @click="openProfile">填表资料</button>
-          <button class="btn ghost sm" @click="openUrl(assist.url)">用系统浏览器</button>
         </div>
         <p class="muted tiny" style="margin-top: -4px">
-          一键填表会自动打开招聘页并填写个人信息、上传简历附件；只填写不提交，验证码与协议勾选需手动完成。
-          招聘页常先落到列表 / 详情页：进入填写页后，点浏览器右下角的「一键填表」浮窗或按 <strong>Alt+Q</strong> 即可。
+          打开招聘页后，点浏览器右上角「Career Hub 网申助手」扩展即可快速填充、补充空项或一键登记投递。
         </p>
-
-        <div v-if="autofillResult" class="autofill-report">
-          <div v-if="noForm(autofillResult)" class="autofill-tip tiny">
-            当前页面没有发现可填写的表单。请在浏览器里进入「填写职位申请」页面，再点右下角「一键填表」浮窗或按 Alt+Q。
-          </div>
-          <template v-else>
-            <div class="row">
-              <strong class="tiny">填表结果</strong>
-              <span class="tag tag-ok">已填 {{ autofillResult.filled }}</span>
-              <span v-if="autofillResult.failed" class="tag tag-bad">未成功 {{ autofillResult.failed }}</span>
-              <span v-if="autofillResult.manual.length" class="tag tag-muted">需手动 {{ autofillResult.manual.length }}</span>
-              <span v-if="autofillResult.resume_file" class="muted tiny">简历：{{ autofillResult.resume_file }}</span>
-            </div>
-            <ul v-if="autofillResult.entries.length" class="autofill-list">
-              <li v-for="(e, i) in autofillResult.entries" :key="i">
-                <span class="tag" :class="e.status === 'filled' ? 'tag-ok' : 'tag-bad'">
-                  {{ e.status === 'filled' ? '已填' : '失败' }}
-                </span>
-                <strong>{{ e.label || e.field }}</strong>
-                <span class="muted tiny">{{ e.value }}</span>
-                <span v-if="e.message" class="tiny tag-bad">{{ e.message }}</span>
-              </li>
-            </ul>
-            <div v-if="autofillResult.manual.length" class="tiny muted" style="margin-top: 6px">
-              需手动填写：{{ autofillResult.manual.join('、') }}
-            </div>
-            <p class="tiny muted" style="margin: 6px 0 0">请到浏览器窗口核对后自行点击提交；提交完成后再回来登记。</p>
-          </template>
-        </div>
 
         <div class="form-grid" style="margin-top: 12px">
           <label>
