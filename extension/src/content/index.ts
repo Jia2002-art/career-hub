@@ -206,7 +206,10 @@ async function handleAIPageFill() {
   }
 }
 
-async function fillSection(section: FillSection) {
+async function fillSection(
+  section: FillSection,
+  onlyEmpty = false,
+): Promise<{ filledCount: number; skippedCount: number; uploadedCount: number }> {
   try {
     // 获取用户资料
     const response = await sendRuntimeMessage<UserProfile>({
@@ -214,36 +217,49 @@ async function fillSection(section: FillSection) {
     });
 
     if (!response.success || !response.data) {
-      alert('请先在插件选项页面中设置个人信息！');
-      return;
+      throw new Error('请先在 Career Hub 设置求职资料！');
     }
 
     // 先补足需要点击“添加”才会出现的动态经历行，再重新检测字段
-    await formFiller.prepareDynamicSections(response.data, section);
+    if (!onlyEmpty) {
+      await formFiller.prepareDynamicSections(response.data, section);
+    }
     detectedFields = formDetector.detectFields();
 
     // 尝试用 LLM 匹配低置信度字段
     await enhanceDetectionWithLLM();
 
-    const fieldsToFill = filterFieldsBySection(detectedFields, section);
+    const matchedFields = filterFieldsBySection(detectedFields, section);
+    const fieldsToFill = onlyEmpty
+      ? matchedFields.filter(field => !getControlValue(field.element))
+      : matchedFields;
+    const skippedCount = matchedFields.length - fieldsToFill.length;
 
-    if (fieldsToFill.length === 0) {
+    const fileInputs = formDetector.findFileInputs();
+    const targetFileInputs = onlyEmpty
+      ? fileInputs.filter(input => !input.files || input.files.length === 0)
+      : fileInputs;
+
+    if (matchedFields.length === 0 && targetFileInputs.length === 0) {
       throw new Error('未检测到可填充的表单字段');
     }
 
     // 填充表单
-    await formFiller.fillForm(fieldsToFill, response.data);
+    if (fieldsToFill.length > 0) {
+      await formFiller.fillForm(fieldsToFill, response.data);
+    }
 
     // 处理简历文件上传
-    const fileInputs = formDetector.findFileInputs();
-    if (fileInputs.length > 0 && response.data.resume) {
-      for (const fileInput of fileInputs) {
+    let uploadedCount = 0;
+    if (targetFileInputs.length > 0 && response.data.resume) {
+      for (const fileInput of targetFileInputs) {
         try {
           await formFiller.uploadResume(
             fileInput,
             response.data.resume.fileData,
             response.data.resume.fileName
           );
+          uploadedCount += 1;
         } catch (error) {
           console.error('Failed to upload resume to input:', error);
         }
@@ -251,8 +267,10 @@ async function fillSection(section: FillSection) {
     }
 
     // 显示成功消息
-    showSuccessMessage();
-    return fieldsToFill.length;
+    if (fieldsToFill.length > 0 || uploadedCount > 0) {
+      showSuccessMessage();
+    }
+    return { filledCount: fieldsToFill.length, skippedCount, uploadedCount };
   } catch (error) {
     console.error('Fill form error:', error);
     throw error;
@@ -711,8 +729,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'FILL_FORM') {
-    fillSection('all').then((filledCount) => {
-      sendResponse({ success: true, data: { filledCount } });
+    const onlyEmpty = Boolean(message.payload?.onlyEmpty);
+    fillSection('all', onlyEmpty).then((result) => {
+      sendResponse({ success: true, data: result });
     }).catch((error) => {
       sendResponse({ success: false, error: error instanceof Error ? error.message : '填充表单失败' });
     });

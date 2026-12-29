@@ -190,20 +190,36 @@ export default function App() {
     }
   };
 
-  const handleQuickFill = async () => {
+  const handleQuickFill = async (onlyEmpty = false) => {
     if (actionBusy) return;
-    setActionBusy('fill');
+    setActionBusy(onlyEmpty ? 'fill-empty' : 'fill');
     try {
       const tab = await getActiveTab();
-      const res = await sendMessageToActiveTab<{ filledCount?: number }>(tab.id!, { type: 'FILL_FORM' });
-      const n = res.data?.filledCount;
-      showToast(
-        res.success
-          ? `✓ 快速填充完成${typeof n === 'number' ? `（匹配 ${n} 个字段）` : ''}，请核对后自行提交`
-          : `填充失败：${res.error || '未知错误'}`
-      );
+      const res = await sendMessageToActiveTab<{
+        filledCount?: number;
+        skippedCount?: number;
+        uploadedCount?: number;
+      }>(tab.id!, { type: 'FILL_FORM', payload: { onlyEmpty } });
+      if (!res.success) {
+        showToast(`${onlyEmpty ? '补充填写' : '填充'}失败：${res.error || '未知错误'}`);
+        return;
+      }
+      const filled = res.data?.filledCount ?? 0;
+      const skipped = res.data?.skippedCount ?? 0;
+      const uploaded = res.data?.uploadedCount ?? 0;
+      const uploadNote = uploaded > 0 ? ` + 已上传简历` : '';
+      if (onlyEmpty) {
+        showToast(
+          filled > 0 || uploaded > 0
+            ? `✓ 补充完成：补填 ${filled} 项${uploadNote}（跳过 ${skipped} 项已填）`
+            : `当前识别到的 ${skipped} 项均已有值，无需补充`
+        );
+      } else {
+        showToast(`✓ 快速填充完成（匹配 ${filled} 项${uploadNote}），请核对后自行提交`);
+      }
+      void refreshPageStats();
     } catch (e) {
-      showToast(e instanceof Error ? e.message : '快速填充失败');
+      showToast(e instanceof Error ? e.message : '填充失败');
     } finally {
       setActionBusy('');
     }
@@ -452,22 +468,34 @@ export default function App() {
         </div>
         <p className="panel-subtitle">{subtitleText}</p>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
           <button
             className="primary-action"
             style={{ padding: '7px 6px', fontSize: 12 }}
             disabled={!profile || !!actionBusy}
-            onClick={() => void handleQuickFill()}
+            onClick={() => void handleQuickFill(false)}
           >
             {actionBusy === 'fill' ? '填充中...' : '⚡ 快速填充'}
           </button>
+          <button
+            className="primary-action"
+            style={{ padding: '7px 6px', fontSize: 12, background: '#059669' }}
+            disabled={!profile || !!actionBusy}
+            onClick={() => void handleQuickFill(true)}
+            title="只填当前为空的字段及未上传的简历附件，不覆盖已填内容"
+          >
+            {actionBusy === 'fill-empty' ? '补填中...' : '🧩 补充空项'}
+          </button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
           <button
             className="pip-button"
             style={{ padding: '7px 6px', fontSize: 12 }}
             disabled={!profile || !!actionBusy}
             onClick={() => void handleAIScanFill()}
           >
-            {actionBusy === 'ai-scan' ? '扫描中...' : '✨ AI 扫描'}
+            {actionBusy === 'ai-scan' ? '扫描中...' : '✨ AI 扫描补填'}
           </button>
           <button
             className="pip-button"
