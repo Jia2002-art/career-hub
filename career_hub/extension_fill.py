@@ -1,0 +1,238 @@
+"""浏览器扩展（Manifest V3）智能填表规划：本地规则优先 + 可选大模型语义兜底。
+
+设计原则：
+- 规则能识别的标准字段 0 Token 瞬间给出值；
+- 规则未命中的奇葩字段名（如北森 / Moka / 企业自建网申页）可选走一次 LLM JSON 映射；
+- 严守防编造底线：提示词明确要求只能从用户已保存的个人资料取值，资料里没有的字段必须跳过不填。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from .autofill import choose_option, guess_field, option_match_score, resolve_values
+from .llm_client import LLMClient, LLMError
+from .llm_config import DEFAULT_CONFIG_PATH, load_config
+
+LLM_MAP_PROMPT = """你是网申表单字段映射助手。下面给出用户的个人资料（JSON）和网页上尚未匹配的表单字段列表。
+请为每个能明确对应到用户资料的字段，返回应该填写的值。
+
+严格规则：
+1. 只能基于 user_profile 里已有的真实信息映射或做合理的格式转换（例如日期格式 YYYY-MM / YYYY-MM-DD、学历/性别对应选项）；
+2. 如果某个字段在 user_profile 里没有对应信息（例如家庭成员、期望薪资、开放问答题等），不要编造，直接忽略该 idx；
+3. 如果字段提供了 options 列表，返回的值必须从 options 里挑选最匹配的一项原文；
+4. 只返回一个 JSON 对象：{"mappings": [{"idx": 0, "value": "...", "reason": "简短原因"}]}，不要输出多余解释。
+"""
+
+
+def _parse_llm_json(text: str) -> dict[str, Any]:
+    raw = (text or "").strip()
+    if not raw:
+        return {}
+    # 兼容 ```json ... ``` 围栏
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.DOTALL)
+    if m:
+        raw = m.group(1)
+    else:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start >= 0 and end > start:
+            raw = raw[start:end + 1]
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _compact_profile(values: dict[str, str]) -> dict[str, str]:
+    """只把非空字段传给 LLM，避免噪声。"""
+    return {k: v for k, v in values.items() if str(v or "").strip()}
+
+
+def plan_field_values(
+    controls: list[dict[str, Any]],
+    profile: dict[str, Any],
+    *,
+    job: dict[str, Any] | None = None,
+    use_llm: bool = True,
+    llm_config_path: Path = DEFAULT_CONFIG_PATH,
+    llm_client: Any = None,
+) -> dict[str, Any]:
+    """为前端扩展扫描到的表单控件生成填写计划。"""
+    values = resolve_values(profile, job or {})
+    custom_keys = tuple(k[7:] for k in values if k.startswith("custom:"))
+
+    plans: list[dict[str, Any]] = []
+    unmatched: list[dict[str, Any]] = []
+    manual: list[str] = []
+    manual_seen: set[str] = set()
+
+    def add_manual(label: str) -> None:
+        t = (label or "").strip()[:40]
+        if t and t not in manual_seen and len(manual) < 25:
+            manual_seen.add(t)
+            manual.append(t)
+
+    # 先按 radio 分组，其余逐个处理
+    radio_groups: dict[str, list[dict[str, Any]]] = {}
+    for c in controls:
+        if c.get("kind") == "radio":
+            gkey = str(c.get("name") or c.get("label") or c.get("idx"))
+            radio_groups.setdefault(gkey, []).append(c)
+    handled_radio: set[str] = set()
+
+    for c in controls:
+        kind = str(c.get("kind") or "text")
+        idx = c.get("idx")
+        label = str(c.get("label") or c.get("placeholder") or c.get("name") or c.get("id") or "").strip()
+        if kind in ("checkbox", "file") or c.get("disabled"):
+            if kind == "file":
+                add_manual(label or "简历附件（请手动选择已导出的 PDF）")
+            continue
+        if c.get("readonly") and kind not in ("select", "custom_select"):
+            add_manual(label)
+            continue
+
+        if kind == "radio":
+            gkey = str(c.get("name") or c.get("label") or idx)
+            if gkey in handled_radio:
+                continue
+            handled_radio.add(gkey)
+            group = radio_groups.get(gkey, [c])
+            glabel = str(group[0].get("label") or label)
+            key = guess_field(
+                glabel,
+                placeholder=str(group[0].get("placeholder") or ""),
+                aria=str(group[0].get("aria") or ""),
+                name=str(group[0].get("name") or ""),
+                el_id=str(group[0].get("id") or ""),
+                custom_keys=custom_keys,
+            )
+            val = values.get(key, "") if key else ""
+            if key and val:
+                best_opt, best_score = None, 0
+                for opt in group:
+                    s = option_match_score(val, str(opt.get("option_text") or ""), str(opt.get("value") or ""))
+                    if s > best_score:
+                        best_opt, best_score = opt, s
+                if best_opt is not None:
+                    plans.append({
+                        "idx": best_opt["idx"],
+                        "kind": "radio",
+                        "field": key,
+                        "label": glabel,
+                        "value": val,
+                        "source": "rule",
+                    })
+                    continue
+            add_manual(glabel)
+            continue
+
+        key = guess_field(
+            str(c.get("label") or ""),
+            placeholder=str(c.get("placeholder") or ""),
+            aria=str(c.get("aria") or ""),
+            name=str(c.get("name") or ""),
+            el_id=str(c.get("id") or ""),
+            autocomplete=str(c.get("autocomplete") or ""),
+            custom_keys=custom_keys,
+        )
+        val = values.get(key, "") if key else ""
+        if key and val:
+            if kind == "select" and c.get("options"):
+                chosen = choose_option(val, c["options"])
+                if chosen:
+                    val = str(chosen[1].get("text") or chosen[1].get("value") or val)
+            plans.append({
+                "idx": idx,
+                "kind": kind,
+                "field": key,
+                "label": label,
+                "value": val,
+                "source": "rule",
+            })
+        elif label or c.get("placeholder") or c.get("name"):
+            # 收集给 LLM 做一次语义兜底（限制最多 25 个）
+            if len(unmatched) < 25:
+                item: dict[str, Any] = {
+                    "idx": idx,
+                    "kind": kind,
+                    "type": c.get("type", ""),
+                    "label": str(c.get("label") or "")[:60],
+                    "placeholder": str(c.get("placeholder") or "")[:60],
+                    "name": str(c.get("name") or "")[:40],
+                }
+                if kind == "select" and c.get("options"):
+                    item["options"] = [str(o.get("text") or "")[:40] for o in c["options"][:30] if o.get("text")]
+                unmatched.append(item)
+            else:
+                add_manual(label)
+
+    llm_used = False
+    llm_error = ""
+    compact = _compact_profile(values)
+    if use_llm and unmatched and compact:
+        client = llm_client
+        if client is None:
+            cfg = load_config(llm_config_path)
+            if cfg.is_ready:
+                client = LLMClient(cfg)
+        if client is not None:
+            llm_used = True
+            unmatched_by_idx = {u["idx"]: u for u in unmatched}
+            user_msg = json.dumps(
+                {"user_profile": compact, "fields": unmatched},
+                ensure_ascii=False,
+            )
+            try:
+                resp = client.chat(
+                    [
+                        {"role": "system", "content": LLM_MAP_PROMPT},
+                        {"role": "user", "content": user_msg},
+                    ],
+                    tools=[],
+                )
+                parsed = _parse_llm_json(resp.get("content") or "")
+                mapped_ids: set[Any] = set()
+                for m in (parsed.get("mappings") or []):
+                    if not isinstance(m, dict):
+                        continue
+                    mid = m.get("idx")
+                    mval = str(m.get("value") or "").strip()
+                    if mid in unmatched_by_idx and mval and mid not in mapped_ids:
+                        u = unmatched_by_idx[mid]
+                        mapped_ids.add(mid)
+                        plans.append({
+                            "idx": mid,
+                            "kind": u["kind"],
+                            "field": "llm",
+                            "label": u["label"] or u["placeholder"] or u["name"],
+                            "value": mval,
+                            "source": "llm",
+                        })
+                for u in unmatched:
+                    if u["idx"] not in mapped_ids:
+                        add_manual(u["label"] or u["placeholder"] or u["name"])
+            except (LLMError, Exception) as exc:  # noqa: BLE001
+                llm_error = str(exc)[:160]
+                for u in unmatched:
+                    add_manual(u["label"] or u["placeholder"] or u["name"])
+        else:
+            for u in unmatched:
+                add_manual(u["label"] or u["placeholder"] or u["name"])
+    else:
+        for u in unmatched:
+            add_manual(u["label"] or u["placeholder"] or u["name"])
+
+    return {
+        "plans": plans,
+        "manual": manual,
+        "llm_used": llm_used,
+        "llm_error": llm_error,
+        "rule_count": sum(1 for p in plans if p["source"] == "rule"),
+        "llm_count": sum(1 for p in plans if p["source"] == "llm"),
+    }

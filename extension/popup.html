@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Career Hub 网申助手</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="head">
+      <strong>Career Hub 网申助手</strong>
+      <span id="statusDot" class="pill warn">检查中…</span>
+    </header>
+
+    <section class="card">
+      <div class="row">
+        <label class="chk">
+          <input id="useLlm" type="checkbox" checked />
+          <span>启用 AI 语义补全（适配北森/Moka 奇葩字段）</span>
+        </label>
+      </div>
+      <button id="fillBtn" class="btn primary full">⚡ 一键智能填表（Alt+Q）</button>
+      <div id="fillResult" class="result hidden"></div>
+      <p id="resumeTip" class="hint"></p>
+    </section>
+
+    <section class="card">
+      <div class="subhead">提交后一键登记到投递追踪</div>
+      <input id="company" type="text" placeholder="公司名称（如：字节跳动）" />
+      <input id="position" type="text" placeholder="投递岗位（如：AI应用开发）" />
+      <div class="row gap">
+        <select id="channel">
+          <option value="官网">官网</option>
+          <option value="内推">内推</option>
+          <option value="牛客">牛客</option>
+          <option value="BOSS直聘">BOSS直聘</option>
+          <option value="其他">其他</option>
+        </select>
+        <button id="regBtn" class="btn full">✓ 登记为已投递</button>
+      </div>
+      <div id="regMsg" class="hint"></div>
+    </section>
+
+    <footer class="foot">
+      <a href="http://127.0.0.1:8000/?tab=jobs" target="_blank">填表资料</a>
+      <a href="http://127.0.0.1:8000/?tab=apps" target="_blank">投递追踪</a>
+      <a href="http://127.0.0.1:8000/?tab=resumes" target="_blank">简历 PDF</a>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

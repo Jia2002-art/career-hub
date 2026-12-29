@@ -34,6 +34,7 @@ from .autofill import (
 from .chat_store import DEFAULT_CHAT_DB, ChatStore
 from .classifier import is_promotional_post, season_group
 from .diagnostician import diagnose
+from .extension_fill import plan_field_values
 from .jobs import DEFAULT_JOBS_DB, JobStore, _now
 from .llm_config import DEFAULT_CONFIG_PATH, clear_api_key, load_config, save_config
 from .mcp_server import MCPServer
@@ -240,6 +241,22 @@ class ResumeVersionExportPdfRequest(BaseModel):
     include_photo: bool = True
 
 
+class ExtensionPlanRequest(BaseModel):
+    url: str = ""
+    title: str = ""
+    controls: list[dict[str, Any]] = Field(default_factory=list)
+    use_llm: bool = True
+
+
+class ExtensionRegisterRequest(BaseModel):
+    company: str = ""
+    position: str = ""
+    url: str = ""
+    channel: str = "官网"
+    applied_at: str = ""
+    note: str = ""
+
+
 class ScheduleUpdateRequest(BaseModel):
     enabled: bool | None = None
     interval_minutes: int | None = None
@@ -340,6 +357,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_origin_regex=r"^(chrome|edge)-extension://.*$",
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -1275,6 +1293,84 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    # --- 浏览器扩展（Manifest V3 本地桥接接口） ---
+    @app.get("/api/extension/status")
+    def extension_status() -> dict[str, Any]:
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        llm_cfg = load_config(app.state.llm_config_path)
+        resume_path, resume_name = _resume_file_for_autofill(prof)
+        return {
+            "ok": True,
+            "autofill_ready": profile_ready(prof),
+            "llm_ready": llm_cfg.is_ready,
+            "llm_model": llm_cfg.model if llm_cfg.is_ready else "",
+            "resume_name": resume_name,
+            "has_resume_pdf": bool(resume_path),
+        }
+
+    @app.post("/api/extension/plan-fill")
+    def extension_plan_fill(req: ExtensionPlanRequest) -> dict[str, Any]:
+        prof = load_autofill_profile(app.state.autofill_profile_path)
+        if not profile_ready(prof):
+            raise HTTPException(400, "请先在 Career Hub「职位推荐 → 填表资料」里保存姓名、手机号或邮箱")
+        matched_job = None
+        if req.url:
+            clean_u = req.url.split("#")[0].rstrip("/")
+            for it in jobs.recommendations(limit=300).get("items", []):
+                ju = (it.get("url") or "").split("#")[0].rstrip("/")
+                if ju and (ju == clean_u or clean_u.startswith(ju)):
+                    matched_job = it
+                    break
+        result = plan_field_values(
+            req.controls,
+            prof,
+            job=matched_job,
+            use_llm=req.use_llm,
+            llm_config_path=app.state.llm_config_path,
+        )
+        _, resume_name = _resume_file_for_autofill(prof)
+        result["resume_name"] = resume_name
+        result["matched_job"] = (
+            {"id": matched_job["id"], "company": matched_job["company"], "position": matched_job["position"]}
+            if matched_job else None
+        )
+        return result
+
+    @app.post("/api/extension/register", status_code=201)
+    def extension_register_application(req: ExtensionRegisterRequest) -> dict[str, Any]:
+        company = (req.company or "").strip()
+        position = (req.position or "").strip()
+        if not company and not position:
+            raise HTTPException(400, "请至少填写公司名或岗位名")
+        if req.url:
+            clean_u = req.url.split("#")[0].rstrip("/")
+            for it in jobs.recommendations(limit=300).get("items", []):
+                ju = (it.get("url") or "").split("#")[0].rstrip("/")
+                if ju and (ju == clean_u or clean_u.startswith(ju)):
+                    rec = jobs.register_application(it["id"], {
+                        "channel": req.channel or "官网",
+                        "applied_at": req.applied_at or None,
+                        "note": req.note or "",
+                    })
+                    return {"application": rec, "linked_job_id": it["id"]}
+        all_resumes = resumes.list_resumes()
+        rid = all_resumes[0]["id"] if all_resumes else ""
+        rver = all_resumes[0]["current_version"] if all_resumes else None
+        rec = apps.create(
+            {
+                "company": company,
+                "position": position,
+                "channel": req.channel or "官网",
+                "applied_at": req.applied_at or datetime.now().strftime("%Y-%m-%d"),
+                "url": req.url or "",
+                "note": req.note or "通过浏览器扩展登记",
+                "resume_id": rid,
+                "resume_version": rver,
+            },
+            source="extension",
+        )
+        return {"application": rec, "linked_job_id": ""}
 
     # 构建后的前端静态资源
     if DIST_DIR.exists():
