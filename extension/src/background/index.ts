@@ -868,17 +868,33 @@ async function handleTestConnection(payload?: LLMConfig | null): Promise<Message
   }
 }
 
-// 点击工具栏图标直接展开/收起常驻侧边栏（点外部不关闭，仅由用户手动点击关闭）
-if (typeof chrome !== 'undefined' && chrome.sidePanel?.setPanelBehavior) {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);
+// 仅在用户点击插件图标的当前标签页启用并打开侧边栏；切换到其它标签页时自动隐藏不跟随
+const SIDEPANEL_PATH = 'src/sidepanel/index.html';
+
+function configurePerTabSidePanel(): void {
+  if (typeof chrome === 'undefined' || !chrome.sidePanel) return;
+  chrome.sidePanel.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => undefined);
+  chrome.sidePanel.setOptions?.({ enabled: false }).catch(() => undefined);
+}
+
+configurePerTabSidePanel();
+
+if (typeof chrome !== 'undefined' && chrome.action?.onClicked) {
+  chrome.action.onClicked.addListener((tab) => {
+    if (!tab.id || !chrome.sidePanel) return;
+    void chrome.sidePanel.setOptions({
+      tabId: tab.id,
+      path: SIDEPANEL_PATH,
+      enabled: true,
+    });
+    void chrome.sidePanel.open({ tabId: tab.id });
+  });
 }
 
 // 监听安装事件
 chrome.runtime.onInstalled.addListener((details) => {
   console.log('Extension installed:', details.reason);
-  if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);
-  }
+  configurePerTabSidePanel();
   if (details.reason === 'install') {
     chrome.tabs.create({ url: 'http://127.0.0.1:8000/?tab=autofill' }).catch(() => undefined);
   }

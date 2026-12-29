@@ -442,52 +442,131 @@ function getControlValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLS
 }
 
 function harvestFilledFields(): Array<{ label: string; value: string; section: string; group: string }> {
+  type RawEntry = { label: string; value: string; section: string; top: number; left: number };
+  const rawItems: RawEntry[] = [];
+  const cleanLabel = (s: string) =>
+    s.replace(/^\s*[*＊]+\s*/, '').replace(/\s*[:：]\s*$/, '').replace(/\s+/g, ' ').trim();
+  const isSkippedLabel = (label: string, value: string) =>
+    !label ||
+    label.length < 2 ||
+    label.length > 26 ||
+    label === value ||
+    /^\d{4}[-/.年]\d{1,2}/.test(label) ||
+    /^(请输入|请选择|搜索|验证码|语言|language|中文|english|删除|添加|上传|重新上传)/i.test(label);
+
+  // 1) 标准表单控件（input / textarea / select / combobox）
   const elements = querySelectorAllDeep<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
     'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="search"]), textarea, select, [role="combobox"]'
   );
-  const rawItems: Array<{ label: string; value: string; section: string }> = [];
-
   for (const el of elements) {
     if (!isElementVisible(el) || el.disabled) continue;
     const value = getControlValue(el);
     if (!value || value.length > 300) continue;
 
     const ids = FieldMatcher.extractIdentifiers(el);
-    const label = (ids.labelText || el.getAttribute('aria-label') || '').trim();
-    if (
-      !label ||
-      label === value ||
-      /^\d{4}[-/.年]\d{1,2}/.test(label) ||
-      /^(请输入|请选择|搜索|验证码|语言|language|中文|english)/i.test(label)
-    ) {
+    const label = cleanLabel(ids.labelText || el.getAttribute('aria-label') || '');
+    if (isSkippedLabel(label, value)) continue;
+
+    const r = el.getBoundingClientRect();
+    const section = getPageSectionName(toPageScanSection(getElementSection(el)));
+    rawItems.push({ label, value, section, top: r.top, left: r.left });
+  }
+
+  // 2) 兼容北森 Phoenix / 自定义 React 下拉框、日期框、学校联想框（无可见 <input>，由 label + 右侧/下方值容器组成）
+  const labelNodes = querySelectorAllDeep<HTMLElement>(
+    'label, [class*="label"], [class*="Label"], [class*="field-name"], [class*="fieldName"]'
+  );
+  for (const node of labelNodes) {
+    if (!isElementVisible(node)) continue;
+    if (node.querySelector('input, textarea, select')) continue;
+    if (node.closest('nav, aside, header, footer, [class*="step"], [class*="Step"], [class*="menu"], [class*="sidebar"]')) {
+      continue;
+    }
+    const label = cleanLabel(node.textContent || '');
+    if (!label || label.length < 2 || label.length > 22) continue;
+
+    const lr = node.getBoundingClientRect();
+    // 找紧邻右侧或正下方的值容器
+    let valHost: HTMLElement | null = node.nextElementSibling as HTMLElement | null;
+    if (!valHost && node.parentElement && node.parentElement.children.length === 1) {
+      valHost = node.parentElement.nextElementSibling as HTMLElement | null;
+    }
+    if (!valHost || !isElementVisible(valHost)) continue;
+    const vr = valHost.getBoundingClientRect();
+    const isRight = vr.left >= lr.right - 20 && Math.abs(vr.top - lr.top) < 44;
+    const isBelow = vr.top >= lr.bottom - 10 && vr.top - lr.bottom < 36 && Math.abs(vr.left - lr.left) < 60;
+    if (!isRight && !isBelow) continue;
+    // 避免误抓整块大容器
+    if (vr.height > 180 || valHost.querySelectorAll('input:not([type="hidden"]), textarea, select').length > 2) {
       continue;
     }
 
-    const section = getPageSectionName(toPageScanSection(getElementSection(el)));
-    rawItems.push({ label: label.slice(0, 50), value, section });
+    let value = '';
+    const innerControl = valHost.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      'input:not([type="hidden"]):not([type="file"]), textarea, select'
+    );
+    if (innerControl) {
+      value = getControlValue(innerControl);
+    }
+    if (!value) {
+      const txt = (valHost.innerText || valHost.textContent || '')
+        .replace(/\b(必填|选填|不能为空)\b/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (txt && txt.length <= 200 && !/^(请选择|请输入|select|please\s)/i.test(txt)) {
+        value = txt;
+      }
+    }
+    if (!value || isSkippedLabel(label, value)) continue;
+
+    const section = getPageSectionName(toPageScanSection(getElementSection(valHost)));
+    rawItems.push({ label, value, section, top: vr.top, left: vr.left });
   }
 
-  // 为重复区块（教育经历 / 实习经历 / 项目经历 / 奖项）建立父子归属（如：苏州大学 / 河南工业大学）
+  // 按视觉阅读顺序（从上到下，同行从左到右）排序，并合并同一位置的重复采集
+  rawItems.sort((a, b) => (Math.abs(a.top - b.top) <= 14 ? a.left - b.left : a.top - b.top));
+  const merged: RawEntry[] = [];
+  for (const item of rawItems) {
+    const dup = merged.find(
+      m => m.label === item.label && m.value === item.value && Math.abs(m.top - item.top) < 28 && Math.abs(m.left - item.left) < 120
+    );
+    if (!dup) merged.push(item);
+  }
+
+  // 为重复区块（教育经历 / 实习经历 / 项目经历 / 奖项）建立父子归属（如：教育经历 › 苏州大学 / 河南工业大学）
   const activeGroupBySection = new Map<string, string>();
+  const labelsInCurrentGroup = new Map<string, Set<string>>();
+  const groupCounter = new Map<string, number>();
   const seen = new Set<string>();
   const out: Array<{ label: string; value: string; section: string; group: string }> = [];
 
-  for (const item of rawItems) {
-    if (item.section === '教育经历' && /学校|院校/.test(item.label)) {
+  for (const item of merged) {
+    const isEducationKey = item.section === '教育经历' && /学校|院校/.test(item.label);
+    const isExpKey = item.section === '实习经历' && /公司|单位|企业/.test(item.label);
+    const isProjKey = item.section === '项目经历' && /项目名称|项目名/.test(item.label);
+    const isAwardKey = item.section === '奖项 / 荣誉' && /奖项名称|荣誉名称|获奖名称/.test(item.label);
+
+    if (isEducationKey || isExpKey || isProjKey || isAwardKey) {
       activeGroupBySection.set(item.section, item.value);
-    } else if (item.section === '实习经历' && /公司|单位|企业/.test(item.label)) {
-      activeGroupBySection.set(item.section, item.value);
-    } else if (item.section === '项目经历' && /项目名称|项目名/.test(item.label)) {
-      activeGroupBySection.set(item.section, item.value);
-    } else if (item.section === '奖项 / 荣誉' && /奖项名称|荣誉名称|获奖名称/.test(item.label)) {
-      activeGroupBySection.set(item.section, item.value);
+      labelsInCurrentGroup.set(item.section, new Set([item.label]));
+    } else {
+      const seenLabels = labelsInCurrentGroup.get(item.section) || new Set<string>();
+      if (seenLabels.has(item.label) && item.section !== '基本信息' && item.section !== '其它表单') {
+        const nextIdx = (groupCounter.get(item.section) || 1) + 1;
+        groupCounter.set(item.section, nextIdx);
+        activeGroupBySection.set(item.section, `第${nextIdx}段`);
+        labelsInCurrentGroup.set(item.section, new Set([item.label]));
+      } else {
+        seenLabels.add(item.label);
+        labelsInCurrentGroup.set(item.section, seenLabels);
+      }
     }
 
     const group = activeGroupBySection.get(item.section) || '';
     const dedupKey = `${item.section}|${group}|${item.label}|${item.value}`;
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
-    out.push({ ...item, group });
+    out.push({ label: item.label, value: item.value, section: item.section, group });
   }
   return out;
 }
