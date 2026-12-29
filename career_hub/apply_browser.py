@@ -82,23 +82,23 @@ _EXTRACT_JS = r"""
   };
   const textOf = (el) => clean(el ? (el.innerText || el.textContent || '') : '');
   const hasField = (el) => !!(el && el.querySelector && el.querySelector('input:not([type=hidden]),textarea,select,[contenteditable="true"]'));
-  const CONTAINER_SEL = '.ant-form-item,.el-form-item,.arco-form-item,.ivu-form-item,.form-item,.form-group,.field,.question,[class*="form-item"],[class*="formItem"],[class*="field-item"],[class*="question-item"]';
-  const LABEL_NODE_SEL = '.ant-form-item-label,.el-form-item__label,.arco-form-item-label-col,.ivu-form-item-label,legend,dt,label,.form-label,.label,.title,.question-title,[class*="label"]';
+  const CONTAINER_SEL = '.ant-form-item,.el-form-item,.arco-form-item,.ivu-form-item,.phoenix-form-item,.form-item,.form-group,.form-row,.field,.field-row,.field-wrap,.question,[class*="form-item"],[class*="formItem"],[class*="field-item"],[class*="fieldItem"],[class*="question-item"],[class*="form-row"],[class*="formRow"]';
+  const LABEL_NODE_SEL = '.ant-form-item-label,.el-form-item__label,.arco-form-item-label-col,.ivu-form-item-label,.phoenix-form-item-label,legend,dt,label,.form-label,.label,.title,.field-title,.item-title,.question-title,[class*="label"],[class*="Label"],[class*="field-title"],[class*="fieldTitle"],[class*="item-title"],[class*="itemTitle"]';
 
   const dedicatedLabel = (container, excludeEl) => {
     if (!container || !container.querySelectorAll) return '';
     for (const n of container.querySelectorAll(LABEL_NODE_SEL)) {
       if (excludeEl && (n === excludeEl || n.contains(excludeEl))) continue;
       if (n.querySelector('input,textarea,select')) continue;
-      const t = clip(textOf(n), 80);
-      if (t) return t;
+      const t = clip(textOf(n).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 60);
+      if (t && !/^(请选择|请输入|请填写|必填|选填|\+?\d{2,4})$/.test(t)) return t;
     }
     return '';
   };
 
   const labelFromContainer = (el) => {
     let node = el.parentElement;
-    for (let d = 0; node && d < 6; d++, node = node.parentElement) {
+    for (let d = 0; node && d < 7; d++, node = node.parentElement) {
       if (node.matches && node.matches(CONTAINER_SEL)) {
         const t = dedicatedLabel(node, el);
         if (t) return t;
@@ -109,11 +109,15 @@ _EXTRACT_JS = r"""
         break;
       }
     }
-    let prev = el.previousElementSibling;
-    for (let i = 0; prev && i < 2; i++, prev = prev.previousElementSibling) {
-      if (!hasField(prev)) {
-        const t = clip(textOf(prev), 40);
-        if (t) return t;
+    // 向上回溯 4 层找紧邻的前置纯文本兄弟节点（兼容北森 Phoenix / Moka 等自研表单布局）
+    let cur = el;
+    for (let up = 0; cur && up < 4; up++, cur = cur.parentElement) {
+      let prev = cur.previousElementSibling;
+      for (let i = 0; prev && i < 2; i++, prev = prev.previousElementSibling) {
+        if (!hasField(prev)) {
+          const t = clip(textOf(prev).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 40);
+          if (t && !/^(请选择|请输入|请填写|中国大陆|\+86|必填|选填)$/.test(t)) return t;
+        }
       }
     }
     return '';
@@ -204,13 +208,14 @@ _EXTRACT_JS = r"""
   let idx = 0;
   const tag = (el) => { const i = idx++; el.setAttribute(ATTR, String(i)); return i; };
 
-  // 自定义下拉（Ant Design / Element / Arco / iView 等）
+  // 自定义下拉（Ant Design / Element / Arco / iView / 北森 Phoenix 等）
   const customRoots = [];
-  document.querySelectorAll('.ant-select,.el-select,.arco-select,.ivu-select,[role="combobox"]').forEach(el => {
+  const CUSTOM_SELECT_SEL = '.ant-select,.el-select,.arco-select,.ivu-select,.phoenix-select,[role="combobox"]';
+  document.querySelectorAll(CUSTOM_SELECT_SEL).forEach(el => {
     if (el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
     if (!visible(el)) return;
     let root = el;
-    const outer = el.closest('.ant-select,.el-select,.arco-select,.ivu-select');
+    const outer = el.closest('.ant-select,.el-select,.arco-select,.ivu-select,.phoenix-select');
     if (outer) root = outer;
     if (customRoots.some(r => r === root || r.contains(root) || root.contains(r))) return;
     if (root.querySelector('select')) return;
@@ -685,6 +690,7 @@ _PANEL_JS = r"""
 _OPTION_SELECTOR = (
     '.ant-select-item-option:visible, .el-select-dropdown__item:visible, '
     '.arco-select-option:visible, .ivu-select-item:visible, '
+    '.phoenix-select-dropdown-menu-item:visible, [class*="select-item"]:visible, '
     '[role="option"]:visible, .ant-cascader-menu-item:visible'
 )
 
@@ -833,6 +839,7 @@ def _fill_custom_select(frame: Any, ctrl: dict[str, Any], value: str) -> None:
                   const sels = [
                     '.ant-select-item-option', '.el-select-dropdown__item',
                     '.arco-select-option', '.ivu-select-item',
+                    '.phoenix-select-dropdown-menu-item', '[class*="select-item"]',
                     '[role="option"]', '.ant-cascader-menu-item'
                   ];
                   const nodes = [];
@@ -1142,6 +1149,7 @@ class ApplyBrowser:
         self._current_job_id: str = ""
         self._context_provider: Any = None
         self._filling = False
+        self._last_panel_check = 0.0
 
     def set_autofill_context(self, provider: Any) -> None:
         """注册「job_id → 填表资料」回调，供页面内浮窗按钮取 profile / job / resume_file。"""
@@ -1271,6 +1279,10 @@ class ApplyBrowser:
             self._ctx.expose_binding("__chAutofill", self._on_panel_autofill)
             self._ctx.add_init_script(_PANEL_JS)
             self._ctx.on("page", self._on_new_page)
+            # 对上下文启动时已恢复的既有标签页也补挂事件与浮窗
+            for existing in list(self._ctx.pages):
+                self._on_new_page(existing)
+                self._ensure_panel(existing)
         except Exception:
             pass
         return self._ctx
@@ -1379,13 +1391,29 @@ class ApplyBrowser:
             pass
 
     def _pump(self) -> None:
-        """空闲时驱动一次 Playwright 消息循环；填表中不抢占（回调自己的调用已在驱动连接）。"""
+        """空闲时驱动一次 Playwright 消息循环；每 1.5s 兜底检查所有标签页是否已挂载浮窗。"""
         if self._filling or self._ctx is None:
             return
         try:
             pages = list(self._ctx.pages)
         except Exception:
             return
+        now = time.monotonic()
+        need_check = (now - self._last_panel_check) >= 1.5
+        if need_check:
+            self._last_panel_check = now
+            for p in pages:
+                try:
+                    if p.is_closed():
+                        continue
+                    url = p.url or ""
+                    if not url.startswith(("http://", "https://")):
+                        continue
+                    if p.locator("#ch-af-host").count() == 0:
+                        self._watch_popup(p)
+                        self._ensure_panel(p)
+                except Exception:
+                    continue
         for p in pages:
             try:
                 p.wait_for_timeout(80)
