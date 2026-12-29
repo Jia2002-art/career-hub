@@ -287,7 +287,7 @@ function getElementSection(element: Element): FillSection | null {
     if (/教育经历|教育背景|学历信息/.test(text)) return 'education';
     if (/实习经历|工作经历|实习\/工作/.test(text)) return 'experience';
     if (/项目经历|项目经验/.test(text)) return 'projects';
-    if (/奖项|荣誉|获奖/.test(text)) return 'awards';
+    if (/奖项|荣誉|获奖|证书|资格/.test(text)) return 'awards';
     if (/基本信息|个人信息|求职意向/.test(text)) return 'personal';
     return null;
   };
@@ -561,10 +561,12 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
   const out: Array<{ label: string; value: string; section: string; group: string }> = [];
 
   for (const item of merged) {
-    const isEducationKey = item.section === '教育经历' && /学校|院校/.test(item.label);
-    const isExpKey = item.section === '实习经历' && /公司|单位|企业/.test(item.label);
-    const isProjKey = item.section === '项目经历' && /项目名称|项目名/.test(item.label);
-    const isAwardKey = item.section === '奖项 / 荣誉' && /奖项名称|荣誉名称|获奖名称/.test(item.label);
+    const isEducationKey = item.section === '教育经历' && /学校|院校|大学/.test(item.label) && !/类型|级别|地址/.test(item.label);
+    const isExpKey = item.section === '实习经历' && /公司|单位|企业|机构/.test(item.label) && !/规模|行业|性质|地址/.test(item.label);
+    const isProjKey = item.section === '项目经历' && /项目名称|项目名|^项目$/.test(item.label);
+    const isAwardKey =
+      item.section === '奖项 / 荣誉' &&
+      /获奖项|获奖名称|奖项名称|荣誉名称|奖励名称|证书名称|^奖项$|^荣誉$|^证书$/.test(item.label);
 
     if (isEducationKey || isExpKey || isProjKey || isAwardKey) {
       activeGroupBySection.set(item.section, item.value);

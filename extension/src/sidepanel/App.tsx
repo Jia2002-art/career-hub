@@ -568,51 +568,75 @@ export default function App() {
                 覆盖已有值
               </label>
             </div>
-            <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {Array.from(
-                new Set(harvested.map(i => (i.group ? `${i.section} › ${i.group}` : i.section)))
-              ).map(parentKey => {
-                const groupItems = harvested.filter(
-                  i => (i.group ? `${i.section} › ${i.group}` : i.section) === parentKey
-                );
-                const allChecked = groupItems.every(i => i.checked);
+            <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {Array.from(new Set(harvested.map(i => i.section))).map(secName => {
+                const secItems = harvested.filter(i => i.section === secName);
+                const secAllChecked = secItems.every(i => i.checked);
+                const subGroups = Array.from(new Set(secItems.map(i => i.group || '')));
                 return (
-                  <div key={parentKey} style={{ border: '1px solid #e5e7eb', borderRadius: 6, background: '#fff', padding: 6 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 600, color: '#1f2937', marginBottom: 4, cursor: 'pointer' }}>
+                  <div key={secName} style={{ border: '1px solid #d0d7de', borderRadius: 7, background: '#fff', padding: 6 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#111827', marginBottom: 5, cursor: 'pointer' }}>
                       <input
                         type="checkbox"
-                        checked={allChecked}
+                        checked={secAllChecked}
                         onChange={e => {
                           const next = e.target.checked;
-                          const ids = new Set(groupItems.map(x => x.id));
+                          const ids = new Set(secItems.map(x => x.id));
                           setHarvested(prev => prev ? prev.map(x => ids.has(x.id) ? { ...x, checked: next } : x) : prev);
                         }}
                       />
-                      <span>{parentKey}</span>
-                      <span style={{ color: '#9ca3af', fontWeight: 400, fontSize: 10.5 }}>({groupItems.length})</span>
+                      <span>{secName}</span>
+                      <span style={{ color: '#9ca3af', fontWeight: 400, fontSize: 10.5 }}>({secItems.length})</span>
                     </label>
-                    <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {groupItems.map(item => (
-                        <label
-                          key={item.id}
-                          style={{
-                            display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 6px',
-                            borderRadius: 5, background: '#f9fafb', border: '1px solid #f3f4f6', cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={item.checked}
-                            style={{ marginTop: 2 }}
-                            onChange={e => setHarvested(prev => prev ? prev.map(x => x.id === item.id ? { ...x, checked: e.target.checked } : x) : prev)}
-                          />
-                          <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>
-                            <span style={{ color: '#6b7280', fontSize: 11 }}>{item.label}</span>
-                            {item.isNew && <span style={{ marginLeft: 4, color: '#2563eb', fontSize: 10 }}>新</span>}
-                            <div style={{ color: '#111827', fontWeight: 500 }}>{item.value}</div>
-                          </span>
-                        </label>
-                      ))}
+                    <div style={{ paddingLeft: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {subGroups.map(grp => {
+                        const grpItems = secItems.filter(i => (i.group || '') === grp);
+                        const grpAllChecked = grpItems.every(i => i.checked);
+                        const renderChildren = (list: typeof grpItems) => list.map(item => (
+                          <label
+                            key={item.id}
+                            style={{
+                              display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 6px',
+                              borderRadius: 5, background: '#f9fafb', border: '1px solid #f3f4f6', cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={item.checked}
+                              style={{ marginTop: 2 }}
+                              onChange={e => setHarvested(prev => prev ? prev.map(x => x.id === item.id ? { ...x, checked: e.target.checked } : x) : prev)}
+                            />
+                            <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>
+                              <span style={{ color: '#6b7280', fontSize: 11 }}>{item.label}</span>
+                              {item.isNew && <span style={{ marginLeft: 4, color: '#2563eb', fontSize: 10 }}>新</span>}
+                              <div style={{ color: '#111827', fontWeight: 500 }}>{item.value}</div>
+                            </span>
+                          </label>
+                        ));
+                        if (!grp) {
+                          return <div key="__flat" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>{renderChildren(grpItems)}</div>;
+                        }
+                        return (
+                          <div key={grp} style={{ borderLeft: '2px solid #93c5fd', paddingLeft: 8, paddingTop: 2, paddingBottom: 2 }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, color: '#1d4ed8', marginBottom: 4, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={grpAllChecked}
+                                onChange={e => {
+                                  const next = e.target.checked;
+                                  const ids = new Set(grpItems.map(x => x.id));
+                                  setHarvested(prev => prev ? prev.map(x => ids.has(x.id) ? { ...x, checked: next } : x) : prev);
+                                }}
+                              />
+                              <span style={{ wordBreak: 'break-all' }}>{grp}</span>
+                              <span style={{ color: '#9ca3af', fontWeight: 400, fontSize: 10 }}>({grpItems.length})</span>
+                            </label>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              {renderChildren(grpItems)}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
