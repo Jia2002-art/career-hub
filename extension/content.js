@@ -74,30 +74,86 @@
 
   const hasField = (el) => !!(el && el.querySelector && el.querySelector('input:not([type=hidden]),textarea,select'))
 
-  const dedicatedLabel = (box, excludeEl) => {
+  const isBadLabel = (t, ownVal = '') => {
+    if (!t || t.length > 40) return true
+    if (ownVal && clean(t) === clean(ownVal)) return true
+    if (/^(请选择|请输入|请填写|输入|选择|点击选择|点击上传|必填|选填|中国大陆|\+?\d{2,4})$/.test(t)) return true
+    if (/^\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?$/.test(t)) return true
+    if (/^\d+(?:\.\d+)?$/.test(t)) return true
+    return false
+  }
+
+  const dedicatedLabel = (box, excludeEl, ownVal = '') => {
     if (!box || !box.querySelectorAll) return ''
     for (const n of box.querySelectorAll(LABEL_SEL)) {
       if (excludeEl && (n === excludeEl || n.contains(excludeEl))) continue
       if (n.querySelector('input,textarea,select')) continue
-      const t = clip(textOf(n).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 60)
-      if (t && !/^(请选择|请输入|请填写|必填|选填|\+?\d{2,4})$/.test(t)) return t
+      // 跳过下拉框/日期框内部用来显示「已选值」的节点（避免把「本科」「2020-09」误当成字段名）
+      if (n.closest('[class*="selection"],[class*="selected"],[class*="select-value"],[class*="picker-input"],[class*="placeholder"]')) continue
+      const t = clip(textOf(n).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 40)
+      if (!isBadLabel(t, ownVal)) return t
+    }
+    return ''
+  }
+
+  const findVisualLabel = (el, ownVal = '') => {
+    const er = el.getBoundingClientRect()
+    if (!er.width && !er.height) return ''
+    // 向上找包含当前控件且不超过 600px 宽的局部容器，寻找视觉上紧贴在正上方或正左侧的纯文本标签
+    let scope = el.parentElement
+    for (let d = 0; scope && d < 6; d++, scope = scope.parentElement) {
+      const sr = scope.getBoundingClientRect()
+      if (sr.height > 260) break
+      const candidates = scope.querySelectorAll('label,span,div,p,dt,th,legend,h3,h4,h5')
+      let best = null
+      let bestDist = Infinity
+      for (const n of candidates) {
+        if (n === el || n.contains(el) || el.contains(n)) continue
+        if (n.querySelector('input,textarea,select')) continue
+        if (n.children.length > 2) continue
+        if (n.closest('[class*="selection"],[class*="selected"],[class*="select-value"],[class*="picker-input"]')) continue
+        const t = clip(textOf(n).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 32)
+        if (isBadLabel(t, ownVal)) continue
+        const nr = n.getBoundingClientRect()
+        if (nr.width < 4 || nr.height < 6 || nr.height > 44) continue
+        // 正上方（底边在控件顶边上方 0~52px 且水平有交集）
+        const aboveGap = er.top - nr.bottom
+        const hOverlap = Math.min(er.right, nr.right) - Math.max(er.left, nr.left)
+        if (aboveGap >= -4 && aboveGap <= 52 && (hOverlap > -20 || Math.abs(nr.left - er.left) < 40)) {
+          const dist = Math.abs(aboveGap) + Math.abs(nr.left - er.left) * 0.2
+          if (dist < bestDist) { bestDist = dist; best = t }
+          continue
+        }
+        // 正左侧（右边在控件左边 0~160px 且垂直中心接近）
+        const leftGap = er.left - nr.right
+        const vDiff = Math.abs((nr.top + nr.height / 2) - (er.top + er.height / 2))
+        if (leftGap >= -4 && leftGap <= 160 && vDiff <= 22) {
+          const dist = leftGap + vDiff * 2
+          if (dist < bestDist) { bestDist = dist; best = t }
+        }
+      }
+      if (best) return best
     }
     return ''
   }
 
   const labelFor = (el) => {
-    const aria = clip(el.getAttribute('aria-label'), 60)
-    if (aria) return aria
+    const ownVal = (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) ? clean(el.value) : textOf(el)
+    const aria = clip(el.getAttribute('aria-label'), 40)
+    if (!isBadLabel(aria, ownVal)) return aria
     if (el.id) {
       try {
         const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`)
-        if (l) { const t = clip(textOf(l), 60); if (t) return t }
+        if (l) {
+          const t = clip(textOf(l).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 40)
+          if (!isBadLabel(t, ownVal)) return t
+        }
       } catch {}
     }
     let node = el.parentElement
     for (let d = 0; node && d < 7; d++, node = node.parentElement) {
       if (node.matches && node.matches(CONTAINER_SEL)) {
-        const t = dedicatedLabel(node, el)
+        const t = dedicatedLabel(node, el, ownVal)
         if (t) return t
         break
       }
@@ -106,13 +162,13 @@
     for (let up = 0; cur && up < 4; up++, cur = cur.parentElement) {
       let prev = cur.previousElementSibling
       for (let i = 0; prev && i < 2; i++, prev = prev.previousElementSibling) {
-        if (!hasField(prev)) {
+        if (!hasField(prev) && !prev.closest('[class*="selection"],[class*="selected"]')) {
           const t = clip(textOf(prev).replace(/^[*＊\s]+|[*＊:：\s]+$/g, ''), 40)
-          if (t && !/^(请选择|请输入|请填写|中国大陆|\+86|必填|选填)$/.test(t)) return t
+          if (!isBadLabel(t, ownVal)) return t
         }
       }
     }
-    return ''
+    return findVisualLabel(el, ownVal)
   }
 
   const looksLikeDropdownInput = (el) => {
@@ -214,7 +270,8 @@
     const add = (label, value) => {
       const l = clean(label).replace(/^[*＊]+|[*＊:：]+$/g, '').trim()
       const v = clean(value)
-      if (!l || !v || l.length > 40 || v.length > 260) return
+      if (!v || v.length > 260) return
+      if (isBadLabel(l, v)) return
       if (/^(请选择|请输入|请填写|是|否|同意)$/.test(v)) return
       const key = `${l}::${v}`
       if (seen.has(key)) return
@@ -239,7 +296,8 @@
         const opt = el.options[el.selectedIndex]
         if (opt && opt.value) add(labelFor(el), opt.text)
       } else if (clean(el.value)) {
-        add(labelFor(el) || el.getAttribute('placeholder') || el.name, el.value)
+        const ph = clean(el.getAttribute('placeholder') || '').replace(/^(?:请输入|请选择|请填写)/, '').trim()
+        add(labelFor(el) || ph || el.name, el.value)
       }
     })
 
@@ -782,13 +840,16 @@
           cb.onchange = () => { item.checked = cb.checked }
           const info = document.createElement('div')
           info.style.flex = '1'
-          const l = document.createElement('div')
-          l.className = 'lbl'
-          l.textContent = item.label
+          const lInp = document.createElement('input')
+          lInp.type = 'text'
+          lInp.value = item.label
+          lInp.style.cssText = 'width:100%;border:0;border-bottom:1px dashed #cbd5e1;background:transparent;font-size:11px;color:#475569;padding:1px 0;margin-bottom:3px;outline:none;'
+          lInp.title = '可点击修改字段名'
+          lInp.oninput = () => { item.label = lInp.value }
           const v = document.createElement('div')
           v.className = 'val'
           v.textContent = item.value
-          info.append(l, v)
+          info.append(lInp, v)
           row.append(cb, info)
           body.appendChild(row)
         }
