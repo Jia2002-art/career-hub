@@ -590,6 +590,16 @@ export class FormFiller {
       if (selected) return;
     }
 
+    // 北森 / AntD / ElementUI 等自定义日期选择器（readOnly + 日期值如 2026-04 / 至今）
+    if (
+      element instanceof HTMLInputElement &&
+      this.isDatePickerElement(element) &&
+      (this.parseYearMonth(value) !== null || /^(至今|现在|present)$/i.test(value.trim()))
+    ) {
+      const picked = await this.fillDatePickerField(element, value);
+      if (picked) return;
+    }
+
     // ElementUI / AntD / Arco / TDesign / NaiveUI / 北森等自定义只读下拉框
     if (
       element instanceof HTMLInputElement &&
@@ -609,6 +619,139 @@ export class FormFiller {
 
     // 等待一小段时间，确保事件处理完成
     await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  private isDatePickerElement(element: HTMLInputElement): boolean {
+    if (element.type === 'date' || element.type === 'month') return false;
+    if (element.closest('.el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date"], [class*="picker"], [class*="calendar"]')) {
+      return true;
+    }
+    return Boolean(element.readOnly && /请选择|日期|时间|年月|date/i.test(element.placeholder || ''));
+  }
+
+  private parseYearMonth(value: string): { year: number; month: number; day?: number } | null {
+    const m = value.trim().match(/^(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/);
+    if (!m) return null;
+    const year = parseInt(m[1], 10);
+    const month = parseInt(m[2], 10);
+    const day = m[3] ? parseInt(m[3], 10) : undefined;
+    if (year < 1990 || year > 2040 || month < 1 || month > 12) return null;
+    return { year, month, day };
+  }
+
+  private async fillDatePickerField(element: HTMLInputElement, value: string): Promise<boolean> {
+    const trimmed = value.trim();
+    // 支持「至今」勾选框
+    if (/^(至今|现在|present)$/i.test(trimmed)) {
+      const row = element.closest<HTMLElement>('[class*="item"], [class*="field"], [class*="row"], div')?.parentElement;
+      const checkboxLabel = row
+        ? Array.from(row.querySelectorAll<HTMLElement>('label, span')).find(el => (el.textContent || '').trim() === '至今')
+        : null;
+      if (checkboxLabel) {
+        checkboxLabel.click();
+        await this.wait(120);
+        return true;
+      }
+      return false;
+    }
+
+    const parsed = this.parseYearMonth(trimmed);
+    if (!parsed) return false;
+    const { year: targetYear, month: targetMonth, day: targetDay } = parsed;
+
+    const trigger = element.closest<HTMLElement>(
+      '.el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
+    ) || element;
+    trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
+    await this.wait(80);
+    trigger.click();
+    element.click();
+    element.focus();
+    await this.wait(300);
+
+    const findPopup = (): HTMLElement | null => {
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.el-picker-panel, .ant-picker-dropdown, .arco-picker-dropdown, .t-date-picker__panel, ' +
+          '[class*="picker-panel"], [class*="pickerPanel"], [class*="date-picker"], [class*="datePicker"], ' +
+          '[class*="calendar"], [class*="Calendar"], [class*="dropdown"], [class*="popup"], [class*="popover"]'
+        )
+      ).filter(el => {
+        if (el.contains(element)) return false;
+        const s = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+        if (r.width < 160 || r.height < 140) return false;
+        const txt = el.textContent || '';
+        return /\b20\d{2}\b/.test(txt) && /(一月|二月|1月|2月|Jan|Feb|一\s*二\s*三)/.test(txt);
+      });
+      return candidates.pop() || null;
+    };
+
+    const popup = findPopup();
+    if (!popup) return false;
+
+    const readDisplayedYear = (panel: HTMLElement): number | null => {
+      const header = panel.querySelector<HTMLElement>('[class*="header"], [class*="Header"], thead') || panel;
+      const m = (header.textContent || '').match(/\b(19\d{2}|20\d{2})\b/);
+      return m ? parseInt(m[1], 10) : null;
+    };
+
+    // 1) 调整年份到 targetYear
+    for (let step = 0; step < 12; step += 1) {
+      const curYear = readDisplayedYear(popup);
+      if (curYear === null || curYear === targetYear) break;
+      const goPrev = targetYear < curYear;
+      const btn = popup.querySelector<HTMLElement>(
+        goPrev
+          ? '.el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
+          : '.el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
+      );
+      if (!btn) break;
+      btn.click();
+      await this.wait(80);
+    }
+
+    // 2) 点击目标月份
+    const cnMonths = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+    const enMonths = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const monthLabels = new Set([
+      `${targetMonth}月`,
+      `${String(targetMonth).padStart(2, '0')}月`,
+      cnMonths[targetMonth - 1],
+      enMonths[targetMonth - 1],
+    ]);
+
+    const clickCell = (panel: HTMLElement, predicate: (txt: string, el: HTMLElement) => boolean): boolean => {
+      const cells = Array.from(
+        panel.querySelectorAll<HTMLElement>('td, button, a, span, div')
+      ).filter(el => {
+        if (el.children.length > 1) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 12 && r.height > 12 && r.width < 120 && r.height < 60;
+      });
+      const hit = cells.find(el => predicate((el.textContent || '').replace(/\s+/g, '').toLowerCase(), el));
+      if (!hit) return false;
+      hit.click();
+      return true;
+    };
+
+    const clickedMonth = clickCell(popup, (txt) => monthLabels.has(txt));
+    if (!clickedMonth) {
+      document.body.click();
+      return false;
+    }
+    await this.wait(150);
+
+    // 3) 如果弹窗仍打开且变成选日期界面（含 1..28 日），补点目标日期（默认 1 号）
+    const stillOpen = findPopup();
+    if (stillOpen && /28/.test(stillOpen.textContent || '')) {
+      const dayStr = String(targetDay || 1);
+      clickCell(stillOpen, (txt, el) => txt === dayStr && !/prev|next|disabled|other/i.test(String(el.className || '')));
+      await this.wait(120);
+    }
+
+    return true;
   }
 
   private async fillGenericDropdownField(element: HTMLInputElement, value: string): Promise<boolean> {
