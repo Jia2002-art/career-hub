@@ -457,9 +457,12 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
   const seen = new Set<string>();
   const out: Array<{ label: string; value: string; section: string; group: string; occurrence: number }> = [];
 
+  const groupOccurrence = new Map<string, number>();
   for (const card of cards) {
     const group = card.key || (card.index > 0 ? `第${card.index + 1}段` : '');
-    const occurrence = card.index + 1;
+    const occKey = `${card.sectionLabel}\u0000${group}`;
+    const occurrence = (groupOccurrence.get(occKey) || 0) + 1;
+    groupOccurrence.set(occKey, occurrence);
     for (const field of card.fields) {
       const value = (field.value || '').trim();
       const label = (field.label || '').trim();

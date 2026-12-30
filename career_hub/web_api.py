@@ -1554,8 +1554,11 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             matches = [r for r in rows if r.get(key_field, "").strip() == group_name]
             if occurrence <= len(matches):
                 return matches[occurrence - 1]
-            if occurrence != len(matches) + 1 or len(rows) >= 20:
-                raise HTTPException(422, "重复项缺少前序记录或已达到上限")
+            # 若仅有 1 条同名记录但前端传的是卡片总序号（如第 2 段教育经历传了 occurrence=2），直接复用已有同名记录，不报 422
+            if matches and occurrence > len(matches) + 1:
+                return matches[-1]
+            if len(rows) >= 20:
+                raise HTTPException(422, "该区块记录数已达到上限（最多 20 条）")
             serial = len(rows) + 1
             while any(r.get("id") == f"{prefix}-{serial}" for r in rows):
                 serial += 1
