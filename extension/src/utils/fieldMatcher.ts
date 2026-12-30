@@ -99,7 +99,7 @@ export class FieldMatcher {
       if (/名称|名字|项目名|name|title/.test(searchText) && !/公司|学校|学院|专业/.test(searchText)) {
         return { fieldType: FieldType.PROJECT_NAME, confidence: 0.98 };
       }
-      if (/职务|角色|职位|担任|role|position/.test(searchText)) {
+      if (/职务|角色|职位|担任|role|position/.test(searchText) || (type !== 'textarea' && /^职责$/.test(labelText.trim()))) {
         return { fieldType: FieldType.PROJECT_ROLE, confidence: 0.96 };
       }
       if (/结束|终止|to|end|finish/.test(searchText)) {
@@ -333,7 +333,8 @@ export class FieldMatcher {
         const inputsInParent = parent.querySelectorAll(
           'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea, select'
         ).length;
-        if (inputsInParent > 2) break;
+        const maxInputsAllowed = /^(年|月|年份|月份)$/i.test(placeholder.trim()) ? 4 : 2;
+        if (inputsInParent > maxInputsAllowed) break;
         cur = parent;
       }
     }

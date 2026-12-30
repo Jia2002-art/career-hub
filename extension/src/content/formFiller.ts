@@ -136,7 +136,13 @@ export class FormFiller {
     let skippedCount = 0;
 
     for (const card of cards) {
+      const isRepeatable =
+        card.section === 'education' ||
+        card.section === 'experience' ||
+        card.section === 'projects' ||
+        card.section === 'awards';
       const recIdx = bindCardRecordIndex(card, profile, usedBySection[card.section]);
+      if (isRepeatable && recIdx < 0) continue;
       const eduIdx = card.section === 'education' ? recIdx : 0;
       const expIdx = card.section === 'experience' ? recIdx : 0;
       const projIdx = card.section === 'projects' ? recIdx : 0;
@@ -227,25 +233,31 @@ export class FormFiller {
       const pickedViaPopup = await this.fillDatePickerField(field.element, value);
       if (pickedViaPopup) return true;
 
-      // 2) 纯文本日期输入框（如飞书「获奖时间」仅接受 4 位年份）：按控件约束与回读校验自动降级格式
+      // 2) 纯文本日期输入框（如飞书「获奖时间」仅接受 4 位年份、Moka 拆分年/月框）：按控件约束与回读校验自动降级格式
       const inputEl = field.element;
       const parsed = this.parseYearMonth(value);
       const candidates: string[] = [];
       const placeholder = inputEl.placeholder || '';
-      const prefersYearOnly =
-        inputEl.maxLength === 4 ||
-        (/(^|\D)(YYYY|年份|20\d{2})(\D|$)/i.test(placeholder) && !/MM|月/i.test(placeholder));
-      if (prefersYearOnly && parsed) {
+      if (field.datePart === 'year' && parsed) {
         candidates.push(String(parsed.year));
-      }
-      candidates.push(value);
-      if (parsed) {
-        const ym = `${parsed.year}-${String(parsed.month).padStart(2, '0')}`;
-        const ymSlash = `${parsed.year}/${String(parsed.month).padStart(2, '0')}`;
-        if (!candidates.includes(ym)) candidates.push(ym);
-        if (!candidates.includes(ymSlash)) candidates.push(ymSlash);
-        const yOnly = String(parsed.year);
-        if (!candidates.includes(yOnly)) candidates.push(yOnly);
+      } else if (field.datePart === 'month' && parsed) {
+        candidates.push(String(parsed.month), String(parsed.month).padStart(2, '0'));
+      } else {
+        const prefersYearOnly =
+          inputEl.maxLength === 4 ||
+          (/(^|\D)(YYYY|年份|20\d{2})(\D|$)/i.test(placeholder) && !/MM|月/i.test(placeholder));
+        if (prefersYearOnly && parsed) {
+          candidates.push(String(parsed.year));
+        }
+        candidates.push(value);
+        if (parsed) {
+          const ym = `${parsed.year}-${String(parsed.month).padStart(2, '0')}`;
+          const ymSlash = `${parsed.year}/${String(parsed.month).padStart(2, '0')}`;
+          if (!candidates.includes(ym)) candidates.push(ym);
+          if (!candidates.includes(ymSlash)) candidates.push(ymSlash);
+          const yOnly = String(parsed.year);
+          if (!candidates.includes(yOnly)) candidates.push(yOnly);
+        }
       }
 
       for (const fmt of candidates) {

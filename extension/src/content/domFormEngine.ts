@@ -37,6 +37,7 @@ export interface FormFieldNode {
   fieldType: FieldType;
   confidence: number;
   dateRole?: 'start' | 'end';
+  datePart?: 'year' | 'month';
   rect: { top: number; left: number; width: number; height: number };
 }
 
@@ -291,12 +292,17 @@ export function scanFormCards(): FormCard[] {
     const rect = el.getBoundingClientRect();
 
     let kind: ControlKind = 'text';
+    let datePart: 'year' | 'month' | undefined;
+    if (/^(年|年份|yyyy)$/i.test(placeholder)) datePart = 'year';
+    else if (/^(月|月份|mm)$/i.test(placeholder)) datePart = 'month';
+
     if (el.tagName === 'TEXTAREA') kind = 'textarea';
     else if (el.tagName === 'SELECT') kind = 'select';
     else if (
       el.type === 'date' ||
       el.type === 'month' ||
-      /起止时间|开始时间|结束时间|入学时间|毕业时间|获奖时间|出生|日期/.test(label) ||
+      Boolean(datePart) ||
+      /起止时间|就读时间|开始时间|结束时间|入学时间|毕业时间|获奖时间|出生|日期/.test(label) ||
       el.closest('.el-date-editor, .ant-picker, .ud__picker, .atsx-picker, [class*="date-picker"], [class*="datePicker"]')
     ) {
       kind = 'date';
@@ -347,6 +353,7 @@ export function scanFormCards(): FormCard[] {
       fieldType,
       confidence,
       dateRole,
+      datePart,
       rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
     });
   }
@@ -506,22 +513,36 @@ export function scanFormCards(): FormCard[] {
   // 按视觉阅读顺序排序（14px 视为同一行，同行从左到右）
   rawNodes.sort((a, b) => (Math.abs(a.rect.top - b.rect.top) <= 14 ? a.rect.left - b.rect.left : a.rect.top - b.rect.top));
 
-  // 同行同标签的拆分页日期控件（如 Moka 的「获奖时间 / 毕业时间」年+月两个输入框），打上 start/end 角色防止把同一张卡片拆成两张
-  for (let i = 0; i + 1 < rawNodes.length; i += 1) {
+  // 同行拆分的年月日期控件处理：
+  // 1) 4 框「年 / 月 - 年 / 月」（如 Moka 教育/实习/项目的就读时间/起止时间）
+  // 2) 2 框「年 / 月」（如 Moka 毕业时间 / 获奖时间 / 年龄）
+  for (let i = 0; i < rawNodes.length; i += 1) {
     const a = rawNodes[i];
-    const b = rawNodes[i + 1];
-    if (
-      a.section === b.section &&
-      a.kind === 'date' &&
-      b.kind === 'date' &&
-      a.label &&
-      a.label === b.label &&
-      !a.dateRole &&
-      !b.dateRole &&
-      Math.abs(a.rect.top - b.rect.top) <= 18
+    if (a.kind !== 'date') continue;
+    const rowGroup = [a];
+    while (
+      i + rowGroup.length < rawNodes.length &&
+      rawNodes[i + rowGroup.length].section === a.section &&
+      rawNodes[i + rowGroup.length].kind === 'date' &&
+      Math.abs(rawNodes[i + rowGroup.length].rect.top - a.rect.top) <= 18
     ) {
-      a.dateRole = 'start';
-      b.dateRole = 'end';
+      rowGroup.push(rawNodes[i + rowGroup.length]);
+    }
+    if (rowGroup.length === 4 && rowGroup[0].datePart === 'year' && rowGroup[2].datePart === 'year') {
+      rowGroup[0].dateRole = 'start';
+      rowGroup[1].dateRole = 'start';
+      rowGroup[2].dateRole = 'end';
+      rowGroup[3].dateRole = 'end';
+      for (const n of rowGroup) {
+        const { fieldType, confidence } = classifyFieldType(n.element, n.label || '起止时间', n.placeholder, n.section, 'date', n.dateRole);
+        n.fieldType = fieldType;
+        n.confidence = confidence;
+      }
+      i += 3;
+    } else if (rowGroup.length === 2 && a.label && a.label === rowGroup[1].label && !a.dateRole && !rowGroup[1].dateRole) {
+      if (!a.datePart) a.datePart = 'year';
+      if (!rowGroup[1].datePart) rowGroup[1].datePart = 'month';
+      i += 1;
     }
   }
 
@@ -550,7 +571,7 @@ export function scanFormCards(): FormCard[] {
   for (const node of rawNodes) {
     let card = activeCardBySection.get(node.section);
     const isPrimary = isPrimaryCardField(node.section, node.label, node.fieldType);
-    const dedupTag = node.dateRole ? `${node.label}:${node.dateRole}` : (node.label || node.id);
+    const dedupTag = `${node.label || node.id}${node.dateRole ? `:${node.dateRole}` : ''}${node.datePart ? `:${node.datePart}` : ''}`;
 
     if (!card) {
       card = openNewCard(node.section, isPrimary ? node.value : '');
@@ -602,8 +623,14 @@ function findAddButtonForSection(section: FormSectionKind, allCards: FormCard[])
   const secCards = allCards.filter(c => c.section === section && c.fields.length > 0);
   if (secCards.length === 0) return null;
 
+  const firstCardTop = Math.min(...secCards[0].fields.map(f => f.rect.top));
   const lastCard = secCards[secCards.length - 1];
   const lastCardBottom = Math.max(...lastCard.fields.map(f => f.rect.top + f.rect.height));
+  const prevOtherBottoms = allCards
+    .filter(c => c.section !== section && c.fields.length > 0)
+    .map(c => Math.max(...c.fields.map(f => f.rect.top + f.rect.height)))
+    .filter(bot => bot < firstCardTop + 10);
+  const prevSectionBottom = prevOtherBottoms.length > 0 ? Math.max(...prevOtherBottoms) : 0;
   const nextOtherTops = allCards
     .filter(c => c.section !== section && c.fields.length > 0)
     .map(c => Math.min(...c.fields.map(f => f.rect.top)))
@@ -629,23 +656,34 @@ function findAddButtonForSection(section: FormSectionKind, allCards: FormCard[])
   // 去掉包含更内层匹配按钮的外层 div，优先点最贴近文字的可点击节点
   const leafCandidates = candidates.filter(c => !candidates.some(other => other !== c && c.contains(other)));
 
-  // 1) 优先匹配带区块名称的明确按钮（如「+ 添加教育经历」「新增项目经历」）
+  // 1) 优先匹配带区块名称的明确按钮（如「+ 添加教育经历」「新增项目经历」），覆盖标题栏与底部
   if (secKw) {
     const explicit = leafCandidates.find(el => {
       const txt = cleanText(el.textContent || '');
       const r = el.getBoundingClientRect();
-      return secKw.test(txt) && r.top >= lastCardBottom - 120 && r.top <= nextSectionTop + 40;
+      return secKw.test(txt) && r.top >= Math.max(0, prevSectionBottom - 20) && r.top <= nextSectionTop - 20;
     });
     if (explicit) return explicit;
   }
 
-  // 2) 其次匹配位于当前区块最后一张卡片正下方、下一个区块之前的通用「+ 添加 / + 新增」按钮
+  // 2) 匹配本区块标题栏右侧的「+ 添加」（如 Moka 教育背景 / 项目经验 标题行右侧）
+  const headerAdd = leafCandidates
+    .filter(el => {
+      const txt = cleanText(el.textContent || '');
+      if (!/^[+＋]?\s*(添加|新增|继续添加|添加一条|新增一条|添加更多|add)$/i.test(txt)) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= Math.max(prevSectionBottom, firstCardTop - 220) && r.top <= firstCardTop + 12;
+    })
+    .sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top);
+  if (headerAdd[0]) return headerAdd[0];
+
+  // 3) 其次匹配位于本区块最后一张卡片正下方、且严格早于下一个区块标题的通用「+ 添加 / + 新增」按钮
   const generic = leafCandidates
     .filter(el => {
       const txt = cleanText(el.textContent || '');
       if (!/^[+＋]?\s*(添加|新增|继续添加|添加一条|新增一条|添加更多|add)$/i.test(txt)) return false;
       const r = el.getBoundingClientRect();
-      return r.top >= lastCardBottom - 24 && r.top <= Math.min(nextSectionTop, lastCardBottom + 280);
+      return r.top >= lastCardBottom - 24 && r.top <= Math.min(nextSectionTop - 48, lastCardBottom + 240);
     })
     .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
 
@@ -751,7 +789,8 @@ export function bindCardRecordIndex(
     usedIndices.add(firstUnused);
     return firstUnused;
   }
-  return Math.min(card.index, list.length - 1);
+  // 资料里的所有记录都已分配给前面的卡片，多余空白卡片返回 -1 跳过，绝不把同一条经历重复填 5 遍！
+  return -1;
 }
 
 /**
@@ -848,13 +887,27 @@ export async function capturePopupAfterAction(
 }
 
 export async function openAndCapturePopup(trigger: HTMLElement): Promise<HTMLElement | null> {
-  return await capturePopupAfterAction(trigger, async () => {
+  const innerInput = trigger instanceof HTMLInputElement
+    ? trigger
+    : trigger.querySelector<HTMLInputElement>('input:not([type="hidden"])');
+  const first = await capturePopupAfterAction(trigger, async () => {
     trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
     await wait(60);
+    innerInput?.focus();
     trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
     trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
     trigger.click();
   });
+  if (first) return first;
+  if (innerInput && innerInput !== trigger) {
+    return await capturePopupAfterAction(innerInput, async () => {
+      innerInput.focus();
+      innerInput.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      innerInput.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      innerInput.click();
+    });
+  }
+  return null;
 }
 
 function optionAliases(value: string): string[] {
