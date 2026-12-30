@@ -224,17 +224,11 @@ async function fillSection(
       throw new Error('请先在 Career Hub 设置求职资料！');
     }
 
-    // 先补足需要点击“添加”才会出现的动态经历行，再重新检测字段
+    // 先补足需要点击“添加”才会出现的动态经历行，再重新检测字段（快速填充/补充空项仅走本地规则，零弹窗；需要大模型补漏时使用「AI 扫描补填」）
     if (!onlyEmpty) {
       await formFiller.prepareDynamicSections(response.data, section);
     }
     detectedFields = formDetector.detectFields();
-
-    // 尝试用 LLM 匹配低置信度字段
-    if (formDetector.getUnmatchedFields().length &&
-        window.confirm('将未识别字段标签发给配置的模型辅助匹配？取消仅使用本地规则。')) {
-      await enhanceDetectionWithLLM();
-    }
 
     const matchedFields = filterFieldsBySection(detectedFields, section);
 
