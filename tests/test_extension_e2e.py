@@ -326,6 +326,52 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_card_level_binding_and_mutation_diff_dropdown_no_misalignment(self) -> None:
+        """验证整卡绑定 + DOM 变化差分下拉选择（不依赖任何 UI 库类名），彻底杜绝跨段错位。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <h2>教育经历</h2>
+        <div class="edu-block">
+          <div><span>学校 *</span><div><input id="e1-school" value="" /></div></div>
+          <div><span>学历 *</span><div><input id="e1-deg" readonly placeholder="请选择" value="本科" onclick="openCustomPop(this)" /></div></div>
+          <div><span>开始时间</span><div><input id="e1-start" value="2020-09" /></div></div>
+          <div><span>结束时间</span><div><input id="e1-end" value="2024-06" /></div></div>
+        </div>
+        <div class="edu-block">
+          <div><span>学校 *</span><div><input id="e2-school" value="" /></div></div>
+          <div><span>学历 *</span><div><input id="e2-deg" readonly placeholder="请选择" value="硕士" onclick="openCustomPop(this)" /></div></div>
+          <div><span>开始时间</span><div><input id="e2-start" value="2024-09" /></div></div>
+          <div><span>结束时间</span><div><input id="e2-end" value="2027-06" /></div></div>
+        </div>
+        <script>
+          function openCustomPop(targetInput) {
+            document.querySelectorAll('.hashed-pop-xyz').forEach(n => n.remove());
+            const pop = document.createElement('div');
+            pop.className = 'hashed-pop-xyz';
+            pop.style.cssText = 'position:fixed;left:40px;top:40px;width:160px;height:120px;background:#fff;border:1px solid #ccc;';
+            for (const opt of ['本科', '硕士', '博士']) {
+              const row = document.createElement('div');
+              row.style.cssText = 'height:28px;cursor:pointer;';
+              row.textContent = opt;
+              row.onclick = () => { targetInput.value = opt; pop.remove(); };
+              pop.appendChild(row);
+            }
+            document.body.appendChild(pop);
+          }
+        </script>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            vals = page.evaluate("""() => ({
+                e1: [document.getElementById('e1-school').value, document.getElementById('e1-deg').value, document.getElementById('e1-start').value, document.getElementById('e1-end').value],
+                e2: [document.getElementById('e2-school').value, document.getElementById('e2-deg').value, document.getElementById('e2-start').value, document.getElementById('e2-end').value],
+            })""")
+            self.assertEqual(vals["e1"], ["苏州大学", "硕士", "2024-09", "2027-06"])
+            self.assertEqual(vals["e2"], ["河南工业大学", "本科", "2020-09", "2024-06"])
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

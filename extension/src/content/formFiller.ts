@@ -3,6 +3,17 @@ import { FieldType } from '../shared/types';
 import { GENDER_OPTIONS, DEGREE_OPTIONS } from '../shared/constants';
 import { getExtendedProfileFieldValue } from './profileFieldValue';
 import { FieldMatcher } from '../utils/fieldMatcher';
+import {
+  bindCardRecordIndex,
+  openAndCapturePopup,
+  pickFromPopup,
+  readControlValue,
+  scanFormCards,
+  tryClickRightEdgeClearIcon,
+  type FormCard,
+  type FormFieldNode,
+  type FormSectionKind,
+} from './domFormEngine';
 
 export type FillSection = 'all' | 'personal' | 'education' | 'experience' | 'projects' | 'awards';
 
@@ -104,62 +115,157 @@ export class FormFiller {
     return element.value === value;
   }
 
-  // 清空当前页面可见的表单控件（含 React/Vue 受控输入框，以及飞书/ElementUI/AntD 下拉与日期框的清除图标）
+  // 整卡级填充：每张卡片整体绑定到唯一一条 UserProfile 记录，从结构上杜绝多段错位
+  async fillCards(
+    cards: FormCard[],
+    profile: UserProfile,
+    options?: { onlyEmpty?: boolean }
+  ): Promise<{ filledCount: number; skippedCount: number }> {
+    const onlyEmpty = Boolean(options?.onlyEmpty);
+    const usedBySection: Record<FormSectionKind, Set<number>> = {
+      personal: new Set(),
+      education: new Set(),
+      experience: new Set(),
+      projects: new Set(),
+      awards: new Set(),
+      other: new Set(),
+    };
+    let filledCount = 0;
+    let skippedCount = 0;
+
+    for (const card of cards) {
+      const recIdx = bindCardRecordIndex(card, profile, usedBySection[card.section]);
+      const eduIdx = card.section === 'education' ? recIdx : 0;
+      const expIdx = card.section === 'experience' ? recIdx : 0;
+      const projIdx = card.section === 'projects' ? recIdx : 0;
+      const awardIdx = card.section === 'awards' ? recIdx : 0;
+
+      // 同一张卡内若有成对的起止时间，先填结束时间再填开始时间，避免日期范围校验回滚
+      const ordered = [...card.fields].sort((a, b) => {
+        const pa = a.dateRole === 'end' ? 0 : a.dateRole === 'start' ? 1 : 2;
+        const pb = b.dateRole === 'end' ? 0 : b.dateRole === 'start' ? 1 : 2;
+        return pa - pb;
+      });
+
+      for (const field of ordered) {
+        if (field.confidence < 0.5 || field.fieldType === FieldType.UNKNOWN) continue;
+        const currentVal = readControlValue(field.element, field.kind, field.radioOptions);
+        if (onlyEmpty && currentVal) {
+          skippedCount += 1;
+          continue;
+        }
+        const value = this.getValueForField(field.fieldType, profile, eduIdx, expIdx, awardIdx, projIdx);
+        if (!value || !String(value).trim()) continue;
+
+        try {
+          const ok = await this.fillCardField(field, String(value).trim());
+          if (ok) filledCount += 1;
+        } catch (err) {
+          console.error(`Failed to fill card field ${field.label} (${field.fieldType}):`, err);
+        }
+      }
+    }
+
+    this.dismissOpenPopups();
+    console.log(`Card-based filling completed: filled=${filledCount}, skipped=${skippedCount}`);
+    return { filledCount, skippedCount };
+  }
+
+  private async fillCardField(field: FormFieldNode, value: string): Promise<boolean> {
+    if (field.kind === 'radio' && field.radioOptions?.length) {
+      const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+      const targetNorm = norm(value);
+      const hit =
+        field.radioOptions.find(opt => norm(opt.textContent || '') === targetNorm) ||
+        field.radioOptions.find(opt => {
+          const t = norm(opt.textContent || '');
+          return Boolean(t && targetNorm && (t.includes(targetNorm) || targetNorm.includes(t)));
+        });
+      if (!hit) return false;
+      hit.scrollIntoView({ block: 'center', inline: 'nearest' });
+      await this.wait(60);
+      const innerInput = hit.querySelector<HTMLInputElement>('input[type="radio"]');
+      hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      hit.click();
+      if (innerInput && !innerInput.checked) innerInput.click();
+      await this.wait(80);
+      return true;
+    }
+
+    if (field.kind === 'date') {
+      if (field.readOnly || !(field.element instanceof HTMLInputElement)) {
+        return await this.fillDatePickerField(field.element, value);
+      }
+      this.fillInputField(field.element, value);
+      await this.wait(60);
+      return true;
+    }
+
+    if (field.kind === 'combobox' && field.readOnly) {
+      // 优先走 DOM 变化差分（Mutation Diff），完全脱离特定 UI 库类名
+      const trigger = field.element.closest<HTMLElement>(
+        '.ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
+        '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
+      ) || field.element;
+      const popup = await openAndCapturePopup(trigger);
+      if (popup) {
+        const picked = await pickFromPopup(popup, value);
+        this.dismissOpenPopups(field.element);
+        if (picked) return true;
+      }
+      if (field.element instanceof HTMLInputElement) {
+        return await this.fillGenericDropdownField(field.element, value);
+      }
+      return false;
+    }
+
+    if (field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement || field.element instanceof HTMLSelectElement) {
+      await this.fillField(field.element, value);
+      return true;
+    }
+    return false;
+  }
+
+  // 清空当前页面可见的表单控件（统一消费 domFormEngine + 悬停右侧清除图标 + 受控输入清空）
   async clearForm(): Promise<number> {
     let cleared = 0;
+    const cards = scanFormCards();
 
-    // 1) 先点击自定义下拉框/日期框的清除（×）按钮（兼容飞书 .ud__select/.atsx-select、ElementUI、AntD）
-    const customControls = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .el-date-editor, ' +
-        '.ant-select, .ant-picker, .arco-select, .arco-picker, [class*="select"], [class*="picker"]'
-      )
-    );
-    const clickedClears = new Set<Element>();
-    for (const box of customControls) {
-      const r = box.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || r.height > 100) continue;
-      box.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-      box.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      const clearBtn = box.querySelector<HTMLElement>(
-        '.ud__select__clear, .ud__input-clear, .atsx-select-clear, .atsx-picker-clear, ' +
-        '.el-input__clear, .el-icon-circle-close, .ant-select-clear, .ant-picker-clear, ' +
-        '[class*="clear-icon"], [class*="clearIcon"], [class*="clear-btn"], [aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear"]'
-      );
-      if (clearBtn && !clickedClears.has(clearBtn)) {
-        const cr = clearBtn.getBoundingClientRect();
-        if (cr.width > 0 && cr.height > 0) {
-          clickedClears.add(clearBtn);
-          clearBtn.click();
-          cleared += 1;
+    for (const card of cards) {
+      for (const field of card.fields) {
+        if (field.kind === 'radio') continue;
+        if (field.element instanceof HTMLSelectElement) {
+          if (field.element.selectedIndex > 0) {
+            field.element.selectedIndex = 0;
+            this.triggerEvents(field.element);
+            cleared += 1;
+          }
+          continue;
+        }
+        if (field.readOnly || field.kind === 'combobox' || field.kind === 'date') {
+          if (tryClickRightEdgeClearIcon(field.element)) {
+            cleared += 1;
+            continue;
+          }
+        }
+        if ((field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement) && !field.element.readOnly) {
+          if ((field.element.value || '').trim()) {
+            this.fillInputField(field.element, '');
+            cleared += 1;
+          }
         }
       }
     }
 
-    // 2) 清空所有可见的可写输入框、多行文本框与原生下拉框
-    const elements = Array.from(
-      document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-        'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]), textarea, select'
-      )
+    // 兜底：任何未在卡片扫描内但带明确清除图标的自定义下拉/日期控件
+    const extraBoxes = Array.from(
+      document.querySelectorAll<HTMLElement>('.ud__select, .atsx-select, .el-select, .ant-select, .el-date-editor, .ant-picker')
     );
-    for (const el of elements) {
-      if (el.disabled) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      if (el instanceof HTMLSelectElement) {
-        if (el.selectedIndex > 0) {
-          el.selectedIndex = 0;
-          this.triggerEvents(el);
-          cleared += 1;
-        }
-        continue;
-      }
-      if (el.readOnly) continue;
-      if ((el.value || '').trim()) {
-        this.fillInputField(el, '');
-        cleared += 1;
-      }
+    for (const box of extraBoxes) {
+      if (tryClickRightEdgeClearIcon(box)) cleared += 1;
     }
+
     this.dismissOpenPopups();
     return cleared;
   }
@@ -1073,13 +1179,16 @@ export class FormFiller {
     const trigger = element.closest<HTMLElement>(
       '.el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
     ) || element;
-    trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
-    await this.wait(80);
-    trigger.click();
-    element.focus();
-    await this.wait(300);
+    const diffPopup = await openAndCapturePopup(trigger);
 
     const findPopup = (): HTMLElement | null => {
+      if (diffPopup && diffPopup.isConnected) {
+        const s = window.getComputedStyle(diffPopup);
+        const r = diffPopup.getBoundingClientRect();
+        if (s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 140 && r.height >= 120) {
+          return diffPopup;
+        }
+      }
       const candidates = Array.from(
         document.querySelectorAll<HTMLElement>(
           '.el-picker-panel, .ant-picker-dropdown, .arco-picker-dropdown, .t-date-picker__panel, ' +

@@ -5,6 +5,7 @@ import { groupPageScanFields, type PageScanField, type PageScanSection } from '.
 import { extractApplicationPageMetadata } from './applicationRecordMetadata.ts';
 import { createVisualRegionFillController } from './visualRegionFill.ts';
 import { FieldMatcher } from '../utils/fieldMatcher';
+import { scanFormCards } from './domFormEngine';
 import type {
   DetectedField,
   FocusedFieldWriteResult,
@@ -224,27 +225,25 @@ async function fillSection(
       throw new Error('请先在 Career Hub 设置求职资料！');
     }
 
-    // 先补足需要点击“添加”才会出现的动态经历行，再重新检测字段（快速填充/补充空项仅走本地规则，零弹窗；需要大模型补漏时使用「AI 扫描补填」）
+    // 先补足需要点击“添加”才会出现的动态经历行，再由统一引擎按「区块 → 卡片 → 字段」扫描并整卡绑定填充
     if (!onlyEmpty) {
       await formFiller.prepareDynamicSections(response.data, section);
     }
-    detectedFields = formDetector.detectFields();
+    const cards = scanFormCards();
+    const scopedCards = section === 'all' ? cards : cards.filter(c => c.section === section);
+    const totalMatchable = scopedCards.reduce(
+      (sum, c) => sum + c.fields.filter(f => f.confidence >= 0.5 && f.fieldType !== 'unknown').length,
+      0
+    );
 
-    const matchedFields = filterFieldsBySection(detectedFields, section);
-
-    if (matchedFields.length === 0) {
+    if (totalMatchable === 0) {
       throw new Error('未检测到可填充的表单字段');
     }
 
     // 填充表单（仅填字段，不自动上传简历附件，避免触发站点解析覆盖刚填好的表单）
-    let filledCount = 0;
-    let skippedCount = 0;
-    const res = await formFiller.fillForm(matchedFields, response.data, {
-      onlyEmpty,
-      isFieldFilled: (el) => Boolean(getControlValue(el)),
-    });
-    filledCount = res.filledCount;
-    skippedCount = res.skippedCount;
+    const res = await formFiller.fillCards(scopedCards, response.data, { onlyEmpty });
+    const filledCount = res.filledCount;
+    const skippedCount = res.skippedCount;
 
     // 显示成功消息
     if (filledCount > 0) {
@@ -454,175 +453,32 @@ function getControlValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLS
   return '';
 }
 
-function harvestFilledFields(): Array<{ label: string; value: string; section: string; group: string }> {
-  type RawEntry = { label: string; value: string; section: string; top: number; left: number };
-  const rawItems: RawEntry[] = [];
-  const cleanLabel = (s: string) =>
-    s.replace(/^\s*[*＊]+\s*/, '').replace(/\s*[:：]\s*$/, '').replace(/\s+/g, ' ').trim();
-  const isSkippedLabel = (label: string, value: string) =>
-    !label ||
-    label.length < 2 ||
-    label.length > 26 ||
-    label === value ||
-    /^\d{4}[-/.年]\d{1,2}/.test(label) ||
-    /^(请输入|请选择|搜索|验证码|语言|language|中文|english|删除|添加|上传|重新上传)/i.test(label);
-
-  // 1) 标准表单控件（input / textarea / select / combobox）
-  const elements = querySelectorAllDeep<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-    'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]):not([type="search"]), textarea, select, [role="combobox"]'
-  );
-  for (const el of elements) {
-    if (!isElementVisible(el) || el.disabled) continue;
-    const value = getControlValue(el);
-    if (!value || value.length > 300) continue;
-
-    const ids = FieldMatcher.extractIdentifiers(el);
-    const label = cleanLabel(ids.labelText || el.getAttribute('aria-label') || '');
-    if (isSkippedLabel(label, value)) continue;
-
-    const r = el.getBoundingClientRect();
-    const section = getPageSectionName(toPageScanSection(getElementSection(el)));
-    rawItems.push({ label, value, section, top: r.top, left: r.left });
-  }
-
-  // 2) 兼容北森 Phoenix / 自定义 React 下拉框、日期框、学校联想框（无可见 <input>，由 label 包装 + 右侧/下方值容器组成）
-  const labelNodes = querySelectorAllDeep<HTMLElement>(
-    'label, [class*="label"], [class*="Label"], [class*="field-name"], [class*="fieldName"], span, div'
-  );
-  for (const node of labelNodes) {
-    if (!isElementVisible(node)) continue;
-    if (node.querySelector('input, textarea, select')) continue;
-    // 只看叶子或只含星号/短内联子节点的标签节点，避免整块容器
-    if (node.children.length > 2) continue;
-    if (node.closest('nav, aside, header, footer, button, [role="button"], [class*="step"], [class*="Step"], [class*="menu"], [class*="sidebar"]')) {
-      continue;
-    }
-    const label = cleanLabel(node.textContent || '');
-    if (!label || label.length < 2 || label.length > 18) continue;
-    if (/^\d{4}[-/.年]\d{1,2}|^\d+(\.\d+)?$|^(请输入|请选择|必填|选填|删除|添加|上一步|下一步|预览|中文|english|申请信息|基本信息|个人信息|教育经历|实习经历|工作经历|项目经历|获奖情况|附加信息|求职意向|联系方式|简历附件)$/i.test(label)) {
-      continue;
-    }
-
-    const lr = node.getBoundingClientRect();
-    if (lr.width > 220 || lr.height > 44) continue;
-
-    // 向上跳出仅包裹当前标签（含红色 * 号）的容器，最多 4 层，找到紧邻的值容器
-    let valHost: HTMLElement | null = null;
-    let cur: HTMLElement | null = node;
-    for (let depth = 0; cur && depth < 4; depth += 1) {
-      const next = cur.nextElementSibling as HTMLElement | null;
-      if (next && isElementVisible(next)) {
-        const vr = next.getBoundingClientRect();
-        const isRight = vr.left >= lr.right - 20 && Math.abs(vr.top - lr.top) < 44;
-        const isBelow = vr.top >= lr.bottom - 10 && vr.top - lr.bottom < 36 && Math.abs(vr.left - lr.left) < 60;
-        if (isRight || isBelow) {
-          valHost = next;
-          break;
-        }
-      }
-      const parent: HTMLElement | null = cur.parentElement;
-      if (!parent || parent === document.body || parent.querySelector('input, textarea, select')) break;
-      const parentClean = cleanLabel(parent.textContent || '');
-      if (parentClean !== label) break;
-      cur = parent;
-    }
-
-    if (!valHost) continue;
-    const vr = valHost.getBoundingClientRect();
-    // 值容器应像单个输入/下拉框（不能包含多个控件或嵌套子字段标签）
-    if (
-      vr.width < 60 ||
-      vr.height > 140 ||
-      valHost.querySelectorAll('input:not([type="hidden"]), textarea, select').length > 1 ||
-      valHost.querySelector('label, [class*="form-item"], [class*="formItem"]')
-    ) {
-      continue;
-    }
-
-    let value = '';
-    const innerControl = valHost.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-      'input:not([type="hidden"]):not([type="file"]), textarea, select'
-    );
-    if (innerControl) {
-      value = getControlValue(innerControl);
-    }
-    if (!value) {
-      // 无内部控件时，仅当 valHost 确实是带边框/控件类名的输入或下拉框才读其文本，避免把灰色提示文案（如“无准确的毕业时间可填写预计毕业时间”）误当成值
-      const vs = window.getComputedStyle(valHost);
-      const hasBorder = parseFloat(vs.borderTopWidth || '0') > 0 || parseFloat(vs.borderBottomWidth || '0') > 0;
-      const clsStr = String(valHost.className || '');
-      const looksLikeControl = hasBorder || /(select|picker|input|value|control|date|combobox)/i.test(clsStr);
-      if (looksLikeControl) {
-        const txt = (valHost.innerText || valHost.textContent || '')
-          .replace(/\b(必填|选填|不能为空)\b/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (
-          txt &&
-          txt.length <= 200 &&
-          !/^(请选择|请输入|select|please\s|无准确|可填写|请填写|例如|提示|说明|注[：:]|最多|不超过)/i.test(txt) &&
-          !/(必填项未填写|不能为空|请填写|请选择)/.test(txt)
-        ) {
-          value = txt;
-        }
-      }
-    }
-    if (!value || isSkippedLabel(label, value)) continue;
-
-    const section = getPageSectionName(toPageScanSection(getElementSection(valHost)));
-    rawItems.push({ label, value, section, top: vr.top, left: vr.left });
-  }
-
-  // 按视觉阅读顺序（从上到下，同行从左到右）排序，并合并同一位置的重复采集
-  rawItems.sort((a, b) => (Math.abs(a.top - b.top) <= 14 ? a.left - b.left : a.top - b.top));
-  const merged: RawEntry[] = [];
-  for (const item of rawItems) {
-    const dup = merged.find(
-      m => m.label === item.label && m.value === item.value && Math.abs(m.top - item.top) < 28 && Math.abs(m.left - item.left) < 120
-    );
-    if (!dup) merged.push(item);
-  }
-
-  // 为重复区块（教育经历 / 实习经历 / 项目经历 / 奖项）建立父子归属（如：教育经历 › 苏州大学 / 河南工业大学）
-  const activeGroupBySection = new Map<string, string>();
-  const labelsInCurrentGroup = new Map<string, Set<string>>();
-  const occurrences = new Map<string, number>();
-  const groupCounter = new Map<string, number>();
+function harvestFilledFields(): Array<{ label: string; value: string; section: string; group: string; occurrence: number }> {
+  // 统一消费 domFormEngine 的「大区块 → 卡片 → 字段」扫描结果，保证与填表、清空口径完全一致
+  const cards = scanFormCards();
   const seen = new Set<string>();
   const out: Array<{ label: string; value: string; section: string; group: string; occurrence: number }> = [];
 
-  for (const item of merged) {
-    const isEducationKey = item.section === '教育经历' && /学校|院校|大学/.test(item.label) && !/类型|级别|地址/.test(item.label);
-    const isExpKey = item.section === '实习经历' && /公司|单位|企业|机构/.test(item.label) && !/规模|行业|性质|地址/.test(item.label);
-    const isProjKey = item.section === '项目经历' && /项目名称|项目名|^项目$/.test(item.label);
-    const isAwardKey =
-      item.section === '奖项 / 荣誉' &&
-      /获奖项|获奖名称|奖项名称|荣誉名称|奖励名称|证书名称|^奖项$|^荣誉$|^证书$/.test(item.label);
-
-    if (isEducationKey || isExpKey || isProjKey || isAwardKey) {
-      const key = JSON.stringify([item.section, item.value]);
-      occurrences.set(key, (occurrences.get(key) || 0) + 1);
-      activeGroupBySection.set(item.section, item.value);
-      labelsInCurrentGroup.set(item.section, new Set([item.label]));
-    } else {
-      const seenLabels = labelsInCurrentGroup.get(item.section) || new Set<string>();
-      if (seenLabels.has(item.label) && item.section !== '基本信息' && item.section !== '其它表单') {
-        const nextIdx = (groupCounter.get(item.section) || 1) + 1;
-        groupCounter.set(item.section, nextIdx);
-        activeGroupBySection.set(item.section, `第${nextIdx}段`);
-        labelsInCurrentGroup.set(item.section, new Set([item.label]));
-      } else {
-        seenLabels.add(item.label);
-        labelsInCurrentGroup.set(item.section, seenLabels);
+  for (const card of cards) {
+    const group = card.key || (card.index > 0 ? `第${card.index + 1}段` : '');
+    const occurrence = card.index + 1;
+    for (const field of card.fields) {
+      const value = (field.value || '').trim();
+      const label = (field.label || '').trim();
+      if (
+        !value ||
+        !label ||
+        label === value ||
+        /^\d{4}[-/.年]\d{1,2}/.test(label) ||
+        /^(请输入|请选择|搜索|验证码|语言|language|中文|english|删除|添加)/i.test(label)
+      ) {
+        continue;
       }
+      const dedupKey = JSON.stringify([card.sectionLabel, group, occurrence, label, value]);
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      out.push({ label: label.slice(0, 50), value: value.slice(0, 300), section: card.sectionLabel, group, occurrence });
     }
-
-    const group = activeGroupBySection.get(item.section) || '';
-    const occurrence = occurrences.get(JSON.stringify([item.section, group])) || 1;
-    const dedupKey = JSON.stringify([item.section, group, occurrence, item.label, item.value]);
-    if (seen.has(dedupKey)) continue;
-    seen.add(dedupKey);
-    out.push({ label: item.label, value: item.value, section: item.section, group, occurrence });
   }
   return out;
 }
@@ -909,15 +765,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'DETECT_FIELDS') {
-    detectedFields = formDetector.detectFields();
-    const unmatched = formDetector.getUnmatchedFields();
+    const cards = scanFormCards();
+    const allFields = cards.flatMap(c => c.fields);
+    const matched = allFields.filter(f => f.confidence >= 0.5 && f.fieldType !== 'unknown');
     sendResponse({
       success: true,
       data: {
-        count: detectedFields.length,
-        totalInputs: detectedFields.length + unmatched.length,
-        unmatchedLabels: unmatched.slice(0, 6).map(u => u.identifiers.labelText || u.identifiers.placeholder || '(无标签)'),
-        fields: detectedFields.map((f) => ({
+        count: matched.length,
+        totalInputs: allFields.length,
+        unmatchedLabels: allFields
+          .filter(f => f.confidence < 0.5 || f.fieldType === 'unknown')
+          .slice(0, 6)
+          .map(f => f.label || f.placeholder || '(无标签)'),
+        fields: matched.map((f) => ({
           fieldType: f.fieldType,
           confidence: f.confidence
         }))
