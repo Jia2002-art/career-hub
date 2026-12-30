@@ -235,17 +235,33 @@ export class FormFiller {
         for (const kw of keywords) {
           const typedPopup = await capturePopupAfterAction(trigger, () => {
             searchInput.focus();
-            this.fillInputField(searchInput, kw);
+            // 绝不能对搜索框派发 blur，否则 rc-select/atsx-select 会立刻关闭下拉并取消搜索！
+            this.fillInputField(searchInput, kw, true);
           }, 300);
           let activePopup = typedPopup || (popup && popup.isConnected ? popup : null);
-          // 远程搜索（如学校库/城市库）可能需要 300~900ms 返回候选项，最多轮询 4 次
-          for (let attempt = 0; attempt < 4; attempt += 1) {
+          // 远程搜索（如学校库/城市库）可能需要 300~1000ms 返回候选项，最多轮询 5 次
+          for (let attempt = 0; attempt < 5; attempt += 1) {
             if (!activePopup || !activePopup.isConnected) {
               const ariaHolder = trigger.matches('[aria-controls], [aria-owns]')
                 ? trigger
                 : trigger.querySelector<HTMLElement>('[aria-controls], [aria-owns]');
               const ctrlId = ariaHolder?.getAttribute('aria-controls') || ariaHolder?.getAttribute('aria-owns') || '';
               if (ctrlId) activePopup = document.getElementById(ctrlId);
+            }
+            if (!activePopup || !activePopup.isConnected) {
+              // 兜底查找页面当前可见的下拉浮层（应对浮层早在 focus 时就已存在的情况）
+              const visiblePopups = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  '.atsx-select-dropdown:not(.atsx-select-dropdown-hidden), ' +
+                  '.ant-select-dropdown:not(.ant-select-dropdown-hidden), ' +
+                  '.el-select-dropdown, .arco-select-popup, [role="listbox"], [role="tree"]'
+                )
+              ).filter(el => {
+                const s = window.getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                return s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 80 && r.height >= 28;
+              });
+              activePopup = visiblePopups.pop() || null;
             }
             if (activePopup && activePopup.isConnected) {
               popup = activePopup;
@@ -1608,10 +1624,11 @@ export class FormFiller {
     this.triggerEvents(element);
   }
 
-  // 填充输入框
+  // 填充输入框（skipBlur=true 用于可搜索下拉框，避免 blur 立刻关掉候选浮层）
   private fillInputField(
     element: HTMLInputElement | HTMLTextAreaElement,
-    value: string
+    value: string,
+    skipBlur = false
   ): void {
     const oldValue = element.value;
 
@@ -1643,21 +1660,25 @@ export class FormFiller {
     trackedElement._valueTracker?.setValue(oldValue);
 
     // 触发所有相关事件
-    this.triggerEvents(element);
+    this.triggerEvents(element, skipBlur);
   }
 
   // 触发表单事件（兼容 React/Vue/Angular）
-  private triggerEvents(element: HTMLElement): void {
-    const inputEvent = new Event('input', { bubbles: true, cancelable: true });
+  private triggerEvents(element: HTMLElement, skipBlur = false): void {
+    const inputEvent = typeof InputEvent === 'function'
+      ? new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText' })
+      : new Event('input', { bubbles: true, cancelable: true });
     element.dispatchEvent(inputEvent);
     this.triggerReactChange(element, inputEvent);
 
-    const events = [
+    const events: Event[] = [
       new Event('change', { bubbles: true, cancelable: true }),
-      new Event('blur', { bubbles: true, cancelable: true }),
       new KeyboardEvent('keydown', { bubbles: true, cancelable: true }),
-      new KeyboardEvent('keyup', { bubbles: true, cancelable: true })
+      new KeyboardEvent('keyup', { bubbles: true, cancelable: true }),
     ];
+    if (!skipBlur) {
+      events.splice(1, 0, new Event('blur', { bubbles: true, cancelable: true }));
+    }
 
     events.forEach((event) => {
       element.dispatchEvent(event);

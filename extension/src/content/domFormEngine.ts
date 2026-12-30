@@ -720,13 +720,25 @@ export async function pickFromPopup(popup: HTMLElement, value: string): Promise<
   const aliases = optionAliases(value);
   if (aliases.length === 0) return false;
 
-  const items = Array.from(popup.querySelectorAll<HTMLElement>('li, [role="option"], [role="treeitem"], button, a, div, span')).filter(el => {
+  const semanticItems = Array.from(
+    popup.querySelectorAll<HTMLElement>('li, [role="option"], [role="treeitem"], [class*="dropdown-menu-item"], [class*="select-item-option"]')
+  ).filter(el => {
+    if (!isElementVisible(el)) return false;
+    if (el.children.length > 8) return false;
+    const r = el.getBoundingClientRect();
+    const txt = cleanText(el.textContent || '');
+    return r.height >= 16 && r.height <= 64 && txt.length >= 1 && txt.length <= 64;
+  });
+
+  const genericItems = Array.from(popup.querySelectorAll<HTMLElement>('button, a, div, span')).filter(el => {
     if (!isElementVisible(el)) return false;
     if (el.children.length > 3) return false;
     const r = el.getBoundingClientRect();
     const txt = cleanText(el.textContent || '');
     return r.height >= 16 && r.height <= 64 && txt.length >= 1 && txt.length <= 48;
   });
+
+  const items = semanticItems.length > 0 ? [...semanticItems, ...genericItems] : genericItems;
 
   // 1) 精确匹配（含同义词，如 硕士 ↔ 硕士研究生）
   let hit = items.find(el => aliases.includes(norm(el.textContent || '')));

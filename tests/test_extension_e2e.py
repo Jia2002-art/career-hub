@@ -465,7 +465,7 @@ class ExtensionE2ETests(unittest.TestCase):
             <label>学校</label>
             <div class="atsx-select" style="width:260px;height:36px;border:1px solid #ccc;">
               <div class="atsx-select-selection" role="combobox" style="width:100%;height:36px;">
-                <input id="school-inp" class="atsx-select-search__field" value="" oninput="onSchoolSearch(this.value)" />
+                <input id="school-inp" class="atsx-select-search__field" value="" oninput="onSchoolSearch(this.value)" onblur="clearPopups()" />
                 <span id="school-committed" style="display:none;"></span>
               </div>
             </div>
