@@ -380,6 +380,33 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_real_feishu_atsx_allow_clear_clicks_clear_button_not_wrapper(self) -> None:
+        """使用飞书真实 outerHTML 验证清空不会误点 .atsx-select-allow-clear 外层容器把下拉框点开。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <div class="atsx-col atsx-form-item-control-wrapper"><div class="atsx-form-item-control has-success"><span class="atsx-form-item-children">
+          <div id="current_city_code" class="atsx-select-lg atsx-select-theme-default atsx-select atsx-select-enabled atsx-select-allow-clear" style="width:280px;height:40px;border:1px solid #ccc;" onclick="window.__openedDropdown = true">
+            <div class="atsx-select-selection atsx-select-selection--single" role="combobox" aria-expanded="false" tabindex="0">
+              <div class="atsx-select-selection__rendered" data-cy="contentRender">
+                <div data-cy="selectedValue" class="atsx-select-selection-selected-value"><span id="city-val" data-cy-value="中国大陆">中国大陆</span></div>
+                <div data-cy="searchInline" class="atsx-select-search atsx-select-search--inline" style="display:none;"><input id="current_city_code" class="atsx-select-search__field" value="" /></div>
+              </div>
+              <span class="atsx-select-selection__clear" unselectable="on" data-cy="clear" onclick="event.stopPropagation(); document.getElementById('city-val').textContent=''; window.__clearedCity = true;"><i class="anticon atsx-select-clear-icon"><svg width="1em" height="1em"></svg></i></span>
+              <span class="atsx-select-arrow"><i data-cy="arrow" class="anticon atsx-select-arrow-icon"><svg width="1em" height="1em"></svg></i></span>
+            </div>
+          </div>
+        </span></div></div>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            clr = page.evaluate("() => window.__dispatchExtMsg({ type: 'CLEAR_FORM' })")
+            self.assertTrue(clr["success"], clr)
+            state = page.evaluate("() => ({ val: document.getElementById('city-val').textContent, cleared: !!window.__clearedCity, opened: !!window.__openedDropdown })")
+            self.assertEqual(state["val"], "")
+            self.assertTrue(state["cleared"])
+            self.assertFalse(state["opened"])
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

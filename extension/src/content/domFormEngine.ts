@@ -837,10 +837,17 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
     }
   }
 
-  // 2) 语义明确的清除按钮（兼容纯 CSS :hover 隐藏）
-  const explicit = box.querySelector<HTMLElement>(
-    '[class*="clear" i], [data-icon*="Close" i], [data-icon*="Clear" i], ' +
-    '[aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
+  // 2) 语义明确的清除按钮（严格排除外层 allow-clear / clearable 容器以及包含 input 的元素，绝不误点下拉框本身）
+  const explicit = Array.from(
+    box.querySelectorAll<HTMLElement>(
+      '[data-cy="clear"], [class*="selection__clear" i], [class*="__clear" i], [class*="clear-icon" i], ' +
+      '[class*="clear-btn" i], [class*="clearBtn" i], [data-icon*="Close" i], [data-icon*="Clear" i], ' +
+      '[aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
+    )
+  ).find(el =>
+    el !== box &&
+    !el.querySelector('input, textarea, select') &&
+    !/(allow-clear|clearable)/i.test(String(el.className || ''))
   );
   if (explicit) {
     const clickTarget = explicit instanceof SVGElement ? (explicit.parentElement as HTMLElement | null) || explicit : explicit;
