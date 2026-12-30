@@ -51,6 +51,7 @@ export default function App() {
   const [harvestOverwrite, setHarvestOverwrite] = useState(false);
   const [pageStats, setPageStats] = useState<{ totalInputs: number; count: number } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAutoSyncRef = useRef<number>(0);
 
   useEffect(() => {
     void bootAndSync();
@@ -62,9 +63,20 @@ export default function App() {
         void loadInitialData();
       }
     };
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAutoSyncRef.current < 3000) return;
+      lastAutoSyncRef.current = now;
+      void syncFromCareerHub().then(() => loadInitialData()).catch(() => undefined);
+    };
     chrome.storage.onChanged.addListener(handleStorageChange);
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
     return () => {
       chrome.storage.onChanged.removeListener(handleStorageChange);
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -527,7 +539,7 @@ export default function App() {
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 6 }}>
           <button
             className="settings-button"
             style={{ padding: '6px 4px', fontSize: 11.5 }}
@@ -536,14 +548,6 @@ export default function App() {
             title="单独上传 Career Hub 同步的最新简历 PDF，避免与填表冲突"
           >
             {actionBusy === 'upload-resume' ? '上传中...' : '📄 上传简历'}
-          </button>
-          <button
-            className="settings-button"
-            style={{ padding: '6px 4px', fontSize: 11.5 }}
-            disabled={!!actionBusy}
-            onClick={() => void handleManualSync()}
-          >
-            {actionBusy === 'sync' ? '同步中...' : '⬇ 同步资料'}
           </button>
           <button
             className="settings-button"
