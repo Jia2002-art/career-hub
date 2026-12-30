@@ -205,8 +205,55 @@ export class FormFiller {
     filledCount += radioResult.filledCount;
     skippedCount += radioResult.skippedCount;
 
+    // 补充处理无 <input> 的自定义日期组件（如腾讯文档收集表的 .question[data-type="date"] .form-date-main）
+    const customDateResult = await this.fillCustomDateWidgets(profile, onlyEmpty);
+    filledCount += customDateResult.filledCount;
+    skippedCount += customDateResult.skippedCount;
+
     this.dismissOpenPopups();
     console.log(`Form filling completed: filled=${filledCount}, skipped=${skippedCount}`);
+    return { filledCount, skippedCount };
+  }
+
+  async fillCustomDateWidgets(
+    profile: UserProfile,
+    onlyEmpty: boolean
+  ): Promise<{ filledCount: number; skippedCount: number }> {
+    let filledCount = 0;
+    let skippedCount = 0;
+    const dateQuestions = Array.from(
+      document.querySelectorAll<HTMLElement>('.question[data-type="date"]')
+    );
+    for (const q of dateQuestions) {
+      const trigger = q.querySelector<HTMLElement>('.form-date-main, .form-date');
+      if (!trigger) continue;
+      const r = trigger.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+
+      const curText = (trigger.textContent || '').replace(/\s+/g, ' ').trim();
+      const isFilled = Boolean(curText && !/^(年\/月(\/日)?|请选择|未填写|日期)$/i.test(curText));
+      if (onlyEmpty && isFilled) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const rawLabel = (q.querySelector('.question-title')?.textContent || '').trim();
+      const label = rawLabel
+        .replace(/^\s*[*＊]+\s*/, '')
+        .replace(/^\s*\d{1,2}\s*[.、．]?\s+/, '')
+        .replace(/\s*[:：]\s*$/, '')
+        .trim();
+      if (!label) continue;
+
+      const { fieldType, confidence } = FieldMatcher.matchFieldType('', '', '', label, 'text', '');
+      if (confidence < 0.5 || fieldType === FieldType.UNKNOWN) continue;
+
+      const value = this.getValueForField(fieldType, profile, 0, 0, 0, 0);
+      if (!value) continue;
+
+      const ok = await this.fillDatePickerField(trigger, value);
+      if (ok) filledCount += 1;
+    }
     return { filledCount, skippedCount };
   }
 
@@ -335,6 +382,48 @@ export class FormFiller {
       }
     }
 
+    return { filledCount, skippedCount };
+  }
+
+  async fillCustomDateWidgets(
+    profile: UserProfile,
+    onlyEmpty: boolean
+  ): Promise<{ filledCount: number; skippedCount: number }> {
+    let filledCount = 0;
+    let skippedCount = 0;
+    const dateQuestions = Array.from(
+      document.querySelectorAll<HTMLElement>('.question[data-type="date"]')
+    );
+    for (const q of dateQuestions) {
+      const trigger = q.querySelector<HTMLElement>('.form-date-main, .form-date');
+      if (!trigger) continue;
+      const r = trigger.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+
+      const curText = (trigger.textContent || '').replace(/\s+/g, ' ').trim();
+      const isFilled = Boolean(curText && !/^(年\/月(\/日)?|请选择|未填写|日期)$/i.test(curText));
+      if (onlyEmpty && isFilled) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const rawLabel = (q.querySelector('.question-title')?.textContent || '').trim();
+      const label = rawLabel
+        .replace(/^\s*[*＊]+\s*/, '')
+        .replace(/^\s*\d{1,2}\s*[.、．]?\s+/, '')
+        .replace(/\s*[:：]\s*$/, '')
+        .trim();
+      if (!label) continue;
+
+      const { fieldType, confidence } = FieldMatcher.matchFieldType('', '', '', label, 'text', '');
+      if (confidence < 0.5 || fieldType === FieldType.UNKNOWN) continue;
+
+      const value = this.getValueForField(fieldType, profile, 0, 0, 0, 0);
+      if (!value) continue;
+
+      const ok = await this.fillDatePickerField(trigger, value);
+      if (ok) filledCount += 1;
+    }
     return { filledCount, skippedCount };
   }
 
@@ -941,7 +1030,7 @@ export class FormFiller {
     return { year, month, day };
   }
 
-  private async fillDatePickerField(element: HTMLInputElement, value: string): Promise<boolean> {
+  private async fillDatePickerField(element: HTMLElement, value: string): Promise<boolean> {
     const trimmed = value.trim();
     // 支持「至今」勾选框
     if (/^(至今|现在|present)$/i.test(trimmed)) {

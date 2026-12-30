@@ -192,17 +192,22 @@ export class FormDetector {
 
   // 查找文件上传控件
   findFileInputs(): HTMLInputElement[] {
-    const fileInputs = document.querySelectorAll<HTMLInputElement>(
-      'input[type="file"]'
+    const fileInputs = Array.from(
+      querySelectorAllDeep<HTMLInputElement>('input[type="file"]')
     );
+    const hasResumeFileQuestion = Array.from(
+      document.querySelectorAll<HTMLElement>('.question[data-type="file"] .question-title')
+    ).some(el => /简历|resume|cv|附件/i.test(el.textContent || ''));
 
-    return Array.from(fileInputs).filter((input) => {
-      // 检查是否与简历相关
+    return fileInputs.filter((input) => {
       const identifiers = FieldMatcher.extractIdentifiers(input);
+      const qTitle = input.closest('.question')?.querySelector('.question-title')?.textContent || '';
       const searchText =
-        `${identifiers.name} ${identifiers.id} ${identifiers.placeholder} ${identifiers.labelText}`.toLowerCase();
+        `${identifiers.name} ${identifiers.id} ${identifiers.placeholder} ${identifiers.labelText} ${qTitle}`.toLowerCase();
 
-      return /简历|resume|cv|附件|attach/i.test(searchText);
+      if (/简历|resume|cv|附件|attach/i.test(searchText)) return true;
+      // 腾讯文档等收集表常在 body 末尾放唯一隐藏 <input type="file">
+      return hasResumeFileQuestion && fileInputs.length === 1;
     });
   }
 }
