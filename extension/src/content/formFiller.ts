@@ -251,7 +251,12 @@ export class FormFiller {
         }
         if ((field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement) && !field.element.readOnly) {
           if ((field.element.value || '').trim()) {
+            field.element.focus();
             this.fillInputField(field.element, '');
+            if (field.kind === 'date') {
+              field.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true }));
+              field.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+            }
             cleared += 1;
           }
         }

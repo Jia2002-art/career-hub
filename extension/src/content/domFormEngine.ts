@@ -709,11 +709,25 @@ function fireClickWithReact(el: HTMLElement): void {
  * 2. 兼容纯 CSS :hover 隐藏的清除图标（JS 无法激活 CSS :hover，因此对语义明确的 clear 元素即使 display:none/opacity:0 也直接触发点击）
  */
 export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<boolean> {
-  const box = control.closest<HTMLElement>(
+  const innerBox = control.closest<HTMLElement>(
     '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .el-date-editor, ' +
     '.ant-select, .ant-picker, .arco-select, .arco-picker, [class*="select"], [class*="picker"], [class*="date"]'
   ) || control.parentElement;
-  if (!box) return false;
+  if (!innerBox) return false;
+
+  // 若处于水平成对的「起止时间」范围框内，悬停事件与清除图标通常挂在更外层的范围容器上（高度 <= 64px）
+  let box: HTMLElement = innerBox;
+  let up: HTMLElement | null = innerBox.parentElement;
+  for (let d = 0; up && d < 3 && up !== document.body; d += 1) {
+    const ur = up.getBoundingClientRect();
+    if (ur.height > 0 && ur.height <= 64 && ur.width >= innerBox.getBoundingClientRect().width) {
+      box = up;
+    } else {
+      break;
+    }
+    up = up.parentElement;
+  }
+
   const br = box.getBoundingClientRect();
   if (br.width < 40 || br.height === 0 || br.height > 120) return false;
 
@@ -731,14 +745,14 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   });
   obs.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
 
-  // 触发完整悬停事件链（覆盖 React onMouseEnter / onPointerEnter / 原生 mouseover）
-  for (const target of [box, control]) {
+  // 触发完整悬停事件链（覆盖外层范围容器、内层控件框与元素自身）
+  for (const target of Array.from(new Set([box, innerBox, control]))) {
     target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     target.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
     target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
   }
-  await wait(50);
+  await wait(60);
   obs.disconnect();
 
   // 1) 优先点悬停后新挂载/新显现的右侧小图标（无视 CSS 类名，支持纯 SVG ⊗ 图标）
