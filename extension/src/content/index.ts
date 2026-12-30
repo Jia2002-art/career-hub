@@ -938,6 +938,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'CLEAR_FORM') {
+    try {
+      const clearedCount = formFiller.clearForm();
+      sendResponse({ success: true, data: { clearedCount } });
+    } catch (error) {
+      sendResponse({ success: false, error: error instanceof Error ? error.message : '清空表单失败' });
+    }
+    return true;
+  }
+
   if (message.type === 'HARVEST_FILLED_FIELDS') {
     try {
       const fields = harvestFilledFields();

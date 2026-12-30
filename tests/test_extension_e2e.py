@@ -260,6 +260,14 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertTrue(up["success"], up)
             self.assertEqual(up["data"]["uploadedCount"], 1)
             self.assertEqual(page.evaluate("() => document.getElementById('q9-file').files.length"), 1)
+            # 触发「清空表单」清空所有文本框
+            clr = page.evaluate("() => window.__dispatchExtMsg({ type: 'CLEAR_FORM' })")
+            self.assertTrue(clr["success"], clr)
+            self.assertEqual(clr["data"]["clearedCount"], 5)
+            self.assertEqual(
+                page.evaluate("() => Array.from(document.querySelectorAll('textarea')).map(t => t.value)"),
+                ["", "", "", "", ""],
+            )
         finally:
             page.close()
 

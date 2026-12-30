@@ -237,6 +237,28 @@ export default function App() {
     }
   };
 
+  const handleClearForm = async () => {
+    if (actionBusy) return;
+    setActionBusy('clear');
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab<{ clearedCount?: number }>(tab.id!, {
+        type: 'CLEAR_FORM',
+      });
+      if (!res.success) {
+        showToast(`清空失败：${res.error || '未知错误'}`);
+        return;
+      }
+      const n = res.data?.clearedCount ?? 0;
+      showToast(n > 0 ? `✓ 已清空 ${n} 个输入框内容` : '当前没有可清空的已填输入框');
+      void refreshPageStats();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '清空表单失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
   const handleUploadResume = async () => {
     if (actionBusy) return;
     setActionBusy('upload-resume');
@@ -539,7 +561,7 @@ export default function App() {
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
           <button
             className="settings-button"
             style={{ padding: '6px 4px', fontSize: 11.5 }}
@@ -548,6 +570,15 @@ export default function App() {
             title="单独上传 Career Hub 同步的最新简历 PDF，避免与填表冲突"
           >
             {actionBusy === 'upload-resume' ? '上传中...' : '📄 上传简历'}
+          </button>
+          <button
+            className="settings-button"
+            style={{ padding: '6px 4px', fontSize: 11.5 }}
+            disabled={!!actionBusy}
+            onClick={() => void handleClearForm()}
+            title="清空当前表单页中已填写的文本输入框"
+          >
+            {actionBusy === 'clear' ? '清空中...' : '🧹 清空表单'}
           </button>
           <button
             className="settings-button"

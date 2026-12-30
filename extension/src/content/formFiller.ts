@@ -104,6 +104,36 @@ export class FormFiller {
     return element.value === value;
   }
 
+  // 清空当前页面可见的可写表单控件（兼容 React/Vue 受控组件）
+  clearForm(): number {
+    const elements = Array.from(
+      document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+        'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]), textarea, select'
+      )
+    );
+    let cleared = 0;
+    for (const el of elements) {
+      if (el.disabled) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (el instanceof HTMLSelectElement) {
+        if (el.selectedIndex > 0) {
+          el.selectedIndex = 0;
+          this.triggerEvents(el);
+          cleared += 1;
+        }
+        continue;
+      }
+      if (el.readOnly) continue;
+      if ((el.value || '').trim()) {
+        this.fillInputField(el, '');
+        cleared += 1;
+      }
+    }
+    this.dismissOpenPopups();
+    return cleared;
+  }
+
   // 填充所有检测到的字段（onlyEmpty 模式下先按完整顺序计算多段下标，再跳过已填字段，避免后段错位）
   async fillForm(
     fields: DetectedField[],
