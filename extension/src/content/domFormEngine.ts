@@ -263,6 +263,13 @@ export function scanFormCards(): FormCard[] {
 
   for (const el of controls) {
     if (!isElementVisible(el) || ('disabled' in el && el.disabled)) continue;
+    // 跳过顶部导航栏/站内搜索框（如 Moka 的 navbar-search-input）
+    if (
+      el.closest('header, nav, [class*="navbar" i], [class*="nav-bar" i], [class*="topbar" i]') ||
+      /navbar-search|header-search/i.test(String(el.className || ''))
+    ) {
+      continue;
+    }
     // 若 [role="combobox"] 外层 DIV 内部已有可见 <input>/<textarea>/<select>（如飞书 .atsx-select-selection > .atsx-select-search__field），
     // 只保留内层控件，避免同一字段被扫描两次导致卡片被错误切碎！
     if (

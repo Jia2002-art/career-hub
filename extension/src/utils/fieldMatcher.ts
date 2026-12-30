@@ -41,8 +41,14 @@ export class FieldMatcher {
     autocomplete: string
   ): { fieldType: FieldType; confidence: number } {
     const searchText = `${name} ${id} ${placeholder} ${labelText} ${autocomplete}`.toLowerCase();
-
-    if (/验证码|紧急联系人|推荐人|密码|captcha|one-time-code|password/i.test(searchText)) {
+    // 注意：Moka 等站点会在普通文本框上设置 autocomplete="new-password" 来禁用浏览器原生自动填充，
+    // 因此密码拦截只看 name/id/placeholder/labelText（及 type="password"），绝不因 new-password 误杀正常字段！
+    const nonAutoText = `${name} ${id} ${placeholder} ${labelText}`.toLowerCase();
+    if (
+      type === 'password' ||
+      /验证码|紧急联系人|推荐人|密码|captcha|one-time-code|password/i.test(nonAutoText) ||
+      /^是否/.test(labelText.trim())
+    ) {
       return { fieldType: FieldType.UNKNOWN, confidence: 0 };
     }
     // 特殊类型直接匹配
@@ -236,7 +242,20 @@ export class FieldMatcher {
       }
     }
 
-    // 通用表单项容器（ElementUI / AntD / Arco / TDesign / NaiveUI / 北森 / 腾讯文档收集表等）
+    const currentVal = (element.value || '').trim();
+    const elRect = element.getBoundingClientRect?.();
+    const isInvalidLabel = (raw: string): boolean => {
+      const s = raw.trim();
+      if (!s || s.length > 36) return true;
+      if (currentVal && s === currentVal) return true;
+      if (/^\d{4}[-/.年]\d{1,2}([-/.月]\d{1,2}日?)?$/.test(s)) return true;
+      if (/^\d+(\.\d+)?$/.test(s)) return true;
+      if (/^[-\s~～—–/\\|·•:：*＊]+$/.test(s)) return true;
+      if (/^(必填|选填|必填项未填写|此项为必填|不能为空|请填写|请输入|请选择|格式不正确|格式错误|删除|添加|中文|english|zh|en)$/i.test(s)) return true;
+      return false;
+    };
+
+    // 通用表单项容器（ElementUI / AntD / Arco / TDesign / NaiveUI / 北森 / Moka / 腾讯文档收集表等）
     if (!labelText) {
       const genericItem = element.closest<HTMLElement>(
         '.el-form-item, .ant-form-item, .arco-form-item, .t-form__item, .n-form-item, ' +
@@ -245,12 +264,21 @@ export class FieldMatcher {
         '[class*="field-item"], [class*="fieldItem"], .question-main-content, .question'
       );
       if (genericItem) {
-        const labelEl = genericItem.querySelector(
+        const labelEls = Array.from(genericItem.querySelectorAll<HTMLElement>(
           '.question-title, .el-form-item__label, .ant-form-item-label, .arco-form-item-label, ' +
           '.t-form__label, .n-form-item-label, label, [class*="label"]'
-        );
-        if (labelEl && !labelEl.contains(element)) {
-          labelText = labelEl.textContent || '';
+        ));
+        for (const labelEl of labelEls) {
+          if (labelEl.contains(element)) continue;
+          const raw = (labelEl.textContent || '')
+            .replace(/^\s*[*＊]+\s*/, '')
+            .replace(/\s*[:：]\s*$/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!isInvalidLabel(raw)) {
+            labelText = raw;
+            break;
+          }
         }
       }
     }
@@ -259,20 +287,10 @@ export class FieldMatcher {
     if (!labelText) {
       const parentLabel = element.closest('label');
       if (parentLabel) {
-        labelText = parentLabel.textContent || '';
+        const raw = (parentLabel.textContent || '').replace(/^\s*[*＊]+\s*/, '').replace(/\s+/g, ' ').trim();
+        if (!isInvalidLabel(raw)) labelText = raw;
       }
     }
-
-    const currentVal = (element.value || '').trim();
-    const elRect = element.getBoundingClientRect?.();
-    const isInvalidLabel = (raw: string): boolean => {
-      if (!raw || raw.length > 36) return true;
-      if (currentVal && raw === currentVal) return true;
-      if (/^\d{4}[-/.年]\d{1,2}([-/.月]\d{1,2}日?)?$/.test(raw)) return true;
-      if (/^\d+(\.\d+)?$/.test(raw)) return true;
-      if (/^(必填|选填|不能为空|请输入|请选择|删除|添加|中文|english|zh|en)$/i.test(raw)) return true;
-      return false;
-    };
     const widgetRoot = element.closest<HTMLElement>(
       '.phoenix-select, .phoenix-input, .phoenix-date-picker, .phoenix-cascader, ' +
       '.ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, ' +

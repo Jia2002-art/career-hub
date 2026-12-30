@@ -813,6 +813,71 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_moka_new_password_autocomplete_and_invalid_labels(self) -> None:
+        """验证 Moka 站点 autocomplete=new-password 不被误杀、必填项未填写/-不抢标签、导航搜索框与是否调剂不被误填。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <header class="navbar"><input id="nav-search" class="navbar-search-input-xyz" placeholder="搜索职位" value="" /></header>
+        <section>
+          <h2>基本信息</h2>
+          <div class="form-item">
+            <div class="item-label">姓名</div>
+            <div class="error-label">必填项未填写</div>
+            <input id="moka-name" class="sd-Input-input" autocomplete="new-password" value="" />
+          </div>
+          <div class="form-item">
+            <div class="item-label">是否接受岗位调剂</div>
+            <input id="moka-adjust" class="sd-Input-input" value="" />
+          </div>
+        </section>
+        <section>
+          <h2>实习经历</h2>
+          <div class="form-item">
+            <div class="item-label">公司名称</div>
+            <input id="moka-company" class="sd-Input-input" autocomplete="new-password" value="" />
+          </div>
+          <div class="form-item">
+            <div class="item-label">职位名称</div>
+            <input id="moka-pos" class="sd-Input-input" autocomplete="new-password" value="" />
+          </div>
+        </section>
+        <section>
+          <h2>项目经历</h2>
+          <div class="form-item">
+            <div class="item-label">项目名称</div>
+            <input id="moka-proj" class="sd-Input-input" autocomplete="new-password" value="" />
+          </div>
+        </section>
+        <section>
+          <h2>奖项 / 荣誉</h2>
+          <div class="form-item">
+            <div class="item-label">奖项名称</div>
+            <input id="moka-award" class="sd-Input-input" autocomplete="new-password" value="" />
+          </div>
+        </section>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            vals = page.evaluate("""() => ({
+                nav: document.getElementById('nav-search').value,
+                name: document.getElementById('moka-name').value,
+                adjust: document.getElementById('moka-adjust').value,
+                company: document.getElementById('moka-company').value,
+                pos: document.getElementById('moka-pos').value,
+                proj: document.getElementById('moka-proj').value,
+                award: document.getElementById('moka-award').value,
+            })""")
+            self.assertEqual(vals["nav"], "")
+            self.assertEqual(vals["name"], "贾文聪")
+            self.assertEqual(vals["adjust"], "")
+            self.assertEqual(vals["company"], "广东锐博软件科技有限公司")
+            self.assertEqual(vals["pos"], "AI应用开发实习生")
+            self.assertEqual(vals["proj"], "报名材料智能审核系统")
+            self.assertEqual(vals["award"], "苏州大学研究生学业奖学金一等奖")
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

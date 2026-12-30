@@ -40,7 +40,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
   ],
   [FieldType.COLLEGE]: [
     'college', 'department', 'faculty', 'schoolof', 'institute',
-    '学院', '院系', '所在学院', '所属学院', '系别', '院系名称'
+    '学院', '学院名称', '院系', '所在学院', '所属学院', '系别', '院系名称'
   ],
   [FieldType.EDUCATION_TYPE]: [
     'educationtype', 'education_type', 'studytype', '学历类型',
@@ -76,10 +76,10 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
   ],
   [FieldType.COMPANY]: [
     'company', 'employer', 'organization', 'firm', 'corporation',
-    '公司', '单位', '工作单位', '雇主', 'workplace'
+    '公司', '公司名称', '单位', '工作单位', '雇主', 'workplace'
   ],
   [FieldType.POSITION]: [
-    'position', 'title', 'job', 'role', 'post', '职位', '岗位',
+    'position', 'title', 'job', 'role', 'post', '职位', '职位名称', '岗位',
     '职务', '工作职位', 'jobtitle'
   ],
   [FieldType.START_DATE]: [
