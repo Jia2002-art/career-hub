@@ -215,48 +215,6 @@ export class FormFiller {
     return { filledCount, skippedCount };
   }
 
-  async fillCustomDateWidgets(
-    profile: UserProfile,
-    onlyEmpty: boolean
-  ): Promise<{ filledCount: number; skippedCount: number }> {
-    let filledCount = 0;
-    let skippedCount = 0;
-    const dateQuestions = Array.from(
-      document.querySelectorAll<HTMLElement>('.question[data-type="date"]')
-    );
-    for (const q of dateQuestions) {
-      const trigger = q.querySelector<HTMLElement>('.form-date-main, .form-date');
-      if (!trigger) continue;
-      const r = trigger.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-
-      const curText = (trigger.textContent || '').replace(/\s+/g, ' ').trim();
-      const isFilled = Boolean(curText && !/^(年\/月(\/日)?|请选择|未填写|日期)$/i.test(curText));
-      if (onlyEmpty && isFilled) {
-        skippedCount += 1;
-        continue;
-      }
-
-      const rawLabel = (q.querySelector('.question-title')?.textContent || '').trim();
-      const label = rawLabel
-        .replace(/^\s*[*＊]+\s*/, '')
-        .replace(/^\s*\d{1,2}\s*[.、．]?\s+/, '')
-        .replace(/\s*[:：]\s*$/, '')
-        .trim();
-      if (!label) continue;
-
-      const { fieldType, confidence } = FieldMatcher.matchFieldType('', '', '', label, 'text', '');
-      if (confidence < 0.5 || fieldType === FieldType.UNKNOWN) continue;
-
-      const value = this.getValueForField(fieldType, profile, 0, 0, 0, 0);
-      if (!value) continue;
-
-      const ok = await this.fillDatePickerField(trigger, value);
-      if (ok) filledCount += 1;
-    }
-    return { filledCount, skippedCount };
-  }
-
   async fillRadioGroups(
     profile: UserProfile,
     onlyEmpty: boolean
