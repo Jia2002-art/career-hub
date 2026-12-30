@@ -1471,7 +1471,7 @@ export class FormFiller {
         const s = window.getComputedStyle(el);
         if (s.display === 'none' || s.visibility === 'hidden') return false;
         const r = el.getBoundingClientRect();
-        return r.width > 12 && r.height > 12 && r.width < 160 && r.height < 60;
+        return r.width > 12 && r.height > 12 && r.width < 360 && r.height < 64;
       });
       // 优先命中叶子节点（如 <td><a class="phoenix-calendar-month-panel-month">9月</a></td> 里的 <a>），
       // 事件从内层 <a> 冒泡到外层 <td>，两边绑定的 onClick 都能触发！
@@ -1498,13 +1498,52 @@ export class FormFiller {
 
     const yearStr = String(targetYear);
     const yearLabels = new Set([yearStr, `${yearStr}年`]);
+    const cnMonths = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+    const enMonths = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const paddedMonth = String(targetMonth).padStart(2, '0');
+    const explicitMonthLabels = new Set([
+      `${targetMonth}月`,
+      `${paddedMonth}月`,
+      cnMonths[targetMonth - 1],
+      enMonths[targetMonth - 1],
+    ]);
+    const bareMonthLabels = new Set([paddedMonth, String(targetMonth)]);
 
-    // 1) 分层/分栏选年：优先直接在当前浮层的年份列表/网格中点选目标年份（覆盖先选年再选月、左右双栏年|月）
+    // 0) 动态探测浮层选项格式：判断当前控件是「纯年份下拉」「纯月份下拉」还是「完整年月/日历面板」
+    const leafTexts = Array.from(popup.querySelectorAll<HTMLElement>('li, a, button, span, div'))
+      .filter(el => {
+        if (el.children.length > 0) return false;
+        const s = window.getComputedStyle(el);
+        if (s.display === 'none' || s.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 10 && r.height > 10 && r.width < 360 && r.height < 64;
+      })
+      .map(el => (el.textContent || '').replace(/\s+/g, '').toLowerCase())
+      .filter(Boolean);
+    const yearOptCount = leafTexts.filter(t => /^(19\d{2}|20\d{2})年?$/.test(t)).length;
+    const monthOptCount = leafTexts.filter(t => /^(0?[1-9]|1[0-2])月?$|^(一|二|三|四|五|六|七|八|九|十|十一|十二)月$/.test(t)).length;
+    const popupHasDay28 = leafTexts.some(t => t === '28' || t === '28日');
+
+    // 纯月份下拉框（例如 Moka 拆分出来的「月」下拉：选项只有 1..12 或 1月..12月）
+    if (monthOptCount >= 6 && yearOptCount === 0 && !popupHasDay28) {
+      const ok =
+        clickCell(popup, (txt) => explicitMonthLabels.has(txt)) ||
+        clickCell(popup, (txt) => bareMonthLabels.has(txt));
+      await this.wait(120);
+      this.dismissOpenPopups(element);
+      return ok;
+    }
+
+    // 1) 分层/分栏选年：优先直接在当前浮层的年份列表/网格中点选目标年份（覆盖纯年份下拉、先选年再选月、左右双栏年|月）
     let pickedYearDirectly = clickCell(popup, (txt, el) =>
       yearLabels.has(txt) && !el.closest('[class*="header"], [class*="Header"]')
     );
     if (pickedYearDirectly) {
       await this.wait(180);
+      // 若点击年份后浮层直接关闭，说明这就是一个纯年份下拉框，已完成！
+      if (!findPopup()) {
+        return true;
+      }
     } else {
       // 2) 若面板头部自带上一年/下一年按钮（如北森 .phoenix-calendar-prev-year-btn / AntD super-prev），优先翻年保持在月份视图
       const initialYear = readDisplayedYear(popup);
@@ -1559,21 +1598,11 @@ export class FormFiller {
 
     // 2) 点选目标月份（同时支持「9月 / 09月 / 九月 / Sep」以及双栏年月控件里的纯数字「09 / 9」）
     const monthPopup = findPopup() || popup;
-    const cnMonths = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
-    const enMonths = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-    const paddedMonth = String(targetMonth).padStart(2, '0');
-    const explicitMonthLabels = new Set([
-      `${targetMonth}月`,
-      `${paddedMonth}月`,
-      cnMonths[targetMonth - 1],
-      enMonths[targetMonth - 1],
-    ]);
 
     let clickedMonth = clickCell(monthPopup, (txt) => explicitMonthLabels.has(txt));
     // 用独立数字边界 (?<!\d)28(?!\d) 判断是否为日历面板，避免把年份列表里的「2028」误判成 28 号
     const hasDay28 = /(?<!\d)28(?!\d)/.test(monthPopup.textContent || '');
     if (!clickedMonth && !hasDay28) {
-      const bareMonthLabels = new Set([paddedMonth, String(targetMonth)]);
       clickedMonth = clickCell(monthPopup, (txt) => bareMonthLabels.has(txt));
     }
     if (!clickedMonth) {

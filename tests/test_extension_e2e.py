@@ -864,6 +864,13 @@ class ExtensionE2ETests(unittest.TestCase):
         <section>
           <h2>奖项 / 荣誉</h2>
           <div class="form-item">
+            <div class="item-label">获奖时间</div>
+            <div style="display:flex;gap:8px;">
+              <input id="moka-award-year" class="sd-Input-input sd-Input-has-suffix" value="" onclick="openMokaAwardYear()" />
+              <input id="moka-award-month" class="sd-Input-input sd-Input-has-suffix" value="" onclick="openMokaAwardMonth()" />
+            </div>
+          </div>
+          <div class="form-item">
             <div class="item-label">奖项名称</div>
             <input id="moka-award" class="sd-Input-input" autocomplete="new-password" value="" />
           </div>
@@ -896,6 +903,34 @@ class ExtensionE2ETests(unittest.TestCase):
             pop.appendChild(li);
             document.body.appendChild(pop);
           }
+          function openMokaAwardYear() {
+            document.querySelectorAll('.sd-Dropdown-menu-xyz').forEach(n => n.remove());
+            const pop = document.createElement('div');
+            pop.className = 'sd-Dropdown-menu-xyz';
+            pop.style.cssText = 'position:fixed;left:40px;top:200px;width:160px;height:140px;background:#fff;border:1px solid #ccc;';
+            for (const y of ['2026', '2025', '2024', '2023']) {
+              const li = document.createElement('li');
+              li.style.cssText = 'height:28px;cursor:pointer;';
+              li.textContent = y;
+              li.onclick = () => { document.getElementById('moka-award-year').value = y; pop.remove(); };
+              pop.appendChild(li);
+            }
+            document.body.appendChild(pop);
+          }
+          function openMokaAwardMonth() {
+            document.querySelectorAll('.sd-Dropdown-menu-xyz').forEach(n => n.remove());
+            const pop = document.createElement('div');
+            pop.className = 'sd-Dropdown-menu-xyz';
+            pop.style.cssText = 'position:fixed;left:220px;top:200px;width:160px;height:180px;background:#fff;border:1px solid #ccc;';
+            for (const m of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']) {
+              const li = document.createElement('li');
+              li.style.cssText = 'height:20px;cursor:pointer;';
+              li.textContent = m;
+              li.onclick = () => { document.getElementById('moka-award-month').value = m; pop.remove(); };
+              pop.appendChild(li);
+            }
+            document.body.appendChild(pop);
+          }
         </script>
         </body></html>"""
         page = self._load_page(html)
@@ -912,6 +947,8 @@ class ExtensionE2ETests(unittest.TestCase):
                 pos: document.getElementById('moka-pos').value,
                 proj: document.getElementById('moka-proj').value,
                 award: document.getElementById('moka-award').value,
+                awardYear: document.getElementById('moka-award-year').value,
+                awardMonth: document.getElementById('moka-award-month').value,
             })""")
             self.assertEqual(vals["nav"], "")
             self.assertEqual(vals["name"], "贾文聪")
@@ -922,6 +959,8 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertEqual(vals["pos"], "AI应用开发实习生")
             self.assertEqual(vals["proj"], "报名材料智能审核系统")
             self.assertEqual(vals["award"], "苏州大学研究生学业奖学金一等奖")
+            self.assertEqual(vals["awardYear"], "2025")
+            self.assertEqual(vals["awardMonth"], "10")
         finally:
             page.close()
 
