@@ -23,6 +23,8 @@ MOCK_PROFILE = {
         "birthDate": "2002-02",
         "phone": "13800000000",
         "email": "demo@example.com",
+        "currentAddress": "苏州",
+        "hometown": "河南商丘",
     },
     "education": [
         {
@@ -440,6 +442,156 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertEqual([f["fieldType"] for f in exp_card["fields"]], ["startDate", "endDate"])
             self.assertEqual([f["hasValue"] for f in exp_card["fields"]], [False, False])
             self.assertEqual(exp_card["fields"][0]["label"], "起止时间")
+        finally:
+            page.close()
+
+    def test_searchable_combobox_cascader_and_layered_date_picker(self) -> None:
+        """验证可搜索下拉框（输入后必须点选具体项）、多级地区树选择、以及先选年再选月的分层日期控件。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <section>
+          <h2>基础信息</h2>
+          <div class="atsx-form-item">
+            <label>所在地</label>
+            <div id="loc-select" class="atsx-select" style="width:260px;height:36px;border:1px solid #ccc;">
+              <div class="atsx-select-selection" role="combobox" aria-controls="loc-popup" tabindex="0" style="width:100%;height:36px;" onclick="openLocPopup()">
+                <div class="atsx-select-selection-selected-value" id="loc-val"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section>
+          <h2>教育经历</h2>
+          <div class="atsx-form-item">
+            <label>学校</label>
+            <div class="atsx-select" style="width:260px;height:36px;border:1px solid #ccc;">
+              <div class="atsx-select-selection" role="combobox" style="width:100%;height:36px;">
+                <input id="school-inp" class="atsx-select-search__field" value="" oninput="onSchoolSearch(this.value)" />
+                <span id="school-committed" style="display:none;"></span>
+              </div>
+            </div>
+          </div>
+          <div class="atsx-form-item">
+            <label>学历</label>
+            <div class="atsx-select" style="width:260px;height:36px;border:1px solid #ccc;">
+              <div class="atsx-select-selection" role="combobox" aria-controls="deg-popup" tabindex="0" style="width:100%;height:36px;" onclick="openDegPopup()">
+                <div class="atsx-select-selection-selected-value" id="deg-val"></div>
+              </div>
+            </div>
+          </div>
+          <div class="atsx-form-item">
+            <div class="atsx-form-item-label"><label>起止时间</label></div>
+            <div class="atsx-date-picker atsx-date-picker-period-month" style="display:flex;gap:12px;width:280px;height:36px;">
+              <div id="start-half" class="atsx-date-picker-period-month-label" onclick="openLayeredDate('start-half')"><span>YYYY</span><span>-</span><span>MM</span></div>
+              <div id="end-half" class="atsx-date-picker-period-month-label" onclick="openLayeredDate('end-half')"><span>YYYY</span><span>-</span><span>MM</span></div>
+            </div>
+          </div>
+        </section>
+        <script>
+          function clearPopups() { document.querySelectorAll('.test-portal').forEach(n => n.remove()); }
+          function openLocPopup() {
+            clearPopups();
+            const wrap = document.createElement('div');
+            wrap.className = 'test-portal';
+            wrap.style.height = '0px';
+            const pop = document.createElement('div');
+            pop.id = 'loc-popup';
+            pop.style.cssText = 'position:fixed;left:40px;top:60px;width:220px;height:140px;background:#fff;border:1px solid #ccc;';
+            const cn = document.createElement('div');
+            cn.style.cssText = 'height:28px;cursor:pointer;';
+            cn.textContent = '中国大陆';
+            cn.onclick = (e) => {
+              e.stopPropagation();
+              pop.innerHTML = '';
+              const sz = document.createElement('div');
+              sz.style.cssText = 'height:28px;cursor:pointer;';
+              sz.textContent = '苏州';
+              sz.onclick = () => { document.getElementById('loc-val').textContent = '中国大陆/苏州'; wrap.remove(); };
+              pop.appendChild(sz);
+            };
+            pop.appendChild(cn);
+            wrap.appendChild(pop);
+            document.body.appendChild(wrap);
+          }
+          function onSchoolSearch(q) {
+            clearPopups();
+            if (!q) return;
+            const wrap = document.createElement('div');
+            wrap.className = 'test-portal';
+            wrap.style.height = '0px';
+            const pop = document.createElement('div');
+            pop.style.cssText = 'position:fixed;left:40px;top:120px;width:220px;height:100px;background:#fff;border:1px solid #ccc;';
+            const li = document.createElement('li');
+            li.style.cssText = 'height:28px;cursor:pointer;';
+            li.textContent = '苏州大学';
+            li.onclick = () => { document.getElementById('school-committed').textContent = '苏州大学'; wrap.remove(); };
+            pop.appendChild(li);
+            wrap.appendChild(pop);
+            document.body.appendChild(wrap);
+          }
+          function openDegPopup() {
+            clearPopups();
+            const wrap = document.createElement('div');
+            wrap.className = 'test-portal';
+            wrap.style.height = '0px';
+            const pop = document.createElement('div');
+            pop.id = 'deg-popup';
+            pop.style.cssText = 'position:fixed;left:40px;top:180px;width:220px;height:120px;background:#fff;border:1px solid #ccc;';
+            for (const opt of ['本科', '硕士', '博士']) {
+              const li = document.createElement('li');
+              li.style.cssText = 'height:28px;cursor:pointer;';
+              li.textContent = opt;
+              li.onclick = () => { document.getElementById('deg-val').textContent = opt; wrap.remove(); };
+              pop.appendChild(li);
+            }
+            wrap.appendChild(pop);
+            document.body.appendChild(wrap);
+          }
+          function openLayeredDate(targetId) {
+            clearPopups();
+            const wrap = document.createElement('div');
+            wrap.className = 'test-portal';
+            wrap.style.height = '0px';
+            const pop = document.createElement('div');
+            pop.className = 'atsx-calendar';
+            pop.style.cssText = 'position:fixed;left:40px;top:240px;width:220px;height:180px;background:#fff;border:1px solid #ccc;';
+            for (const y of ['2020', '2024', '2027']) {
+              const cell = document.createElement('div');
+              cell.style.cssText = 'display:inline-block;width:60px;height:28px;cursor:pointer;';
+              cell.textContent = y;
+              cell.onclick = (e) => {
+                e.stopPropagation();
+                pop.innerHTML = '';
+                for (const m of ['01', '06', '09']) {
+                  const mc = document.createElement('div');
+                  mc.style.cssText = 'display:inline-block;width:50px;height:28px;cursor:pointer;';
+                  mc.textContent = m;
+                  mc.onclick = () => { document.getElementById(targetId).textContent = y + '-' + m; wrap.remove(); };
+                  pop.appendChild(mc);
+                }
+              };
+              pop.appendChild(cell);
+            }
+            wrap.appendChild(pop);
+            document.body.appendChild(wrap);
+          }
+        </script>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            vals = page.evaluate("""() => ({
+                loc: document.getElementById('loc-val').textContent,
+                schoolCommitted: document.getElementById('school-committed').textContent,
+                deg: document.getElementById('deg-val').textContent,
+                start: document.getElementById('start-half').textContent,
+                end: document.getElementById('end-half').textContent,
+            })""")
+            self.assertEqual(vals["loc"], "中国大陆/苏州")
+            self.assertEqual(vals["schoolCommitted"], "苏州大学")
+            self.assertEqual(vals["deg"], "硕士")
+            self.assertEqual(vals["start"], "2024-09")
+            self.assertEqual(vals["end"], "2027-06")
         finally:
             page.close()
 

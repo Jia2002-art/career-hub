@@ -603,34 +603,47 @@ export function bindCardRecordIndex(
 
 /**
  * DOM 变化差分（Mutation Diff）：
- * 点击触发器前快照页面可见浮层 + 启动 MutationObserver，
- * 返回点击后新出现或新显现的浮层容器（与 UI 库类名完全解耦）。
+ * 执行交互动作（点击或输入关键词）前快照页面可见浮层 + 启动 MutationObserver，
+ * 返回动作后新出现或新显现的浮层容器（优先精确命中 aria-controls / aria-owns，其次取 fixed/absolute 浮层）。
  */
-export async function openAndCapturePopup(trigger: HTMLElement): Promise<HTMLElement | null> {
+export async function capturePopupAfterAction(
+  trigger: HTMLElement,
+  action: () => void | Promise<void>,
+  waitMs = 280
+): Promise<HTMLElement | null> {
   const isFloatingCandidate = (el: HTMLElement): boolean => {
     if (el === document.body || el === document.documentElement) return false;
     if (el.contains(trigger) || trigger.contains(el)) return false;
     const s = window.getComputedStyle(el);
     if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
     const r = el.getBoundingClientRect();
-    return r.width >= 80 && r.height >= 36 && r.width <= window.innerWidth * 0.95;
+    if (r.width < 80 || r.height < 36 || r.width > window.innerWidth * 0.95) return false;
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const cls = String(el.className || '');
+    const isFloatingPos = s.position === 'fixed' || s.position === 'absolute';
+    const isPopupSemantic =
+      role === 'listbox' || role === 'menu' || role === 'tree' || role === 'dialog' || role === 'grid' ||
+      /(dropdown|popup|popover|picker-panel|picker-dropdown|calendar|select-menu|cascader-menus)/i.test(cls);
+    return isFloatingPos || isPopupSemantic;
   };
 
-  // 快照点击前已经可见的浮动元素
   const beforeVisible = new Set<HTMLElement>();
-  for (const el of Array.from(document.body.querySelectorAll<HTMLElement>('div, ul, section'))) {
-    const s = window.getComputedStyle(el);
-    if ((s.position === 'fixed' || s.position === 'absolute') && isFloatingCandidate(el)) {
-      beforeVisible.add(el);
-    }
+  for (const el of Array.from(document.body.querySelectorAll<HTMLElement>('div, ul, section, [role="listbox"], [role="menu"], [role="tree"]'))) {
+    if (isFloatingCandidate(el)) beforeVisible.add(el);
   }
 
   const newlyTouched = new Set<HTMLElement>();
+  const collectAdded = (node: HTMLElement) => {
+    newlyTouched.add(node);
+    for (const child of Array.from(node.querySelectorAll<HTMLElement>('div, ul, section, [role="listbox"], [role="menu"], [role="tree"]'))) {
+      newlyTouched.add(child);
+    }
+  };
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       if (m.type === 'childList') {
         for (const n of Array.from(m.addedNodes)) {
-          if (n instanceof HTMLElement) newlyTouched.add(n);
+          if (n instanceof HTMLElement) collectAdded(n);
         }
       } else if (m.type === 'attributes' && m.target instanceof HTMLElement) {
         newlyTouched.add(m.target);
@@ -644,14 +657,22 @@ export async function openAndCapturePopup(trigger: HTMLElement): Promise<HTMLEle
     attributeFilter: ['style', 'class', 'hidden', 'aria-hidden'],
   });
 
-  trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
-  await wait(60);
-  trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-  trigger.click();
-  await wait(280);
+  await action();
+  await wait(waitMs);
   observer.disconnect();
 
-  // 优先从 MutationObserver 捕获到的新节点里找最合适的可见浮层
+  const ariaHolder = trigger.matches('[aria-controls], [aria-owns]')
+    ? trigger
+    : trigger.querySelector<HTMLElement>('[aria-controls], [aria-owns]');
+  const ctrlId = ariaHolder?.getAttribute('aria-controls') || ariaHolder?.getAttribute('aria-owns') || '';
+  if (ctrlId) {
+    const controlled = document.getElementById(ctrlId);
+    if (controlled && isElementVisible(controlled)) {
+      const r = controlled.getBoundingClientRect();
+      if (r.width >= 60 && r.height >= 28) return controlled;
+    }
+  }
+
   const candidates: HTMLElement[] = [];
   for (const el of newlyTouched) {
     if (el.isConnected && isFloatingCandidate(el) && !beforeVisible.has(el)) {
@@ -659,21 +680,28 @@ export async function openAndCapturePopup(trigger: HTMLElement): Promise<HTMLEle
     }
   }
 
-  // 兜底：对比点击前后新变为可见的 fixed/absolute 浮层
   if (candidates.length === 0) {
-    for (const el of Array.from(document.body.querySelectorAll<HTMLElement>('div, ul, section'))) {
-      const s = window.getComputedStyle(el);
-      if ((s.position === 'fixed' || s.position === 'absolute') && isFloatingCandidate(el) && !beforeVisible.has(el)) {
+    for (const el of Array.from(document.body.querySelectorAll<HTMLElement>('div, ul, section, [role="listbox"], [role="menu"], [role="tree"]'))) {
+      if (isFloatingCandidate(el) && !beforeVisible.has(el)) {
         candidates.push(el);
       }
     }
   }
 
   if (candidates.length === 0) return null;
-  // 去掉被更外层新浮层包含的子节点，取最外层且非空文本的浮层
   const topLevel = candidates.filter(c => !candidates.some(other => other !== c && other.contains(c)));
   const withText = topLevel.filter(c => cleanText(c.textContent || '').length > 0);
   return (withText.pop() || topLevel.pop() || null);
+}
+
+export async function openAndCapturePopup(trigger: HTMLElement): Promise<HTMLElement | null> {
+  return await capturePopupAfterAction(trigger, async () => {
+    trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
+    await wait(60);
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+    trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+    trigger.click();
+  });
 }
 
 function optionAliases(value: string): string[] {
@@ -692,9 +720,9 @@ export async function pickFromPopup(popup: HTMLElement, value: string): Promise<
   const aliases = optionAliases(value);
   if (aliases.length === 0) return false;
 
-  const items = Array.from(popup.querySelectorAll<HTMLElement>('li, [role="option"], button, a, div, span')).filter(el => {
+  const items = Array.from(popup.querySelectorAll<HTMLElement>('li, [role="option"], [role="treeitem"], button, a, div, span')).filter(el => {
     if (!isElementVisible(el)) return false;
-    if (el.children.length > 2) return false;
+    if (el.children.length > 3) return false;
     const r = el.getBoundingClientRect();
     const txt = cleanText(el.textContent || '');
     return r.height >= 16 && r.height <= 64 && txt.length >= 1 && txt.length <= 48;
@@ -702,36 +730,18 @@ export async function pickFromPopup(popup: HTMLElement, value: string): Promise<
 
   // 1) 精确匹配（含同义词，如 硕士 ↔ 硕士研究生）
   let hit = items.find(el => aliases.includes(norm(el.textContent || '')));
-  // 2) 包含匹配
+  // 2) 包含匹配（优先匹配更短/更贴近选项本身的叶子节点）
   if (!hit) {
-    hit = items.find(el => {
+    const partial = items.filter(el => {
       const t = norm(el.textContent || '');
       return aliases.some(a => a.length >= 2 && t.length >= 2 && (t.includes(a) || a.includes(t)));
     });
+    partial.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+    hit = partial[0];
   }
   if (!hit) return false;
 
-  hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-  hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-  hit.click();
-
-  const reactKey = Object.keys(hit).find(k => k.startsWith('__reactEventHandlers$') || k.startsWith('__reactProps$'));
-  const handlers = reactKey ? (hit as unknown as Record<string, { onClick?: (e: unknown) => void }>)[reactKey] : null;
-  if (typeof handlers?.onClick === 'function') {
-    handlers.onClick({
-      target: hit,
-      currentTarget: hit,
-      type: 'click',
-      nativeEvent: new MouseEvent('click'),
-      bubbles: true,
-      cancelable: true,
-      preventDefault: () => {},
-      stopPropagation: () => {},
-      isDefaultPrevented: () => false,
-      isPropagationStopped: () => false,
-      persist: () => {},
-    });
-  }
+  fireClickWithReact(hit);
   await wait(120);
   return true;
 }

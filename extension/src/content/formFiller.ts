@@ -5,6 +5,7 @@ import { getExtendedProfileFieldValue } from './profileFieldValue';
 import { FieldMatcher } from '../utils/fieldMatcher';
 import {
   bindCardRecordIndex,
+  capturePopupAfterAction,
   openAndCapturePopup,
   pickFromPopup,
   readControlValue,
@@ -197,26 +198,77 @@ export class FormFiller {
       if (field.readOnly || !(field.element instanceof HTMLInputElement)) {
         return await this.fillDatePickerField(field.element, value);
       }
+      // 部分日期框（如飞书获奖时间）虽非 readOnly，但需要先点开选年/月或输入后回车确认
+      const pickedViaPopup = await this.fillDatePickerField(field.element, value);
+      if (pickedViaPopup) return true;
       this.fillInputField(field.element, value);
-      await this.wait(60);
+      field.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+      await this.wait(80);
+      this.dismissOpenPopups(field.element);
       return true;
     }
 
     if (field.kind === 'combobox') {
-      // 优先走 DOM 变化差分（Mutation Diff），兼容 readOnly 与飞书 .atsx-select-search__field（非 readOnly）下拉框
       const trigger = field.element.closest<HTMLElement>(
         '.ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
         '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
       ) || field.element;
-      const popup = await openAndCapturePopup(trigger);
-      if (popup) {
-        const picked = await pickFromPopup(popup, value);
+
+      let popup = await openAndCapturePopup(trigger);
+      if (popup && await pickFromPopup(popup, value)) {
         this.dismissOpenPopups(field.element);
-        if (picked) return true;
+        return true;
       }
+
+      // 可搜索下拉框（如飞书 学校 / 所在地 / 家乡）：先往内部搜索框输入关键词触发筛选列表，再点选具体项才算完成
+      const searchInput =
+        (field.element instanceof HTMLInputElement && !field.element.readOnly ? field.element : null) ||
+        trigger.querySelector<HTMLInputElement>('input:not([type="hidden"]):not([readonly])');
+      if (searchInput) {
+        const keywords = [value];
+        if (value.length >= 4 && /[\u4e00-\u9fa5]{4,}/.test(value)) {
+          keywords.push(value.slice(-2));
+        }
+        for (const kw of keywords) {
+          const typedPopup = await capturePopupAfterAction(trigger, () => {
+            searchInput.focus();
+            this.fillInputField(searchInput, kw);
+          }, 420);
+          const activePopup = typedPopup || (popup && popup.isConnected ? popup : null);
+          if (activePopup) {
+            popup = activePopup;
+            if (await pickFromPopup(activePopup, kw) || (kw !== value && await pickFromPopup(activePopup, value))) {
+              this.dismissOpenPopups(field.element);
+              return true;
+            }
+          }
+        }
+      }
+
+      // 多级地区树 / 级联下拉框（如第一级为「中国大陆」，展开后再匹配省/市）
+      if (popup && popup.isConnected && /[\u4e00-\u9fa5]{2,}/.test(value)) {
+        const txt = popup.textContent || '';
+        if (/中国大陆|中国/.test(txt) && !txt.includes(value)) {
+          const expanded = await pickFromPopup(popup, '中国大陆') || await pickFromPopup(popup, '中国');
+          if (expanded) {
+            await this.wait(280);
+            const parts = value.length >= 4 ? [value.slice(0, 2), value.slice(2), value] : [value];
+            for (const part of parts) {
+              if (await pickFromPopup(popup, part)) {
+                await this.wait(220);
+              }
+            }
+            this.dismissOpenPopups(field.element);
+            return true;
+          }
+        }
+      }
+
+      this.dismissOpenPopups(field.element);
       if (field.readOnly && field.element instanceof HTMLInputElement) {
         return await this.fillGenericDropdownField(field.element, value);
       }
+      return false;
     }
 
     if (field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement || field.element instanceof HTMLSelectElement) {
@@ -1226,14 +1278,23 @@ export class FormFiller {
     return Boolean(element.readOnly && /请选择|日期|时间|年月|date/i.test(element.placeholder || ''));
   }
 
-  private parseYearMonth(value: string): { year: number; month: number; day?: number } | null {
-    const m = value.trim().match(/^(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/);
-    if (!m) return null;
-    const year = parseInt(m[1], 10);
-    const month = parseInt(m[2], 10);
-    const day = m[3] ? parseInt(m[3], 10) : undefined;
-    if (year < 1990 || year > 2040 || month < 1 || month > 12) return null;
-    return { year, month, day };
+  private parseYearMonth(value: string): { year: number; month: number; day?: number; yearOnly?: boolean } | null {
+    const trimmed = value.trim();
+    const ym = trimmed.match(/^(\d{4})\D+(\d{1,2})(?:\D+(\d{1,2}))?/);
+    if (ym) {
+      const year = parseInt(ym[1], 10);
+      const month = parseInt(ym[2], 10);
+      const day = ym[3] ? parseInt(ym[3], 10) : undefined;
+      if (year < 1990 || year > 2040 || month < 1 || month > 12) return null;
+      return { year, month, day };
+    }
+    const yOnly = trimmed.match(/^(\d{4})$/);
+    if (yOnly) {
+      const year = parseInt(yOnly[1], 10);
+      if (year < 1990 || year > 2040) return null;
+      return { year, month: 1, yearOnly: true };
+    }
+    return null;
   }
 
   private async fillDatePickerField(element: HTMLElement, value: string): Promise<boolean> {
@@ -1254,35 +1315,37 @@ export class FormFiller {
 
     const parsed = this.parseYearMonth(trimmed);
     if (!parsed) return false;
-    const { year: targetYear, month: targetMonth, day: targetDay } = parsed;
+    const { year: targetYear, month: targetMonth, day: targetDay, yearOnly } = parsed;
 
-    const trigger = element.closest<HTMLElement>(
-      '.el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
-    ) || element;
+    // 飞书 .atsx-date-picker-period-month-label 需要直接点击左半/右半自身才能聚焦对应起/止时间
+    const trigger = element.matches('.atsx-date-picker-period-month-label')
+      ? element
+      : (element.closest<HTMLElement>(
+          '.el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
+        ) || element);
     const diffPopup = await openAndCapturePopup(trigger);
 
     const findPopup = (): HTMLElement | null => {
       if (diffPopup && diffPopup.isConnected) {
         const s = window.getComputedStyle(diffPopup);
         const r = diffPopup.getBoundingClientRect();
-        if (s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 140 && r.height >= 120) {
+        if (s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 100 && r.height >= 100) {
           return diffPopup;
         }
       }
       const candidates = Array.from(
         document.querySelectorAll<HTMLElement>(
-          '.el-picker-panel, .ant-picker-dropdown, .arco-picker-dropdown, .t-date-picker__panel, ' +
-          '[class*="picker-panel"], [class*="pickerPanel"], [class*="date-picker"], [class*="datePicker"], ' +
-          '[class*="calendar"], [class*="Calendar"], [class*="dropdown"], [class*="popup"], [class*="popover"]'
+          '.el-picker-panel, .ant-picker-dropdown, .arco-picker-dropdown, .t-date-picker__panel, .atsx-calendar, ' +
+          '[class*="picker-panel"], [class*="pickerPanel"], [class*="date-picker-dropdown"], [class*="calendar"], [class*="Calendar"]'
         )
       ).filter(el => {
         if (el.contains(element)) return false;
         const s = window.getComputedStyle(el);
         const r = el.getBoundingClientRect();
         if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
-        if (r.width < 160 || r.height < 140) return false;
+        if (r.width < 120 || r.height < 120) return false;
         const txt = el.textContent || '';
-        return /\b20\d{2}\b/.test(txt) && /(一月|二月|1月|2月|Jan|Feb|一\s*二\s*三)/.test(txt);
+        return /\b(19\d{2}|20\d{2})\b/.test(txt);
       });
       return candidates.pop() || null;
     };
@@ -1290,54 +1353,94 @@ export class FormFiller {
     const popup = findPopup();
     if (!popup) return false;
 
+    const clickCell = (panel: HTMLElement, predicate: (txt: string, el: HTMLElement) => boolean): boolean => {
+      const cells = Array.from(
+        panel.querySelectorAll<HTMLElement>('li, td, button, a, span, div')
+      ).filter(el => {
+        if (el.children.length > 1) return false;
+        const s = window.getComputedStyle(el);
+        if (s.display === 'none' || s.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 12 && r.height > 12 && r.width < 160 && r.height < 60;
+      });
+      const hit = cells.find(el => predicate((el.textContent || '').replace(/\s+/g, '').toLowerCase(), el));
+      if (!hit) return false;
+      hit.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      hit.click();
+      return true;
+    };
+
     const readDisplayedYear = (panel: HTMLElement): number | null => {
       const header = panel.querySelector<HTMLElement>('[class*="header"], [class*="Header"], thead') || panel;
       const m = (header.textContent || '').match(/\b(19\d{2}|20\d{2})\b/);
       return m ? parseInt(m[1], 10) : null;
     };
 
-    // 1) 调整年份到 targetYear
-    for (let step = 0; step < 12; step += 1) {
-      const curYear = readDisplayedYear(popup);
-      if (curYear === null || curYear === targetYear) break;
-      const goPrev = targetYear < curYear;
-      const btn = popup.querySelector<HTMLElement>(
-        goPrev
-          ? '.el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
-          : '.el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
-      );
-      if (!btn) break;
-      btn.click();
-      await this.wait(80);
+    const yearStr = String(targetYear);
+    const yearLabels = new Set([yearStr, `${yearStr}年`]);
+
+    // 1) 分层/分栏选年：优先直接在当前浮层的年份列表/网格中点选目标年份（覆盖先选年再选月、左右双栏年|月）
+    let pickedYearDirectly = clickCell(popup, (txt, el) =>
+      yearLabels.has(txt) && !el.closest('[class*="header"], [class*="Header"]')
+    );
+    if (pickedYearDirectly) {
+      await this.wait(180);
+    } else {
+      // 若浮层是带年份标题的月历面板：先尝试点标题上的年份进入年份网格，否则按上一年/下一年箭头翻年
+      const headerYear = popup.querySelector<HTMLElement>('[class*="year-select"], [class*="yearBtn"], [class*="header-year"]');
+      if (headerYear) {
+        headerYear.click();
+        await this.wait(150);
+        const p2 = findPopup() || popup;
+        pickedYearDirectly = clickCell(p2, (txt) => yearLabels.has(txt));
+        if (pickedYearDirectly) await this.wait(180);
+      }
+      if (!pickedYearDirectly) {
+        for (let step = 0; step < 12; step += 1) {
+          const curYear = readDisplayedYear(popup);
+          if (curYear === null || curYear === targetYear) break;
+          const goPrev = targetYear < curYear;
+          const btn = popup.querySelector<HTMLElement>(
+            goPrev
+              ? '.el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
+              : '.el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
+          );
+          if (!btn) break;
+          btn.click();
+          await this.wait(80);
+        }
+      }
     }
 
-    // 2) 点击目标月份
+    if (yearOnly && !findPopup()) {
+      return true;
+    }
+
+    // 2) 点选目标月份（同时支持「9月 / 09月 / 九月 / Sep」以及双栏年月控件里的纯数字「09 / 9」）
+    const monthPopup = findPopup() || popup;
     const cnMonths = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
     const enMonths = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-    const monthLabels = new Set([
+    const paddedMonth = String(targetMonth).padStart(2, '0');
+    const explicitMonthLabels = new Set([
       `${targetMonth}月`,
-      `${String(targetMonth).padStart(2, '0')}月`,
+      `${paddedMonth}月`,
       cnMonths[targetMonth - 1],
       enMonths[targetMonth - 1],
     ]);
 
-    const clickCell = (panel: HTMLElement, predicate: (txt: string, el: HTMLElement) => boolean): boolean => {
-      const cells = Array.from(
-        panel.querySelectorAll<HTMLElement>('td, button, a, span, div')
-      ).filter(el => {
-        if (el.children.length > 1) return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 12 && r.height > 12 && r.width < 120 && r.height < 60;
-      });
-      const hit = cells.find(el => predicate((el.textContent || '').replace(/\s+/g, '').toLowerCase(), el));
-      if (!hit) return false;
-      hit.click();
-      return true;
-    };
-
-    const clickedMonth = clickCell(popup, (txt) => monthLabels.has(txt));
+    let clickedMonth = clickCell(monthPopup, (txt) => explicitMonthLabels.has(txt));
+    if (!clickedMonth && !/28/.test(monthPopup.textContent || '')) {
+      const bareMonthLabels = new Set([paddedMonth, String(targetMonth)]);
+      clickedMonth = clickCell(monthPopup, (txt) => bareMonthLabels.has(txt));
+    }
     if (!clickedMonth) {
-      document.body.click();
+      if (yearOnly && pickedYearDirectly) {
+        this.dismissOpenPopups(element);
+        return true;
+      }
+      this.dismissOpenPopups(element);
       return false;
     }
     await this.wait(150);
