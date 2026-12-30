@@ -654,6 +654,14 @@ class ExtensionE2ETests(unittest.TestCase):
             </div></div>
           </div>
         </div>
+        <div class="sc-row" style="margin-top:8px;">
+          <div class="sc-lbl">开始时间</div>
+          <div class="phoenix-select" style="width:260px;height:36px;border:1px solid #ccc;" onclick="openPhxDate()">
+            <div class="phoenix-select__selection"><div class="phoenix-select__rendered">
+              <input id="phx-start-val" class="phoenix-select__input phoenix-select__input--large" style="width:180px;height:24px;" value="" />
+            </div></div>
+          </div>
+        </div>
         <div class="sc-a2" style="margin-top:20px;">工作经历</div>
         <div class="sc-row">
           <div class="sc-lbl">工作职责</div>
@@ -679,6 +687,45 @@ class ExtensionE2ETests(unittest.TestCase):
             }
             document.body.appendChild(pop);
           }
+          function openPhxDate() {
+            document.querySelectorAll('.phoenix-select-dropdown').forEach(n => n.remove());
+            const pop = document.createElement('div');
+            pop.className = 'phoenix-select-dropdown';
+            pop.style.cssText = 'position:fixed;left:40px;top:120px;width:240px;height:180px;background:#fff;border:1px solid #ccc;';
+            const renderMonths = (y) => {
+              pop.innerHTML = '';
+              const hdr = document.createElement('div');
+              const yBtn = document.createElement('span');
+              yBtn.textContent = y + '年';
+              yBtn.style.cursor = 'pointer';
+              yBtn.onclick = (e) => {
+                e.stopPropagation();
+                pop.innerHTML = '';
+                for (const yr of ['2020', '2024', '2026', '2027']) {
+                  const c = document.createElement('div');
+                  c.style.cssText = 'display:inline-block;width:54px;height:28px;cursor:pointer;';
+                  c.textContent = yr;
+                  c.onclick = (ev) => { ev.stopPropagation(); renderMonths(yr); };
+                  pop.appendChild(c);
+                }
+              };
+              hdr.appendChild(yBtn);
+              pop.appendChild(hdr);
+              for (const m of ['1月', '6月', '9月']) {
+                const mc = document.createElement('div');
+                mc.style.cssText = 'display:inline-block;width:54px;height:28px;cursor:pointer;';
+                mc.textContent = m;
+                mc.onclick = () => {
+                  const mm = m.replace('月', '').padStart(2, '0');
+                  document.getElementById('phx-start-val').value = y + '-' + mm;
+                  pop.remove();
+                };
+                pop.appendChild(mc);
+              }
+            };
+            renderMonths('2026');
+            document.body.appendChild(pop);
+          }
         </script>
         </body></html>"""
         page = self._load_page(html)
@@ -696,10 +743,12 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertTrue(resp["success"], resp)
             vals = page.evaluate("""() => ({
                 deg: document.getElementById('phx-deg-val').textContent,
+                start: document.getElementById('phx-start-val').value,
                 duty: document.getElementById('phx-duty').value,
                 projRole: document.getElementById('phx-proj-role').value,
             })""")
             self.assertEqual(vals["deg"], "硕士")
+            self.assertEqual(vals["start"], "2024-09")
             self.assertIn("智能助手", vals["duty"])
             self.assertEqual(vals["projRole"], "核心开发")
         finally:

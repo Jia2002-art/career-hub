@@ -1379,11 +1379,11 @@ export class FormFiller {
     if (!parsed) return false;
     const { year: targetYear, month: targetMonth, day: targetDay, yearOnly } = parsed;
 
-    // 飞书 .atsx-date-picker-period-month-label 需要直接点击左半/右半自身才能聚焦对应起/止时间
+    // 飞书 .atsx-date-picker-period-month-label 需要直接点击左半/右半自身；北森日期控件外层是 .phoenix-select
     const trigger = element.matches('.atsx-date-picker-period-month-label')
       ? element
       : (element.closest<HTMLElement>(
-          '.el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
+          '.phoenix-date-picker, .phoenix-select, .el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
         ) || element);
     const diffPopup = await openAndCapturePopup(trigger);
 
@@ -1397,6 +1397,7 @@ export class FormFiller {
       }
       const candidates = Array.from(
         document.querySelectorAll<HTMLElement>(
+          '.phoenix-select-dropdown, .phoenix-popup, .phoenix-popover, ' +
           '.el-picker-panel, .ant-picker-dropdown, .arco-picker-dropdown, .t-date-picker__panel, .atsx-calendar, ' +
           '[class*="picker-panel"], [class*="pickerPanel"], [class*="date-picker-dropdown"], [class*="calendar"], [class*="Calendar"]'
         )
@@ -1450,11 +1451,20 @@ export class FormFiller {
     if (pickedYearDirectly) {
       await this.wait(180);
     } else {
-      // 若浮层是带年份标题的月历面板：先尝试点标题上的年份进入年份网格，否则按上一年/下一年箭头翻年
-      const headerYear = popup.querySelector<HTMLElement>('[class*="year-select"], [class*="yearBtn"], [class*="header-year"]');
+      // 若浮层是带年份标题的月历面板：先尝试点标题上的年份（类名或纯文本「2026年」）进入年份网格，否则按上一年/下一年箭头翻年
+      const headerYear =
+        popup.querySelector<HTMLElement>('[class*="year-select"], [class*="yearBtn"], [class*="header-year"]') ||
+        Array.from(popup.querySelectorAll<HTMLElement>('button, a, span, div')).find(el => {
+          if (el.children.length > 0) return false;
+          const s = window.getComputedStyle(el);
+          if (s.display === 'none' || s.visibility === 'hidden') return false;
+          const txt = (el.textContent || '').replace(/\s+/g, '');
+          return /^(19\d{2}|20\d{2})年?$/.test(txt);
+        }) ||
+        null;
       if (headerYear) {
         headerYear.click();
-        await this.wait(150);
+        await this.wait(180);
         const p2 = findPopup() || popup;
         pickedYearDirectly = clickCell(p2, (txt) => yearLabels.has(txt));
         if (pickedYearDirectly) await this.wait(180);
