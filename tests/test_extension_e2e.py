@@ -828,6 +828,20 @@ class ExtensionE2ETests(unittest.TestCase):
             <div class="item-label">是否接受岗位调剂</div>
             <input id="moka-adjust" class="sd-Input-input" value="" />
           </div>
+          <div class="form-item">
+            <div class="item-label">最高学历</div>
+            <div class="sd-Select-container-abc" onclick="openMokaDeg()">
+              <input id="moka-deg" class="sd-Input-input sd-Input-has-suffix" value="" />
+            </div>
+          </div>
+        </section>
+        <section>
+          <h2>教育经历</h2>
+          <div class="form-item">
+            <div class="item-label">学校名称</div>
+            <input id="moka-school" class="sd-Input-input sd-Input-has-suffix" autocomplete="new-password" value="" oninput="openMokaSchool(this.value)" onblur="document.querySelectorAll('.sd-Dropdown-menu-xyz').forEach(n=>n.remove())" />
+            <span id="moka-school-picked" style="display:none;"></span>
+          </div>
         </section>
         <section>
           <h2>实习经历</h2>
@@ -854,6 +868,35 @@ class ExtensionE2ETests(unittest.TestCase):
             <input id="moka-award" class="sd-Input-input" autocomplete="new-password" value="" />
           </div>
         </section>
+        <script>
+          function openMokaDeg() {
+            document.querySelectorAll('.sd-Dropdown-menu-xyz').forEach(n => n.remove());
+            const pop = document.createElement('div');
+            pop.className = 'sd-Dropdown-menu-xyz';
+            pop.style.cssText = 'position:fixed;left:40px;top:120px;width:200px;height:120px;background:#fff;border:1px solid #ccc;';
+            for (const opt of ['本科', '硕士', '博士']) {
+              const li = document.createElement('li');
+              li.style.cssText = 'height:28px;cursor:pointer;';
+              li.textContent = opt;
+              li.onclick = () => { document.getElementById('moka-deg').value = opt; pop.remove(); };
+              pop.appendChild(li);
+            }
+            document.body.appendChild(pop);
+          }
+          function openMokaSchool(q) {
+            document.querySelectorAll('.sd-Dropdown-menu-xyz').forEach(n => n.remove());
+            if (!q) return;
+            const pop = document.createElement('div');
+            pop.className = 'sd-Dropdown-menu-xyz';
+            pop.style.cssText = 'position:fixed;left:40px;top:160px;width:220px;height:100px;background:#fff;border:1px solid #ccc;';
+            const li = document.createElement('li');
+            li.style.cssText = 'height:28px;cursor:pointer;';
+            li.textContent = '苏州大学';
+            li.onclick = () => { document.getElementById('moka-school-picked').textContent = '苏州大学'; pop.remove(); };
+            pop.appendChild(li);
+            document.body.appendChild(pop);
+          }
+        </script>
         </body></html>"""
         page = self._load_page(html)
         try:
@@ -863,6 +906,8 @@ class ExtensionE2ETests(unittest.TestCase):
                 nav: document.getElementById('nav-search').value,
                 name: document.getElementById('moka-name').value,
                 adjust: document.getElementById('moka-adjust').value,
+                deg: document.getElementById('moka-deg').value,
+                schoolPicked: document.getElementById('moka-school-picked').textContent,
                 company: document.getElementById('moka-company').value,
                 pos: document.getElementById('moka-pos').value,
                 proj: document.getElementById('moka-proj').value,
@@ -871,6 +916,8 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertEqual(vals["nav"], "")
             self.assertEqual(vals["name"], "贾文聪")
             self.assertEqual(vals["adjust"], "")
+            self.assertEqual(vals["deg"], "硕士")
+            self.assertEqual(vals["schoolPicked"], "苏州大学")
             self.assertEqual(vals["company"], "广东锐博软件科技有限公司")
             self.assertEqual(vals["pos"], "AI应用开发实习生")
             self.assertEqual(vals["proj"], "报名材料智能审核系统")

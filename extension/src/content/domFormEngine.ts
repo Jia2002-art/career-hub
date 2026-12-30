@@ -300,7 +300,14 @@ export function scanFormCards(): FormCard[] {
       el.closest('.el-date-editor, .ant-picker, .ud__picker, .atsx-picker, [class*="date-picker"], [class*="datePicker"]')
     ) {
       kind = 'date';
-    } else if (ro || el.getAttribute('role') === 'combobox' || el.closest('.ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"]')) {
+    } else if (
+      ro ||
+      el.getAttribute('role') === 'combobox' ||
+      el.closest(
+        '.phoenix-select, .ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
+        '[class*="sd-Select" i], [class*="sd-Dropdown" i], [class*="select"]'
+      )
+    ) {
       kind = 'combobox';
     }
 
@@ -498,6 +505,25 @@ export function scanFormCards(): FormCard[] {
 
   // 按视觉阅读顺序排序（14px 视为同一行，同行从左到右）
   rawNodes.sort((a, b) => (Math.abs(a.rect.top - b.rect.top) <= 14 ? a.rect.left - b.rect.left : a.rect.top - b.rect.top));
+
+  // 同行同标签的拆分页日期控件（如 Moka 的「获奖时间 / 毕业时间」年+月两个输入框），打上 start/end 角色防止把同一张卡片拆成两张
+  for (let i = 0; i + 1 < rawNodes.length; i += 1) {
+    const a = rawNodes[i];
+    const b = rawNodes[i + 1];
+    if (
+      a.section === b.section &&
+      a.kind === 'date' &&
+      b.kind === 'date' &&
+      a.label &&
+      a.label === b.label &&
+      !a.dateRole &&
+      !b.dateRole &&
+      Math.abs(a.rect.top - b.rect.top) <= 18
+    ) {
+      a.dateRole = 'start';
+      b.dateRole = 'end';
+    }
+  }
 
   // 按「大区块 → 卡片」切分
   const cards: FormCard[] = [];

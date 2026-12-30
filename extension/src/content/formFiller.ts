@@ -266,7 +266,8 @@ export class FormFiller {
     if (field.kind === 'combobox') {
       const trigger = field.element.closest<HTMLElement>(
         '.phoenix-select, .ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
-        '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
+        '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection, ' +
+        '[class*="sd-Select" i], [class*="sd-Dropdown" i], [class*="sd-Input-container" i]'
       ) || field.element;
 
       let popup = await openAndCapturePopup(trigger);
@@ -275,7 +276,7 @@ export class FormFiller {
         return true;
       }
 
-      // 可搜索下拉框（如飞书 学校 / 所在地 / 家乡）：先往内部搜索框输入关键词触发远程/本地筛选列表，轮询等待候选出现后再点选具体项
+      // 可搜索下拉框（如飞书 学校/所在地、Moka sd-Select）：先往内部搜索框输入关键词触发筛选列表，轮询等待候选出现后再点选具体项
       const searchInput =
         (field.element instanceof HTMLInputElement && !field.element.readOnly ? field.element : null) ||
         trigger.querySelector<HTMLInputElement>('input:not([type="hidden"]):not([readonly])');
@@ -290,7 +291,7 @@ export class FormFiller {
         for (const kw of keywords) {
           const typedPopup = await capturePopupAfterAction(trigger, () => {
             searchInput.focus();
-            // 绝不能对搜索框派发 blur，否则 rc-select/atsx-select 会立刻关闭下拉并取消搜索！
+            // 绝不能对搜索框派发 blur，否则下拉会立刻关闭并取消搜索！
             this.fillInputField(searchInput, kw, true);
           }, 300);
           let activePopup = typedPopup || (popup && popup.isConnected ? popup : null);
@@ -304,18 +305,21 @@ export class FormFiller {
               if (ctrlId) activePopup = document.getElementById(ctrlId);
             }
             if (!activePopup || !activePopup.isConnected) {
-              // 兜底查找页面当前可见的下拉浮层（应对浮层早在 focus 时就已存在的情况）
+              // 兜底查找页面当前可见的下拉浮层（覆盖 AntD / 飞书 / 北森 / Moka Sugar Design / 通用 listbox）
               const visiblePopups = Array.from(
                 document.querySelectorAll<HTMLElement>(
                   '.phoenix-select-dropdown, .phoenix-dropdown, .phoenix-menu, ' +
                   '.atsx-select-dropdown:not(.atsx-select-dropdown-hidden), ' +
                   '.ant-select-dropdown:not(.ant-select-dropdown-hidden), ' +
-                  '.el-select-dropdown, .arco-select-popup, [role="listbox"], [role="tree"]'
+                  '.el-select-dropdown, .arco-select-popup, ' +
+                  '[class*="sd-Dropdown" i], [class*="sd-Menu" i], [class*="sd-Popover" i], [class*="sd-List" i], ' +
+                  '[role="listbox"], [role="tree"], [role="menu"]'
                 )
               ).filter(el => {
+                if (el.contains(trigger) || trigger.contains(el)) return false;
                 const s = window.getComputedStyle(el);
                 const r = el.getBoundingClientRect();
-                return s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 80 && r.height >= 28;
+                return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' && r.width >= 80 && r.height >= 28;
               });
               activePopup = visiblePopups.pop() || null;
             }
@@ -355,6 +359,25 @@ export class FormFiller {
         return await this.fillGenericDropdownField(field.element, value);
       }
       return false;
+    }
+
+    if (field.element instanceof HTMLInputElement && (
+      field.fieldType === FieldType.SCHOOL ||
+      field.fieldType === FieldType.MAJOR ||
+      /has-suffix|hasSuffix/i.test(String(field.element.className || ''))
+    )) {
+      // 联想自动完成框（如 Moka 学校名称 / 专业名称）：输入时不立刻 blur，若弹出候选列表则自动点选具体条目才算完成
+      const acPopup = await capturePopupAfterAction(field.element, () => {
+        field.element.focus();
+        this.fillInputField(field.element as HTMLInputElement, value, true);
+      }, 380);
+      if (acPopup && acPopup.isConnected) {
+        await pickFromPopup(acPopup, value);
+        this.dismissOpenPopups(field.element);
+        return true;
+      }
+      field.element.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true }));
+      return true;
     }
 
     if (field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement || field.element instanceof HTMLSelectElement) {
