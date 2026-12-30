@@ -353,7 +353,7 @@ export class FormFiller {
       document.querySelectorAll<HTMLElement>('.question[data-type="date"]')
     );
     for (const q of dateQuestions) {
-      const trigger = q.querySelector<HTMLElement>('.form-date-main, .form-date');
+      const trigger = q.querySelector<HTMLElement>('.form-date-main') || q.querySelector<HTMLElement>('.form-date');
       if (!trigger) continue;
       const r = trigger.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;

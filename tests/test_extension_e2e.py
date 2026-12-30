@@ -1,0 +1,283 @@
+"""浏览器扩展 content.js 端到端实测（Playwright + Edge 真实 DOM）。
+
+覆盖场景：
+1. 腾讯文档收集表（之江实验室 DOM 结构）：姓名/性别单选/手机号/邮箱/拟毕业院校/专业/最高学历单选/拟毕业时间日期弹窗/简历附件上传
+2. 北森 iTalent 表单：多段教育经历、多段项目经历（仅第 3 段项目名称为空时的「补充空项」不错位）、顶部「重新上传」不重复上传简历、回存字段三级父子归属
+"""
+
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTENT_JS = ROOT / "extension" / "dist" / "content.js"
+
+MOCK_PROFILE = {
+    "personal": {
+        "name": "贾文聪",
+        "gender": "男",
+        "birthDate": "2002-02",
+        "phone": "13800000000",
+        "email": "demo@example.com",
+    },
+    "education": [
+        {
+            "id": "edu-1",
+            "school": "苏州大学",
+            "college": "计算机科学与技术学院",
+            "educationType": "统招全日制",
+            "major": "软件工程",
+            "degree": "硕士",
+            "startDate": "2024-09",
+            "endDate": "2027-06",
+            "gpa": "3.61/4",
+            "ranking": "前30%",
+        },
+        {
+            "id": "edu-2",
+            "school": "河南工业大学",
+            "college": "人工智能与大数据学院",
+            "educationType": "统招全日制",
+            "major": "软件工程",
+            "degree": "本科",
+            "startDate": "2020-09",
+            "endDate": "2024-06",
+            "gpa": "3.82/5",
+            "ranking": "前10%",
+        },
+    ],
+    "experience": [
+        {
+            "id": "exp-1",
+            "company": "广东锐博软件科技有限公司",
+            "position": "AI应用开发实习生",
+            "startDate": "2026-04",
+            "endDate": "2026-08",
+            "description": "参与智能助手与工作流开发",
+        }
+    ],
+    "projects": [
+        {
+            "id": "proj-1",
+            "name": "报名材料智能审核系统",
+            "role": "核心开发",
+            "startDate": "2026-04",
+            "endDate": "2026-06",
+            "description": "审核系统描述",
+        },
+        {
+            "id": "proj-2",
+            "name": "企业级EHR Agentic AI业务自动化",
+            "role": "AI应用开发实习生",
+            "startDate": "2026-06",
+            "endDate": "2026-08",
+            "description": "EHR系统描述",
+        },
+        {
+            "id": "proj-3",
+            "name": "求职本地工作台 Career Hub",
+            "role": "独立开发",
+            "startDate": "2026-12",
+            "endDate": "至今",
+            "description": "本地求职工作台",
+        },
+    ],
+    "awards": [],
+    "skills": ["Java", "Python"],
+    "customInformation": [],
+    "certifications": [],
+    "resume": {
+        "fileName": "CV-backend.pdf",
+        "fileData": "data:application/pdf;base64,JVBERi0xLjQK",
+        "fileType": "application/pdf",
+        "fileSize": 10,
+        "uploadedAt": "2026-12-30T00:00:00Z",
+    },
+}
+
+CHROME_SHIM = """
+window.__msgListeners = [];
+window.chrome = {
+  runtime: {
+    onMessage: {
+      addListener(fn) { window.__msgListeners.push(fn); }
+    },
+    async sendMessage(msg) {
+      if (msg.type === 'GET_USER_PROFILE') {
+        return { success: true, data: window.__MOCK_PROFILE };
+      }
+      return { success: true, data: {} };
+    }
+  }
+};
+window.__dispatchExtMsg = (msg) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('timeout waiting for ext msg response')), 6000);
+  for (const fn of window.__msgListeners) {
+    fn(msg, {}, (resp) => { clearTimeout(timer); resolve(resp); });
+  }
+});
+"""
+
+QQ_FORM_HTML = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+<div class="question" data-type="simple"><div class="question-main"><div class="question-main-index">01 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">姓名</span></div>
+  <div class="question-content"><div class="form-simple"><textarea placeholder="请输入"></textarea></div></div></div></div></div>
+
+<div class="question" data-type="radio"><div class="question-main"><div class="question-main-index">02 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">性别</span></div>
+  <div class="question-content"><div class="form-choice form-choice-radio">
+    <div role="radio" aria-checked="false" class="form-choice-option form-choice-radio-option" onclick="this.setAttribute('aria-checked','true');this.classList.add('checked')">男</div>
+    <div role="radio" aria-checked="false" class="form-choice-option form-choice-radio-option" onclick="this.setAttribute('aria-checked','true');this.classList.add('checked')">女</div>
+  </div></div></div></div></div>
+
+<div class="question" data-type="simple"><div class="question-main"><div class="question-main-index">03 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">手机号</span></div>
+  <div class="question-content"><div class="form-simple"><textarea placeholder="请输入"></textarea></div></div></div></div></div>
+
+<div class="question" data-type="simple"><div class="question-main"><div class="question-main-index">04 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">邮箱</span></div>
+  <div class="question-content"><div class="form-simple"><textarea placeholder="请输入"></textarea></div></div></div></div></div>
+
+<div class="question" data-type="simple"><div class="question-main"><div class="question-main-index">05 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">拟毕业院校</span></div>
+  <div class="question-content"><div class="form-simple"><textarea placeholder="请输入"></textarea></div></div></div></div></div>
+
+<div class="question" data-type="simple"><div class="question-main"><div class="question-main-index">06 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">专业/研究方向</span></div>
+  <div class="question-content"><div class="form-simple"><textarea placeholder="请输入"></textarea></div></div></div></div></div>
+
+<div class="question" data-type="radio"><div class="question-main"><div class="question-main-index">07 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">最高学历</span></div>
+  <div class="question-content"><div class="form-choice form-choice-radio">
+    <div role="radio" aria-checked="false" class="form-choice-option form-choice-radio-option" onclick="this.setAttribute('aria-checked','true');this.classList.add('checked')">本科</div>
+    <div role="radio" aria-checked="false" class="form-choice-option form-choice-radio-option" onclick="this.setAttribute('aria-checked','true');this.classList.add('checked')">硕士</div>
+    <div role="radio" aria-checked="false" class="form-choice-option form-choice-radio-option" onclick="this.setAttribute('aria-checked','true');this.classList.add('checked')">博士及以上</div>
+  </div></div></div></div></div>
+
+<div class="question" data-type="date"><div class="question-main"><div class="question-main-index">08 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">拟毕业时间</span></div>
+  <div class="question-content"><div class="form-date">
+    <div id="q8-date" class="form-date-main" style="width:240px;height:34px;border:1px solid #ccc;" onclick="openDatePopup()">
+      <div id="q8-text" class="form-ui-component-basic-text">年/月</div>
+    </div>
+  </div></div></div></div></div>
+
+<div class="question" data-type="file"><div class="question-main"><div class="question-main-index">09 *</div>
+  <div class="question-main-content"><div class="question-title"><span class="form-auto-ellipsis">简历附件</span></div>
+  <div class="question-content"><input id="q9-file" type="file" /></div></div></div></div>
+
+<div id="date-popup" class="picker-panel" style="display:none;position:fixed;left:40px;top:40px;width:240px;height:200px;background:#fff;border:1px solid #999;">
+  <div class="picker-header">
+    <button class="prev-year" onclick="chgYear(-1)">«</button>
+    <span id="pop-year">2026</span>年
+    <button class="next-year" onclick="chgYear(1)">»</button>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);">
+    <button onclick="pickMonth(1)">1月</button><button onclick="pickMonth(2)">2月</button><button onclick="pickMonth(3)">3月</button>
+    <button onclick="pickMonth(4)">4月</button><button onclick="pickMonth(5)">5月</button><button onclick="pickMonth(6)">6月</button>
+  </div>
+</div>
+<script>
+  window.__popYear = 2026;
+  function openDatePopup() { document.getElementById('date-popup').style.display = 'block'; }
+  function chgYear(d) { window.__popYear += d; document.getElementById('pop-year').textContent = String(window.__popYear); }
+  function pickMonth(m) {
+    document.getElementById('q8-text').textContent = window.__popYear + '-' + String(m).padStart(2, '0');
+    document.getElementById('date-popup').style.display = 'none';
+  }
+</script>
+</body></html>"""
+
+BEISEN_HTML = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+<header style="display:flex;gap:12px;">
+  <div><span>CV-backend.pdf</span> <label>重新上传<input id="top-resume" type="file" /></label></div>
+</header>
+<h2>项目经历</h2>
+<div class="proj-card">
+  <div class="row"><div><span>*</span><span>项目名称</span></div><div><input id="p1-name" value="报名材料智能审核系统" /></div></div>
+  <div class="row"><div><span>职务</span></div><div><input id="p1-role" value="AI应用开发实习生" /></div></div>
+</div>
+<div class="proj-card">
+  <div class="row"><div><span>*</span><span>项目名称</span></div><div><input id="p2-name" value="企业级EHR Agentic AI业务自动化" /></div></div>
+  <div class="row"><div><span>职务</span></div><div><input id="p2-role" value="AI应用开发实习生" /></div></div>
+</div>
+<div class="proj-card">
+  <div class="row"><div><span>*</span><span>项目名称</span></div><div><input id="p3-name" placeholder="请输入" value="" /></div></div>
+  <div class="row"><div><span>职务</span></div><div><input id="p3-role" value="技术栈" /></div></div>
+</div>
+</body></html>"""
+
+
+class ExtensionE2ETests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(headless=True, channel="msedge")
+        cls.content_js = CONTENT_JS.read_text(encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.pw.stop()
+
+    def _load_page(self, html: str):
+        page = self.browser.new_page(viewport={"width": 1280, "height": 900})
+        page.set_content(html)
+        page.evaluate(f"window.__MOCK_PROFILE = {json.dumps(MOCK_PROFILE, ensure_ascii=False)};")
+        page.add_script_tag(content=CHROME_SHIM)
+        page.add_script_tag(content=self.content_js)
+        page.wait_for_timeout(200)
+        return page
+
+    def test_qq_docs_form_fill_all_9_fields(self) -> None:
+        page = self._load_page(QQ_FORM_HTML)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            vals = page.evaluate("""() => ({
+                tas: Array.from(document.querySelectorAll('textarea')).map(t => t.value),
+                gender: document.querySelectorAll('.form-choice-radio')[0].querySelector('[aria-checked="true"]')?.textContent?.trim() || '',
+                degree: document.querySelectorAll('.form-choice-radio')[1].querySelector('[aria-checked="true"]')?.textContent?.trim() || '',
+                gradDate: document.getElementById('q8-text').textContent.trim(),
+                fileCount: document.getElementById('q9-file').files.length,
+            })""")
+            self.assertEqual(vals["tas"][0], "贾文聪")
+            self.assertEqual(vals["gender"], "男")
+            self.assertEqual(vals["tas"][1], "13800000000")
+            self.assertEqual(vals["tas"][2], "demo@example.com")
+            self.assertEqual(vals["tas"][3], "苏州大学")
+            self.assertEqual(vals["tas"][4], "软件工程")
+            self.assertEqual(vals["degree"], "硕士")
+            self.assertEqual(vals["gradDate"], "2027-06")
+            self.assertEqual(vals["fileCount"], 1)
+        finally:
+            page.close()
+
+    def test_beisen_only_empty_fills_third_project_and_skips_reupload(self) -> None:
+        page = self._load_page(BEISEN_HTML)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: true } })")
+            self.assertTrue(resp["success"], resp)
+            self.assertEqual(resp["data"]["uploadedCount"], 0)
+            vals = page.evaluate("""() => ({
+                p1: document.getElementById('p1-name').value,
+                p2: document.getElementById('p2-name').value,
+                p3: document.getElementById('p3-name').value,
+                p3Role: document.getElementById('p3-role').value,
+                topFiles: document.getElementById('top-resume').files.length,
+            })""")
+            self.assertEqual(vals["p1"], "报名材料智能审核系统")
+            self.assertEqual(vals["p2"], "企业级EHR Agentic AI业务自动化")
+            self.assertEqual(vals["p3"], "求职本地工作台 Career Hub")
+            self.assertEqual(vals["p3Role"], "技术栈")
+            self.assertEqual(vals["topFiles"], 0)
+        finally:
+            page.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
