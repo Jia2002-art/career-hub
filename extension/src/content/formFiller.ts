@@ -220,27 +220,41 @@ export class FormFiller {
         return true;
       }
 
-      // 可搜索下拉框（如飞书 学校 / 所在地 / 家乡）：先往内部搜索框输入关键词触发筛选列表，再点选具体项才算完成
+      // 可搜索下拉框（如飞书 学校 / 所在地 / 家乡）：先往内部搜索框输入关键词触发远程/本地筛选列表，轮询等待候选出现后再点选具体项
       const searchInput =
         (field.element instanceof HTMLInputElement && !field.element.readOnly ? field.element : null) ||
         trigger.querySelector<HTMLInputElement>('input:not([type="hidden"]):not([readonly])');
       if (searchInput) {
+        const isLocationField =
+          field.fieldType === FieldType.CURRENT_ADDRESS || field.fieldType === FieldType.HOMETOWN;
         const keywords = [value];
-        if (value.length >= 4 && /[\u4e00-\u9fa5]{4,}/.test(value)) {
+        // 仅对省市组合（如「河南商丘」）追加末尾城市词；绝不把「苏州大学」截成「大学」
+        if (isLocationField && value.length >= 4 && /[\u4e00-\u9fa5]{4,}/.test(value)) {
           keywords.push(value.slice(-2));
         }
         for (const kw of keywords) {
           const typedPopup = await capturePopupAfterAction(trigger, () => {
             searchInput.focus();
             this.fillInputField(searchInput, kw);
-          }, 420);
-          const activePopup = typedPopup || (popup && popup.isConnected ? popup : null);
-          if (activePopup) {
-            popup = activePopup;
-            if (await pickFromPopup(activePopup, kw) || (kw !== value && await pickFromPopup(activePopup, value))) {
-              this.dismissOpenPopups(field.element);
-              return true;
+          }, 300);
+          let activePopup = typedPopup || (popup && popup.isConnected ? popup : null);
+          // 远程搜索（如学校库/城市库）可能需要 300~900ms 返回候选项，最多轮询 4 次
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            if (!activePopup || !activePopup.isConnected) {
+              const ariaHolder = trigger.matches('[aria-controls], [aria-owns]')
+                ? trigger
+                : trigger.querySelector<HTMLElement>('[aria-controls], [aria-owns]');
+              const ctrlId = ariaHolder?.getAttribute('aria-controls') || ariaHolder?.getAttribute('aria-owns') || '';
+              if (ctrlId) activePopup = document.getElementById(ctrlId);
             }
+            if (activePopup && activePopup.isConnected) {
+              popup = activePopup;
+              if (await pickFromPopup(activePopup, kw) || (kw !== value && await pickFromPopup(activePopup, value))) {
+                this.dismissOpenPopups(field.element);
+                return true;
+              }
+            }
+            await this.wait(200);
           }
         }
       }
@@ -1431,7 +1445,9 @@ export class FormFiller {
     ]);
 
     let clickedMonth = clickCell(monthPopup, (txt) => explicitMonthLabels.has(txt));
-    if (!clickedMonth && !/28/.test(monthPopup.textContent || '')) {
+    // 用独立数字边界 (?<!\d)28(?!\d) 判断是否为日历面板，避免把年份列表里的「2028」误判成 28 号
+    const hasDay28 = /(?<!\d)28(?!\d)/.test(monthPopup.textContent || '');
+    if (!clickedMonth && !hasDay28) {
       const bareMonthLabels = new Set([paddedMonth, String(targetMonth)]);
       clickedMonth = clickCell(monthPopup, (txt) => bareMonthLabels.has(txt));
     }
@@ -1445,9 +1461,9 @@ export class FormFiller {
     }
     await this.wait(150);
 
-    // 3) 如果弹窗仍打开且变成选日期界面（含 1..28 日），补点目标日期（默认 1 号）
+    // 3) 如果弹窗仍打开且变成选日期界面（含独立的 28 号），补点目标日期（默认 1 号）
     const stillOpen = findPopup();
-    if (stillOpen && /28/.test(stillOpen.textContent || '')) {
+    if (stillOpen && /(?<!\d)28(?!\d)/.test(stillOpen.textContent || '')) {
       const dayStr = String(targetDay || 1);
       clickCell(stillOpen, (txt, el) => txt === dayStr && !/prev|next|disabled|other/i.test(String(el.className || '')));
       await this.wait(120);

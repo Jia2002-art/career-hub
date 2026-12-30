@@ -554,13 +554,12 @@ class ExtensionE2ETests(unittest.TestCase):
             const pop = document.createElement('div');
             pop.className = 'atsx-calendar';
             pop.style.cssText = 'position:fixed;left:40px;top:240px;width:220px;height:180px;background:#fff;border:1px solid #ccc;';
-            for (const y of ['2020', '2024', '2027']) {
+            for (const y of ['2020', '2024', '2027', '2028']) {
               const cell = document.createElement('div');
               cell.style.cssText = 'display:inline-block;width:60px;height:28px;cursor:pointer;';
               cell.textContent = y;
               cell.onclick = (e) => {
                 e.stopPropagation();
-                pop.innerHTML = '';
                 for (const m of ['01', '06', '09']) {
                   const mc = document.createElement('div');
                   mc.style.cssText = 'display:inline-block;width:50px;height:28px;cursor:pointer;';
