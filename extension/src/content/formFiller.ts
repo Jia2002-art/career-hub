@@ -274,6 +274,9 @@ export class FormFiller {
     // 清理已上传的简历/附件（重置原生 file input + 点击已上传文件条目的删除/移除图标）
     cleared += await this.clearUploadedAttachments();
 
+    // 部分站点清空下拉/日期框后会异步弹出候选浮层，连收两次确保全部合上
+    this.dismissOpenPopups();
+    await this.wait(150);
     this.dismissOpenPopups();
     return cleared;
   }
