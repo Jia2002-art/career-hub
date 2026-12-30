@@ -420,6 +420,8 @@ export enum FieldType {
   EMAIL = 'email',
   WECHAT = 'wechat',
   ID_CARD = 'idCard',
+  CURRENT_ADDRESS = 'currentAddress',
+  HOMETOWN = 'hometown',
   SCHOOL = 'school',
   COLLEGE = 'college',
   EDUCATION_TYPE = 'educationType',

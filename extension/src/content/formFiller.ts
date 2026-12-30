@@ -951,6 +951,12 @@ export class FormFiller {
       case FieldType.ID_CARD:
         return profile.personal.idCard || null;
 
+      case FieldType.CURRENT_ADDRESS:
+        return profile.personal.currentAddress || null;
+
+      case FieldType.HOMETOWN:
+        return profile.personal.hometown || null;
+
       case FieldType.SELF_EVALUATION:
         return profile.personal.selfEvaluation || null;
 

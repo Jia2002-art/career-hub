@@ -27,6 +27,13 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     'idcard', 'id', 'identitycard', 'identity', '身份证', '身份证号',
     'idnumber', 'cardnumber', '证件号'
   ],
+  [FieldType.CURRENT_ADDRESS]: [
+    '所在地', '现居地', '现居城市', '现居住地', '目前所在地', '当前所在地',
+    '居住地', 'current_city', 'currentcity', 'current_address', 'currentaddress'
+  ],
+  [FieldType.HOMETOWN]: [
+    '家乡', '籍贯', '户籍', '户籍地', '生源地', 'hometown', 'nativeplace', 'native_place'
+  ],
   [FieldType.SCHOOL]: [
     'school', 'university', 'college', 'institute', '学校', '院校',
     '毕业院校', '就读学校', 'education', 'alma'
@@ -40,7 +47,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     '学习形式', '培养方式', '全日制', '非全日制'
   ],
   // 具体的课程字段必须先于宽泛的 major / 专业 / course 模式匹配。
-  [FieldType.MAJOR_COURSES]: ['主要课程', '主修课程', '课程', 'majorcourses', 'major_courses', 'courses'],
+  [FieldType.MAJOR_COURSES]: ['专业课程', '主要课程', '主修课程', '课程', 'majorcourses', 'major_courses', 'courses'],
   [FieldType.MAJOR]: [
     'major', 'specialty', 'discipline', 'subject', '专业', '所学专业',
     '专业名称', 'fieldofstudy', 'field_of_study', 'course'

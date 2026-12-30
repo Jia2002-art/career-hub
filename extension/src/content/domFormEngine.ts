@@ -135,7 +135,7 @@ export function resolveSection(element: Element): FormSectionKind {
     if (/实习经历|工作经历|实习\/工作/.test(t)) return 'experience';
     if (/项目经历|项目经验/.test(t)) return 'projects';
     if (/奖项|荣誉|获奖|证书|资格/.test(t)) return 'awards';
-    if (/基本信息|个人信息|求职意向/.test(t)) return 'personal';
+    if (/基本信息|基础信息|个人信息|求职意向/.test(t)) return 'personal';
     return null;
   };
 
