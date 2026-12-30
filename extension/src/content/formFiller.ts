@@ -295,16 +295,18 @@ export class FormFiller {
       }
     }
 
-    // 2) 点击已上传文件展示条（含 .pdf / .doc / .docx）上的删除/移除/× 图标
+    // 2) 点击已上传文件展示条（含 .pdf/.doc/.docx 或飞书 uploadFile 容器）上的删除/移除/× 图标
     const fileRows = Array.from(document.querySelectorAll<HTMLElement>('div, li')).filter(el => {
       const r = el.getBoundingClientRect();
-      if (r.width < 60 || r.height === 0 || r.height > 96) return false;
+      if (r.width < 60 || r.height === 0 || r.height > 120) return false;
+      const cls = String(el.className || '');
       const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!txt || txt.length > 140 || !/\.(pdf|docx?)\b/i.test(txt)) return false;
-      // 跳过更大的外层容器，只取最贴近文件名和删除图标的那一层
+      const isUploadCard = /uploadFile-loaded|upload-file|file-item|attachment-item/i.test(cls);
+      const hasFileName = Boolean(txt && txt.length <= 160 && /\.(pdf|docx?)\b|上次上传/i.test(txt));
+      if (!isUploadCard && !hasFileName) return false;
       return !Array.from(el.children).some(ch => {
         const cr = (ch as HTMLElement).getBoundingClientRect();
-        return cr.height > 0 && /\.(pdf|docx?)\b/i.test(ch.textContent || '') && Boolean(ch.querySelector('button, svg, [class*="delete" i], [class*="remove" i], [class*="close" i], [class*="clear" i]'));
+        return cr.height > 0 && /\.(pdf|docx?)\b|上次上传/i.test(ch.textContent || '') && Boolean(ch.querySelector('button, svg, [class*="delete" i], [class*="remove" i], [class*="close" i], [class*="clear" i]'));
       });
     });
 

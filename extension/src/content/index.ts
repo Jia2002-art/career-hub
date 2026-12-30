@@ -814,6 +814,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'EXPORT_DOM_DIAGNOSTICS') {
+    try {
+      const cards = scanFormCards();
+      const summary = {
+        host: window.location.hostname,
+        title: document.title,
+        cards: cards.map(c => ({
+          section: c.sectionLabel,
+          index: c.index,
+          key: c.key,
+          fields: c.fields.map(f => ({
+            kind: f.kind,
+            label: f.label,
+            fieldType: f.fieldType,
+            readOnly: f.readOnly,
+            hasValue: Boolean(f.value),
+            tag: f.element.tagName,
+            cls: String(f.element.className || '').slice(0, 60),
+          })),
+        })),
+        dateWidgets: Array.from(
+          document.querySelectorAll<HTMLElement>('.atsx-date-picker, [class*="date-picker"], [class*="datePicker"], [data-type="date"]')
+        ).slice(0, 4).map(el => el.outerHTML.slice(0, 500)),
+        uploadWidgets: Array.from(
+          document.querySelectorAll<HTMLElement>('[class*="uploadFile"], [class*="upload-file"], [data-type="file"], input[type="file"]')
+        ).slice(0, 5).map(el => (el.tagName === 'INPUT' ? (el.parentElement || el) : el).outerHTML.slice(0, 500)),
+      };
+      sendResponse({ success: true, data: summary });
+    } catch (error) {
+      sendResponse({ success: false, error: error instanceof Error ? error.message : '导出诊断失败' });
+    }
+    return true;
+  }
+
   if (message.type === 'HARVEST_FILLED_FIELDS') {
     try {
       const fields = harvestFilledFields();

@@ -237,6 +237,23 @@ export default function App() {
     }
   };
 
+  const handleExportDiagnostics = async () => {
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab<Record<string, unknown>>(tab.id!, {
+        type: 'EXPORT_DOM_DIAGNOSTICS',
+      });
+      if (!res.success || !res.data) {
+        showToast(`导出诊断失败：${res.error || '未知错误'}`);
+        return;
+      }
+      await navigator.clipboard.writeText(JSON.stringify(res.data, null, 2));
+      showToast('✓ 已复制脱敏 DOM 诊断信息，直接 Ctrl+V 发给助手即可');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '导出诊断失败');
+    }
+  };
+
   const handleClearForm = async () => {
     if (actionBusy) return;
     setActionBusy('clear');
@@ -607,13 +624,23 @@ export default function App() {
               ? `当前页：检测到 ${pageStats.totalInputs} 个输入控件（规则识别 ${pageStats.count} 项）`
               : '当前页：点击右侧刷新检测表单控件'}
           </span>
-          <button
-            type="button"
-            style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', fontSize: 11, padding: 0 }}
-            onClick={() => void refreshPageStats()}
-          >
-            刷新检测
-          </button>
+          <span style={{ display: 'inline-flex', gap: 8 }}>
+            <button
+              type="button"
+              style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', fontSize: 11, padding: 0 }}
+              onClick={() => void refreshPageStats()}
+            >
+              刷新检测
+            </button>
+            <button
+              type="button"
+              style={{ background: 'none', border: 'none', color: '#6b7280', cursor: 'pointer', fontSize: 11, padding: 0 }}
+              title="复制当前页脱敏后的控件 DOM 结构，便于快速适配新站点"
+              onClick={() => void handleExportDiagnostics()}
+            >
+              复制诊断
+            </button>
+          </span>
         </div>
 
         {harvested && (

@@ -384,7 +384,7 @@ export function scanFormCards(): FormCard[] {
     });
   }
 
-  // 3) 无 <input> 的自定义日期题（如腾讯文档 .question[data-type="date"] .form-date-main）
+  // 3) 无 <input> 的自定义日期控件（如腾讯文档 .question[data-type="date"]、飞书 .atsx-date-picker-period-month）
   const customDateQs = Array.from(document.querySelectorAll<HTMLElement>('.question[data-type="date"]'));
   for (const q of customDateQs) {
     const trigger = q.querySelector<HTMLElement>('.form-date-main') || q.querySelector<HTMLElement>('.form-date');
@@ -411,6 +411,49 @@ export function scanFormCards(): FormCard[] {
       confidence,
       dateRole,
       rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+    });
+  }
+
+  // 飞书等无 <input> 的纯 div 年月范围选择器（.atsx-date-picker-period-month）
+  const feishuPeriodPickers = Array.from(
+    document.querySelectorAll<HTMLElement>('.atsx-date-picker-period-month, .atsx-date-picker')
+  );
+  const seenPeriodPickers = new Set<Element>();
+  for (const picker of feishuPeriodPickers) {
+    if (seenPeriodPickers.has(picker) || !isElementVisible(picker)) continue;
+    if (picker.querySelector('input:not([type="hidden"])')) continue;
+    seenPeriodPickers.add(picker);
+    const halves = Array.from(picker.querySelectorAll<HTMLElement>('.atsx-date-picker-period-month-label')).filter(isElementVisible);
+    const targets = halves.length > 0 ? halves : [picker];
+    const formItem = picker.closest<HTMLElement>('[data-form-field-id], [data-form-field-name], .ud-formily-item, [class*="form-item"], [class*="formItem"]');
+    const label = cleanLabel(
+      formItem?.getAttribute('data-form-field-i18n-name') ||
+      formItem?.querySelector('.ud-formily-item-label, label, [class*="label"]')?.textContent ||
+      '起止时间'
+    );
+    const section = resolveSection(picker);
+
+    targets.forEach((half, idx) => {
+      const rect = half.getBoundingClientRect();
+      const val = cleanText(half.textContent || '').replace(/\s*-\s*/g, '-');
+      const value = isPlaceholderLike(val) ? '' : val;
+      const dateRole: 'start' | 'end' = targets.length >= 2 ? (idx === 0 ? 'start' : 'end') : (/结束|毕业/.test(label) ? 'end' : 'start');
+      const { fieldType, confidence } = classifyFieldType(half, label, '', section, 'date', dateRole);
+      rawNodes.push({
+        id: `f-${++seq}`,
+        section,
+        sectionLabel: SECTION_LABELS[section],
+        kind: 'date',
+        element: half,
+        label,
+        placeholder: '',
+        value,
+        readOnly: true,
+        fieldType,
+        confidence,
+        dateRole,
+        rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+      });
     });
   }
 
