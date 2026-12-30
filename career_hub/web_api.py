@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import queue
+import re
 import threading
 from contextlib import asynccontextmanager
 from collections import Counter
@@ -1345,6 +1346,17 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             raise HTTPException(400, str(exc)) from exc
 
     # --- 浏览器扩展（Manifest V3 本地桥接接口） ---
+    @app.get("/api/extension/build-id")
+    def extension_build_id() -> dict[str, Any]:
+        """返回 extension/dist 最新构建指纹，供浏览器扩展后台检测并自动热重载。"""
+        dist_dir = ROOT / "extension" / "dist"
+        parts: list[str] = []
+        for rel in ("content.js", "background.js", "manifest.json"):
+            fp = dist_dir / rel
+            if fp.exists():
+                parts.append(str(fp.stat().st_mtime_ns))
+        return {"ok": True, "build_id": "-".join(parts)}
+
     @app.get("/api/extension/status")
     def extension_status() -> dict[str, Any]:
         prof = load_autofill_profile(app.state.autofill_profile_path)
@@ -1533,14 +1545,19 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         added_standard: list[str] = []
         added_custom: list[str] = []
 
-        def _find_or_create(rows: list[dict[str, Any]], key_field: str, group_name: str, prefix: str) -> dict[str, Any]:
-            for row in rows:
-                cur = str(row.get(key_field) or "").strip()
-                if cur and (group_name in cur or cur in group_name):
-                    return row
-            new_row: dict[str, Any] = {"id": f"{prefix}-{len(rows) + 1}", key_field: group_name}
-            rows.append(new_row)
-            return new_row
+        def _find_or_create(rows, key_field, group_name, prefix, occurrence):
+            matches = [r for r in rows if r.get(key_field, "").strip() == group_name]
+            if occurrence <= len(matches):
+                return matches[occurrence - 1]
+            if occurrence != len(matches) + 1 or len(rows) >= 20:
+                raise HTTPException(422, "重复项缺少前序记录或已达到上限")
+            serial = len(rows) + 1
+            while any(r.get("id") == f"{prefix}-{serial}" for r in rows):
+                serial += 1
+            row = {"id": f"{prefix}-{serial}", key_field: group_name}
+            rows.append(row)
+            added_standard.append(f"{section}·{group}·{key_field}")
+            return row
 
         section_specs: dict[str, tuple[list[dict[str, Any]], str, str, tuple[tuple[str, tuple[str, ...]], ...]]] = {
             "教育经历": (education, "school", "edu", (
@@ -1587,20 +1604,23 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
 
             # 1) 优先按「大项 › 小项」回写到对应的结构化子项数组（不存在时自动新建小项）
             spec = section_specs.get(section)
-            if spec and group and not group.startswith("第"):
+            if spec and group and not re.fullmatch(r"第\d+段", group):
+                occurrence = item.get("occurrence", 1)
+                if type(occurrence) is not int or not 1 <= occurrence <= 20 or len(group) > 200:
+                    raise HTTPException(422, "无效的重复项")
                 rows, key_field, prefix, field_map = spec
-                row = _find_or_create(rows, key_field, group, prefix)
+                row = _find_or_create(rows, key_field, group, prefix, occurrence)
                 low = label.lower()
-                matched_key = next((k for k, kws in field_map if any(kw in low for kw in kws)), "")
+                matched_key = next((k for k, kws in field_map if any(low in (kw, kw + "名称", kw + "时间") for kw in kws)), "")
                 if matched_key:
                     if req.overwrite or not str(row.get(matched_key) or "").strip():
                         row[matched_key] = value
-                        tag = f"{section}·{group}·{matched_key}"
+                        tag = f"{section}·{group}#{occurrence}·{matched_key}"
                         if tag not in added_standard:
                             added_standard.append(tag)
                     continue
                 # 属于该小项但不在标准子字段内（如研究方向、班级排名等），保留完整父子路径存进 custom_fields
-                custom_key = f"{group}·{label}"[:40]
+                custom_key = f"{section}·{group}#{occurrence}·{label}"
                 if req.overwrite or not str(custom.get(custom_key) or "").strip():
                     custom[custom_key] = value
                     if custom_key not in added_custom:
@@ -1609,13 +1629,13 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
 
             # 2) 基本信息等非重复大项
             key = guess_field(label)
-            if key and key in standard_keys and not group:
+            if not spec and key and key in standard_keys and not group:
                 if req.overwrite or not str(prof.get(key) or "").strip():
                     prof[key] = value
                     if key not in added_standard:
                         added_standard.append(key)
             else:
-                custom_key = (f"{group}·{label}" if group else label)[:40]
+                custom_key = f"{section}·{group or '第1段'}·{label}" if spec or group else label
                 if req.overwrite or not str(custom.get(custom_key) or "").strip():
                     custom[custom_key] = value
                     if custom_key not in added_custom:

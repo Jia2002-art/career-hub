@@ -877,6 +877,48 @@ async function handleTestConnection(payload?: LLMConfig | null): Promise<Message
 
 // 仅在用户点击插件图标的当前标签页启用并打开侧边栏；切换到其它标签页时自动隐藏不跟随
 const SIDEPANEL_PATH = 'src/sidepanel/index.html';
+const BUILD_ID_URL = 'http://127.0.0.1:8000/api/extension/build-id';
+const BUILD_ID_STORAGE_KEY = '__ch_ext_build_id__';
+const BUILD_CHECK_ALARM = 'ch_check_extension_build';
+
+async function checkExtensionAutoReload(): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.reload) return;
+  try {
+    const resp = await fetch(BUILD_ID_URL, { cache: 'no-store' });
+    if (!resp.ok) return;
+    const data = await resp.json() as { ok?: boolean; build_id?: string };
+    const latest = String(data?.build_id || '').trim();
+    if (!latest) return;
+
+    const stored = await chrome.storage.local.get(BUILD_ID_STORAGE_KEY);
+    const known = String(stored[BUILD_ID_STORAGE_KEY] || '').trim();
+    if (!known) {
+      await chrome.storage.local.set({ [BUILD_ID_STORAGE_KEY]: latest });
+      return;
+    }
+    if (known !== latest) {
+      // 先写入新 build_id 再 reload，确保重载后不会死循环
+      await chrome.storage.local.set({ [BUILD_ID_STORAGE_KEY]: latest });
+      chrome.runtime.reload();
+    }
+  } catch {
+    // 本机 Career Hub 未启动时静默跳过
+  }
+}
+
+function setupAutoReloadWatcher(): void {
+  if (typeof chrome === 'undefined') return;
+  void checkExtensionAutoReload();
+  setInterval(() => { void checkExtensionAutoReload(); }, 3000);
+  if (chrome.alarms) {
+    chrome.alarms.create(BUILD_CHECK_ALARM, { periodInMinutes: 0.5 });
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name === BUILD_CHECK_ALARM) {
+        void checkExtensionAutoReload();
+      }
+    });
+  }
+}
 
 function configurePerTabSidePanel(): void {
   if (typeof chrome === 'undefined' || !chrome.sidePanel) return;
@@ -885,9 +927,11 @@ function configurePerTabSidePanel(): void {
 }
 
 configurePerTabSidePanel();
+setupAutoReloadWatcher();
 
 if (typeof chrome !== 'undefined' && chrome.action?.onClicked) {
   chrome.action.onClicked.addListener((tab) => {
+    void checkExtensionAutoReload();
     if (!tab.id || !chrome.sidePanel) return;
     void chrome.sidePanel.setOptions({
       tabId: tab.id,

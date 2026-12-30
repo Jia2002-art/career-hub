@@ -10,7 +10,8 @@
     "activeTab",
     "sidePanel",
     "clipboardWrite",
-    "offscreen"
+    "offscreen",
+    "alarms"
   ],
   "host_permissions": [
     "https://*/*",
