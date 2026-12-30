@@ -447,6 +447,7 @@ def build_jah_sync_payload(
         "experience": experience,
         "projects": projects,
         "awards": awards,
+        "customSections": list(p.get("custom_sections") or []),
         "customInformation": custom_info,
         "skills": skills[:30],
         "certifications": certifications,

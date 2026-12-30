@@ -229,8 +229,15 @@ async function fillSection(
     await ensureSectionCardCounts(response.data, section);
     const cards = scanFormCards();
     const scopedCards = section === 'all' ? cards : cards.filter(c => c.section === section);
+    const customSectionTitles = new Set((response.data.customSections || []).map(s => s.title.trim()));
     const totalMatchable = scopedCards.reduce(
-      (sum, c) => sum + c.fields.filter(f => f.confidence >= 0.5 && f.fieldType !== 'unknown').length,
+      (sum, c) =>
+        sum +
+        c.fields.filter(
+          f =>
+            (f.confidence >= 0.5 && f.fieldType !== 'unknown') ||
+            (customSectionTitles.has(c.sectionLabel.trim()) && Boolean(f.label))
+        ).length,
       0
     );
 

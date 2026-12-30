@@ -1,3 +1,15 @@
+export interface CustomSectionItem {
+  id: string;
+  title: string;
+  fields: Record<string, string>;
+}
+
+export interface CustomSection {
+  id: string;
+  title: string;
+  items: CustomSectionItem[];
+}
+
 // 用户资料数据模型
 export interface UserProfile {
   personal: PersonalInfo;
@@ -5,6 +17,7 @@ export interface UserProfile {
   experience: ExperienceInfo[];
   projects: ProjectInfo[];
   awards: AwardInfo[];
+  customSections?: CustomSection[];
   customInformation: CustomInformation[];
   skills: string[];
   certifications: CertificationInfo[];

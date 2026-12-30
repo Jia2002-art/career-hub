@@ -142,6 +142,19 @@ export class FormFiller {
       const projIdx = card.section === 'projects' ? recIdx : 0;
       const awardIdx = card.section === 'awards' ? recIdx : 0;
 
+      const customSec = (profile.customSections || []).find(
+        s => s.title.trim() === card.sectionLabel.trim()
+      );
+      const customItem = customSec
+        ? (
+            (card.key
+              ? customSec.items.find(it => it.title.trim() === card.key.trim())
+              : undefined) ||
+            customSec.items[card.index] ||
+            customSec.items[0]
+          )
+        : undefined;
+
       // 同一张卡内若有成对的起止时间，先填结束时间再填开始时间，避免日期范围校验回滚
       const ordered = [...card.fields].sort((a, b) => {
         const pa = a.dateRole === 'end' ? 0 : a.dateRole === 'start' ? 1 : 2;
@@ -150,14 +163,25 @@ export class FormFiller {
       });
 
       for (const field of ordered) {
-        if (field.confidence < 0.5 || field.fieldType === FieldType.UNKNOWN) continue;
+        let value: string | null = null;
+        if (field.confidence >= 0.5 && field.fieldType !== FieldType.UNKNOWN) {
+          value = this.getValueForField(field.fieldType, profile, eduIdx, expIdx, awardIdx, projIdx);
+        }
+        if ((!value || !String(value).trim()) && customItem && field.label) {
+          const normLbl = field.label.replace(/\s+/g, '').toLowerCase();
+          const hitKey = Object.keys(customItem.fields || {}).find(k => {
+            const nk = k.replace(/\s+/g, '').toLowerCase();
+            return nk === normLbl || (nk.length >= 2 && (nk.includes(normLbl) || normLbl.includes(nk)));
+          });
+          if (hitKey) value = customItem.fields[hitKey];
+        }
+        if (!value || !String(value).trim()) continue;
+
         const currentVal = readControlValue(field.element, field.kind, field.radioOptions);
         if (onlyEmpty && currentVal) {
           skippedCount += 1;
           continue;
         }
-        const value = this.getValueForField(field.fieldType, profile, eduIdx, expIdx, awardIdx, projIdx);
-        if (!value || !String(value).trim()) continue;
 
         try {
           const ok = await this.fillCardField(field, String(value).trim());

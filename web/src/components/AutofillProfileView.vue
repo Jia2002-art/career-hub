@@ -1,19 +1,35 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import type {
-  AwardItem, CertificationItem, EducationItem, ExperienceItem, ProjectItem, Resume,
+  AwardItem, CertificationItem, CustomSection, EducationItem, ExperienceItem, ProjectItem, Resume,
 } from '../types'
 
 const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
 
-type SectionTab = 'basic' | 'education' | 'experience' | 'projects' | 'skills' | 'custom'
+type SectionTab = 'basic' | 'education' | 'experience' | 'projects' | 'skills' | 'custom' | `sec:${string}`
 const activeTab = ref<SectionTab>('basic')
 const loading = ref(true)
 const saving = ref(false)
 const importing = ref(false)
 const resumes = ref<Resume[]>([])
 const newSkill = ref('')
+interface EditableSectionItem {
+  id: string
+  title: string
+  fieldRows: Array<{ key: string; value: string }>
+}
+interface EditableCustomSection {
+  id: string
+  title: string
+  items: EditableSectionItem[]
+}
+const customSections = ref<EditableCustomSection[]>([])
+const activeCustomSection = computed(() => {
+  if (!activeTab.value.startsWith('sec:')) return null
+  const id = activeTab.value.slice(4)
+  return customSections.value.find(s => s.id === id) || null
+})
 
 const form = ref({
   name: '', gender: '', phone: '', email: '', birthday: '', political_status: '',
@@ -59,6 +75,15 @@ async function loadAll() {
     certifications.value = (p.certifications || []).map(x => ({ ...x }))
     skills.value = [...(p.skills || [])]
     customRows.value = Object.entries(p.custom_fields || {}).map(([key, value]) => ({ key, value }))
+    customSections.value = (p.custom_sections || []).map((s: CustomSection) => ({
+      id: s.id || uid('sec'),
+      title: s.title || '未命名大项',
+      items: (s.items || []).map(it => ({
+        id: it.id || uid('item'),
+        title: it.title || '',
+        fieldRows: Object.entries(it.fields || {}).map(([key, value]) => ({ key, value })),
+      })),
+    }))
   } catch (e) {
     emit('toast', String(e), true)
   } finally {
@@ -92,6 +117,33 @@ function addSkill() {
 }
 function addCustomRow() {
   customRows.value.push({ key: '', value: '' })
+}
+function addCustomSection() {
+  const title = window.prompt('输入新大项名称（如：语言能力、论文发表、校园经历）：')?.trim()
+  if (!title) return
+  const existing = customSections.value.find(s => s.title === title)
+  if (existing) {
+    activeTab.value = `sec:${existing.id}`
+    return
+  }
+  const sec: EditableCustomSection = {
+    id: uid('sec'),
+    title,
+    items: [{ id: uid('item'), title: '第1项', fieldRows: [{ key: '', value: '' }] }],
+  }
+  customSections.value.push(sec)
+  activeTab.value = `sec:${sec.id}`
+}
+function removeCustomSection(id: string) {
+  const idx = customSections.value.findIndex(s => s.id === id)
+  if (idx >= 0) customSections.value.splice(idx, 1)
+  activeTab.value = 'basic'
+}
+function addSectionItem(sec: EditableCustomSection) {
+  sec.items.push({ id: uid('item'), title: `第${sec.items.length + 1}项`, fieldRows: [{ key: '', value: '' }] })
+}
+function addSectionField(item: EditableSectionItem) {
+  item.fieldRows.push({ key: '', value: '' })
 }
 
 async function importFromResume() {
@@ -147,6 +199,21 @@ async function save() {
       degree: form.value.degree || firstEdu?.degree || '',
       graduation_year: form.value.graduation_year || firstEdu?.endDate || '',
       custom_fields,
+      custom_sections: customSections.value
+        .filter(s => s.title.trim())
+        .map(s => ({
+          id: s.id,
+          title: s.title.trim(),
+          items: s.items.map(it => {
+            const fields: Record<string, string> = {}
+            for (const row of it.fieldRows) {
+              const k = row.key.trim()
+              const v = row.value.trim()
+              if (k && v) fields[k] = v
+            }
+            return { id: it.id, title: it.title.trim(), fields }
+          }).filter(it => it.title || Object.keys(it.fields).length > 0),
+        })),
       education: education.value,
       experience: experience.value,
       projects: projects.value,
@@ -199,9 +266,19 @@ onMounted(loadAll)
       <button class="tab-chip" :aria-pressed="activeTab === 'skills'" @click="activeTab = 'skills'">
         技能与奖项 <span style="opacity:.6">{{ skills.length + awards.length }}</span>
       </button>
+      <button
+        v-for="sec in customSections"
+        :key="sec.id"
+        class="tab-chip"
+        :aria-pressed="activeTab === `sec:${sec.id}`"
+        @click="activeTab = `sec:${sec.id}`"
+      >
+        {{ sec.title }} <span style="opacity:.6">{{ sec.items.length }}</span>
+      </button>
       <button class="tab-chip" :aria-pressed="activeTab === 'custom'" @click="activeTab = 'custom'">
         自定义信息 <span style="opacity:.6">{{ customRows.length }}</span>
       </button>
+      <button class="tab-chip" style="border-style:dashed" @click="addCustomSection">+ 新建大项</button>
     </div>
 
     <div v-if="loading" class="card muted">加载中…</div>
@@ -371,6 +448,40 @@ onMounted(loadAll)
           <label><span>颁发机构</span><input v-model="ct.issuer" placeholder="如：教育部考试中心" /></label>
           <label><span>获得时间</span><input v-model="ct.date" placeholder="如：2023-06" /></label>
           <label><span>证书编号</span><input v-model="ct.credentialId" placeholder="选填" /></label>
+        </div>
+      </div>
+    </div>
+
+    <!-- 动态自定义大项（如语言能力 / 论文发表 / 校园经历） -->
+    <div v-else-if="activeCustomSection" class="card">
+      <div class="side-head">
+        <div class="row" style="gap:8px;align-items:center">
+          <input v-model="activeCustomSection.title" class="input" style="font-weight:600;width:200px" placeholder="大项名称" />
+          <span class="muted">共 {{ activeCustomSection.items.length }} 项（自动回填同名网申大项）</span>
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn primary sm" @click="addSectionItem(activeCustomSection)">+ 添加条目</button>
+          <button class="btn ghost sm" @click="removeCustomSection(activeCustomSection.id)">删除此大项</button>
+        </div>
+      </div>
+      <div v-if="!activeCustomSection.items.length" class="muted" style="padding:16px 0">
+        暂无条目，可点击右上角「+ 添加条目」。
+      </div>
+      <div v-for="(it, idx) in activeCustomSection.items" :key="it.id" class="card" style="margin-top:12px;background:var(--surface-soft)">
+        <div class="side-head">
+          <div class="row" style="gap:8px;align-items:center">
+            <strong>条目 {{ idx + 1 }}</strong>
+            <input v-model="it.title" class="input" style="width:200px" placeholder="条目标题（如：英语）" />
+          </div>
+          <div class="row" style="gap:6px">
+            <button class="btn sm" @click="addSectionField(it)">+ 添加字段</button>
+            <button class="btn ghost sm" @click="activeCustomSection.items.splice(idx, 1)">删除</button>
+          </div>
+        </div>
+        <div v-for="(row, rIdx) in it.fieldRows" :key="rIdx" class="row" style="margin-top:8px;gap:8px">
+          <input v-model="row.key" class="input" style="flex:1" placeholder="字段名（如：精通程度）" />
+          <input v-model="row.value" class="input" style="flex:2" placeholder="填写内容（如：日常会话）" />
+          <button class="btn ghost sm" @click="it.fieldRows.splice(rIdx, 1)">删除</button>
         </div>
       </div>
     </div>

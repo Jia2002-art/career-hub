@@ -638,6 +638,18 @@ export interface CertificationItem {
   credentialId: string
 }
 
+export interface CustomSectionItem {
+  id: string
+  title: string
+  fields: Record<string, string>
+}
+
+export interface CustomSection {
+  id: string
+  title: string
+  items: CustomSectionItem[]
+}
+
 export interface AutofillProfile {
   name: string
   gender: string
@@ -663,6 +675,7 @@ export interface AutofillProfile {
   hobbies?: string
   resume_id: string
   custom_fields: Record<string, string>
+  custom_sections?: CustomSection[]
   education?: EducationItem[]
   experience?: ExperienceItem[]
   projects?: ProjectItem[]

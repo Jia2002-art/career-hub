@@ -1546,6 +1546,23 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         experience = [dict(e) for e in (prof.get("experience") or [])]
         projects = [dict(p) for p in (prof.get("projects") or [])]
         awards = [dict(a) for a in (prof.get("awards") or [])]
+        custom_sections = [
+            {
+                "id": str(s.get("id") or f"sec-{idx + 1}"),
+                "title": str(s.get("title") or "").strip(),
+                "items": [
+                    {
+                        "id": str(it.get("id") or f"item-{idx + 1}-{j + 1}"),
+                        "title": str(it.get("title") or "").strip(),
+                        "fields": dict(it.get("fields") or {}),
+                    }
+                    for j, it in enumerate(s.get("items") or [])
+                    if isinstance(it, dict)
+                ],
+            }
+            for idx, s in enumerate(prof.get("custom_sections") or [])
+            if isinstance(s, dict) and str(s.get("title") or "").strip()
+        ]
         standard_keys = {f["key"] for f in PROFILE_FIELDS}
         added_standard: list[str] = []
         added_custom: list[str] = []
@@ -1635,7 +1652,40 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                         added_custom.append(custom_key)
                 continue
 
-            # 2) 基本信息等非重复大项
+            # 2) 非内置大项（如「语言能力」「论文发表」「校园经历」等）：没有父项时自动新建父级大项与小项
+            if not spec and section and section not in ("基本信息", "其它表单"):
+                target_sec = next((s for s in custom_sections if s["title"] == section), None)
+                if not target_sec:
+                    if len(custom_sections) >= 20:
+                        raise HTTPException(422, "自定义大项数量已达上限（最多 20 个）")
+                    target_sec = {"id": f"sec-{len(custom_sections) + 1}", "title": section, "items": []}
+                    custom_sections.append(target_sec)
+                item_title = group or "第1项"
+                occurrence = item.get("occurrence", 1)
+                if type(occurrence) is not int or not 1 <= occurrence <= 20:
+                    occurrence = 1
+                matches = [it for it in target_sec["items"] if it.get("title", "").strip() == item_title]
+                if occurrence <= len(matches):
+                    target_item = matches[occurrence - 1]
+                elif matches and occurrence > len(matches) + 1:
+                    target_item = matches[-1]
+                else:
+                    if len(target_sec["items"]) >= 20:
+                        raise HTTPException(422, f"「{section}」条目数已达上限（最多 20 条）")
+                    target_item = {
+                        "id": f"item-{len(custom_sections)}-{len(target_sec['items']) + 1}",
+                        "title": item_title,
+                        "fields": {},
+                    }
+                    target_sec["items"].append(target_item)
+                if req.overwrite or not str(target_item["fields"].get(label) or "").strip():
+                    target_item["fields"][label] = value
+                    tag = f"{section}·{item_title}·{label}"
+                    if tag not in added_standard:
+                        added_standard.append(tag)
+                continue
+
+            # 3) 基本信息等非重复大项
             key = guess_field(label)
             if not spec and key and key in standard_keys and not group:
                 if req.overwrite or not str(prof.get(key) or "").strip():
@@ -1653,6 +1703,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         prof["experience"] = experience
         prof["projects"] = projects
         prof["awards"] = awards
+        prof["custom_sections"] = custom_sections
         prof["custom_fields"] = custom
         saved = save_autofill_profile(prof, app.state.autofill_profile_path)
         return {

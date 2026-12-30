@@ -339,7 +339,7 @@ def normalize_profile(data: dict[str, Any] | None) -> dict[str, Any]:
     custom: dict[str, str] = {}
     if isinstance(custom_raw, dict):
         for k, v in custom_raw.items():
-            k, v = _s(k)[:40], _s(v)[:500]
+            k, v = _s(k)[:300], _s(v)[:500]
             if k and v:
                 custom[k] = v
     out["custom_fields"] = custom
@@ -380,6 +380,71 @@ def normalize_profile(data: dict[str, Any] | None) -> dict[str, Any]:
             if t and t not in skills:
                 skills.append(t)
     out["skills"] = skills
+
+    # 动态大项（如「语言能力」「论文发表」「校园经历」等不存在于内置 Tab 的父级大项）
+    builtin_sections = {"基本信息", "其它表单", "教育经历", "实习经历", "项目经历", "奖项 / 荣誉"}
+    sec_raw = data.get("custom_sections")
+    custom_sections: list[dict[str, Any]] = []
+    if isinstance(sec_raw, list):
+        for s_idx, sec in enumerate(sec_raw[:20]):
+            if not isinstance(sec, dict):
+                continue
+            title = _s(sec.get("title"))[:60]
+            if not title:
+                continue
+            items_out: list[dict[str, Any]] = []
+            for i_idx, it in enumerate((sec.get("items") or [])[:20]):
+                if not isinstance(it, dict):
+                    continue
+                it_title = _s(it.get("title"))[:120]
+                fields_out: dict[str, str] = {}
+                raw_fields = it.get("fields")
+                if isinstance(raw_fields, dict):
+                    for fk, fv in raw_fields.items():
+                        fk_s, fv_s = _s(fk)[:80], _s(fv)[:500]
+                        if fk_s and fv_s:
+                            fields_out[fk_s] = fv_s
+                if it_title or fields_out:
+                    items_out.append({
+                        "id": _s(it.get("id")) or f"item-{s_idx + 1}-{i_idx + 1}",
+                        "title": it_title or f"第{i_idx + 1}项",
+                        "fields": fields_out,
+                    })
+            custom_sections.append({
+                "id": _s(sec.get("id")) or f"sec-{s_idx + 1}",
+                "title": title,
+                "items": items_out,
+            })
+
+    # 自动迁移历史保存在 custom_fields 中的「新大项·小项·字段」扁平键到 custom_sections
+    migrated_keys: list[str] = []
+    for ck, cv in list(custom.items()):
+        parts = ck.split("·")
+        if len(parts) == 3:
+            sec_title, grp_title, field_lbl = (p.strip() for p in parts)
+            if sec_title and field_lbl and sec_title not in builtin_sections:
+                target_sec = next((s for s in custom_sections if s["title"] == sec_title), None)
+                if not target_sec and len(custom_sections) < 20:
+                    target_sec = {"id": f"sec-{len(custom_sections) + 1}", "title": sec_title, "items": []}
+                    custom_sections.append(target_sec)
+                if target_sec is not None:
+                    grp_clean = re.sub(r"#\d+$", "", grp_title).strip() or "第1项"
+                    target_item = next((it for it in target_sec["items"] if it["title"] == grp_clean), None)
+                    if not target_item and len(target_sec["items"]) < 20:
+                        target_item = {
+                            "id": f"item-{len(custom_sections)}-{len(target_sec['items']) + 1}",
+                            "title": grp_clean,
+                            "fields": {},
+                        }
+                        target_sec["items"].append(target_item)
+                    if target_item is not None:
+                        target_item["fields"].setdefault(field_lbl, cv)
+                        migrated_keys.append(ck)
+    for mk in migrated_keys:
+        custom.pop(mk, None)
+
+    out["custom_fields"] = custom
+    out["custom_sections"] = custom_sections
     return out
 
 
