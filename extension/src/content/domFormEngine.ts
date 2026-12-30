@@ -81,9 +81,9 @@ function wait(ms: number): Promise<void> {
 }
 
 function isPlaceholderLike(raw: string): boolean {
-  return /^(请选择|请输入|未填写|年\/月(\/日)?|日期|select|please\s|无准确|可填写|请填写|例如|提示|说明|注[：:]|最多|不超过|必填项未填写|不能为空)/i.test(
-    raw.trim()
-  );
+  const s = raw.trim();
+  return /^(请选择|请输入|未填写|年\/月(\/日)?|日期|select|please\s|无准确|可填写|请填写|例如|提示|说明|注[：:]|最多|不超过|必填项未填写|不能为空)/i.test(s) ||
+    /^y{2,4}\s*[-/.]\s*m{1,2}(\s*[-/.]\s*d{1,2})?$/i.test(s);
 }
 
 /** 从控件或所属自定义下拉/日期包装内读取当前已填值 */
@@ -151,7 +151,7 @@ export function resolveSection(element: Element): FormSectionKind {
   }
 
   let cur: HTMLElement | null = element.parentElement;
-  for (let d = 0; cur && d < 10; d += 1) {
+  for (let d = 0; cur && cur !== document.body && d < 10; d += 1) {
     const h = cur.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [class*="title"], :scope > [class*="header"], :scope > [class*="Title"]');
     if (h?.textContent && h.textContent.trim().length <= 24) {
       const m = matchHeading(h.textContent);
@@ -194,13 +194,13 @@ function classifyFieldType(
   kind: ControlKind,
   dateRole?: 'start' | 'end'
 ): { fieldType: FieldType; confidence: number } {
+  if (section === 'education' && dateRole === 'start') return { fieldType: FieldType.EDUCATION_START_DATE, confidence: 0.95 };
+  if (section === 'education' && dateRole === 'end') return { fieldType: FieldType.GRADUATION_DATE, confidence: 0.95 };
+  if (section === 'experience' && dateRole === 'start') return { fieldType: FieldType.START_DATE, confidence: 0.95 };
+  if (section === 'experience' && dateRole === 'end') return { fieldType: FieldType.END_DATE, confidence: 0.95 };
+  if (section === 'projects' && dateRole === 'start') return { fieldType: FieldType.PROJECT_START_DATE, confidence: 0.95 };
+  if (section === 'projects' && dateRole === 'end') return { fieldType: FieldType.PROJECT_END_DATE, confidence: 0.95 };
   let enrichedLabel = label;
-  if (section === 'education' && dateRole === 'start') enrichedLabel = `${label} 入学时间 educationstart`;
-  if (section === 'education' && dateRole === 'end') enrichedLabel = `${label} 毕业时间 graduation`;
-  if (section === 'experience' && dateRole === 'start') enrichedLabel = `${label} 开始时间 startdate`;
-  if (section === 'experience' && dateRole === 'end') enrichedLabel = `${label} 结束时间 enddate`;
-  if (section === 'projects' && dateRole === 'start') enrichedLabel = `${label} 项目开始时间 project start`;
-  if (section === 'projects' && dateRole === 'end') enrichedLabel = `${label} 项目结束时间 project end`;
   if (section === 'projects' && /^(职务|角色|职责|职位|描述|详情|项目描述|项目名称)$/.test(label)) {
     enrichedLabel = `${label} project-context 项目`;
   }
@@ -441,7 +441,7 @@ export function scanFormCards(): FormCard[] {
     const formItem = picker.closest<HTMLElement>('[data-form-field-id], [data-form-field-name], .ud-formily-item, [class*="form-item"], [class*="formItem"]');
     const label = cleanLabel(
       formItem?.getAttribute('data-form-field-i18n-name') ||
-      formItem?.querySelector('.ud-formily-item-label, label, [class*="label"]')?.textContent ||
+      formItem?.querySelector('.ud-formily-item-label, .atsx-form-item-label, .ant-form-item-label, .el-form-item__label, label')?.textContent ||
       '起止时间'
     );
     const section = resolveSection(picker);
@@ -816,10 +816,55 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   await wait(60);
   obs.disconnect();
 
+  const invokeReactClear = (node: HTMLElement): boolean => {
+    const reactKey = Object.keys(node).find(k => k.startsWith('__reactProps$') || k.startsWith('__reactEventHandlers$'));
+    const handlers = reactKey ? (node as unknown as Record<string, { onMouseDown?: (e: unknown) => void; onClick?: (e: unknown) => void }>)[reactKey] : null;
+    if (!handlers) return false;
+    const makeEvt = (type: string) => ({
+      target: node,
+      currentTarget: node,
+      type,
+      nativeEvent: new MouseEvent(type),
+      bubbles: true,
+      cancelable: true,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      isDefaultPrevented: () => false,
+      isPropagationStopped: () => true,
+      persist: () => {},
+    });
+    let called = false;
+    if (typeof handlers.onMouseDown === 'function') {
+      handlers.onMouseDown(makeEvt('mousedown'));
+      called = true;
+    }
+    if (typeof handlers.onClick === 'function') {
+      handlers.onClick(makeEvt('click'));
+      called = true;
+    }
+    return called;
+  };
+
   const clickClearQuietly = async (el: HTMLElement): Promise<boolean> => {
-    // 只派发单次 click，不派发冒泡的 mousedown/mouseup，避免冒泡到外层 select 触发器把下拉框点开
-    el.click();
+    // 兼容同时监听 onMouseDown（如 rc-select v10+ / 飞书地区树选择器）与 onClick（如 AntD v3）的清除按钮：
+    // 先派发 mousedown；若 onMouseDown 已清掉值或移除了清除图标，则不再补 click，避免把下拉框重新点开。
+    const innerTarget = el.querySelector<HTMLElement>('i, button') || el;
+    innerTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+    await wait(30);
+    if (!el.isConnected || !readControlValue(control)) {
+      await wait(20);
+      return true;
+    }
+    innerTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+    innerTarget.click();
     await wait(40);
+    if (el.isConnected && readControlValue(control)) {
+      // 兜底：若 DOM 事件未触发 React 合成事件（如 CSS pointer-events/事件代理差异），直接调用清除节点上的 React handler
+      if (!invokeReactClear(el)) {
+        invokeReactClear(innerTarget);
+      }
+      await wait(40);
+    }
     return true;
   };
 

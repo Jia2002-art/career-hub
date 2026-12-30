@@ -381,8 +381,9 @@ class ExtensionE2ETests(unittest.TestCase):
             page.close()
 
     def test_real_feishu_atsx_allow_clear_clicks_clear_button_not_wrapper(self) -> None:
-        """使用飞书真实 outerHTML 验证清空不会误点 .atsx-select-allow-clear 外层容器把下拉框点开。"""
+        """使用飞书真实 outerHTML 验证 onClick / onMouseDown 两种清除按钮均可清空且不点开下拉框，且 YYYY-MM 识别为空。"""
         html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <h2>基础信息</h2>
         <div class="atsx-col atsx-form-item-control-wrapper"><div class="atsx-form-item-control has-success"><span class="atsx-form-item-children">
           <div id="current_city_code" class="atsx-select-lg atsx-select-theme-default atsx-select atsx-select-enabled atsx-select-allow-clear" style="width:280px;height:40px;border:1px solid #ccc;" onclick="window.__openedDropdown = true">
             <div class="atsx-select-selection atsx-select-selection--single" role="combobox" aria-expanded="false" tabindex="0">
@@ -395,15 +396,50 @@ class ExtensionE2ETests(unittest.TestCase):
             </div>
           </div>
         </span></div></div>
+        <div class="atsx-col atsx-form-item-control-wrapper" style="margin-top:12px;"><div class="atsx-form-item-control has-success"><span class="atsx-form-item-children">
+          <div id="hometown_city_code" class="atsx-select-lg atsx-select-theme-default atsx-select atsx-select-enabled atsx-select-allow-clear" style="width:280px;height:40px;border:1px solid #ccc;" onclick="window.__openedHometown = true">
+            <div class="atsx-select-selection atsx-select-selection--single" role="combobox" aria-expanded="false" tabindex="0">
+              <div class="atsx-select-selection__rendered" data-cy="contentRender">
+                <div data-cy="selectedValue" class="atsx-select-selection-selected-value"><span id="home-val" data-cy-value="中国大陆">中国大陆</span></div>
+              </div>
+              <span class="atsx-select-selection__clear" unselectable="on" data-cy="clear" onmousedown="event.stopPropagation(); event.preventDefault(); document.getElementById('home-val').textContent=''; this.remove(); window.__clearedHometown = true;"><i class="anticon atsx-select-clear-icon"><svg width="1em" height="1em"></svg></i></span>
+              <span class="atsx-select-arrow"><i data-cy="arrow" class="anticon atsx-select-arrow-icon"><svg width="1em" height="1em"></svg></i></span>
+            </div>
+          </div>
+        </span></div></div>
+        <h2>实习经历</h2>
+        <div class="atsx-form-item">
+          <div class="atsx-form-item-label"><label>起止时间</label></div>
+          <div class="atsx-date-picker atsx-date-picker-period-month" style="display:flex;width:280px;height:36px;">
+            <div class="atsx-date-picker-period-month-label"><span>YYYY</span><span>-</span><span>MM</span></div>
+            <div class="atsx-date-picker-period-month-label"><span>YYYY</span><span>-</span><span>MM</span></div>
+          </div>
+        </div>
         </body></html>"""
         page = self._load_page(html)
         try:
             clr = page.evaluate("() => window.__dispatchExtMsg({ type: 'CLEAR_FORM' })")
             self.assertTrue(clr["success"], clr)
-            state = page.evaluate("() => ({ val: document.getElementById('city-val').textContent, cleared: !!window.__clearedCity, opened: !!window.__openedDropdown })")
-            self.assertEqual(state["val"], "")
-            self.assertTrue(state["cleared"])
-            self.assertFalse(state["opened"])
+            state = page.evaluate("""() => ({
+                cityVal: document.getElementById('city-val').textContent,
+                clearedCity: !!window.__clearedCity,
+                openedCity: !!window.__openedDropdown,
+                homeVal: document.getElementById('home-val').textContent,
+                clearedHome: !!window.__clearedHometown,
+                openedHome: !!window.__openedHometown,
+            })""")
+            self.assertEqual(state["cityVal"], "")
+            self.assertTrue(state["clearedCity"])
+            self.assertFalse(state["openedCity"])
+            self.assertEqual(state["homeVal"], "")
+            self.assertTrue(state["clearedHome"])
+            self.assertFalse(state["openedHome"])
+
+            diag = page.evaluate("() => window.__dispatchExtMsg({ type: 'EXPORT_DOM_DIAGNOSTICS' })")
+            exp_card = next(c for c in diag["data"]["cards"] if c["section"] == "实习经历")
+            self.assertEqual([f["fieldType"] for f in exp_card["fields"]], ["startDate", "endDate"])
+            self.assertEqual([f["hasValue"] for f in exp_card["fields"]], [False, False])
+            self.assertEqual(exp_card["fields"][0]["label"], "起止时间")
         finally:
             page.close()
 

@@ -231,6 +231,7 @@ export class FormFiller {
     let cleared = 0;
     const cards = scanFormCards();
 
+    const attemptedBoxes = new Set<HTMLElement>();
     for (const card of cards) {
       for (const field of card.fields) {
         if (field.kind === 'radio') continue;
@@ -243,6 +244,8 @@ export class FormFiller {
           continue;
         }
         if (field.readOnly || field.kind === 'combobox' || field.kind === 'date') {
+          const box = field.element.closest<HTMLElement>('.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker');
+          if (box) attemptedBoxes.add(box);
           if (await tryClickRightEdgeClearIcon(field.element)) {
             cleared += 1;
             continue;
@@ -267,6 +270,7 @@ export class FormFiller {
       document.querySelectorAll<HTMLElement>('.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker')
     );
     for (const box of extraBoxes) {
+      if (attemptedBoxes.has(box)) continue;
       if (await tryClickRightEdgeClearIcon(box)) cleared += 1;
     }
 
