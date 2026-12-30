@@ -232,53 +232,58 @@ async function fillSection(
 
     const matchedFields = filterFieldsBySection(detectedFields, section);
 
-    const fileInputs = formDetector.findFileInputs();
-    const targetFileInputs = onlyEmpty
-      ? fileInputs.filter(input => !isFileInputAlreadyUploaded(input))
-      : fileInputs;
-
-    if (matchedFields.length === 0 && targetFileInputs.length === 0) {
+    if (matchedFields.length === 0) {
       throw new Error('未检测到可填充的表单字段');
     }
 
-    // 填充表单（onlyEmpty 时保留完整列表以保持多段教育/实习/项目下标对齐，仅跳过已有值的字段）
+    // 填充表单（仅填字段，不自动上传简历附件，避免触发站点解析覆盖刚填好的表单）
     let filledCount = 0;
     let skippedCount = 0;
-    if (matchedFields.length > 0) {
-      const res = await formFiller.fillForm(matchedFields, response.data, {
-        onlyEmpty,
-        isFieldFilled: (el) => Boolean(getControlValue(el)),
-      });
-      filledCount = res.filledCount;
-      skippedCount = res.skippedCount;
-    }
-
-    // 处理简历文件上传
-    let uploadedCount = 0;
-    if (targetFileInputs.length > 0 && response.data.resume) {
-      for (const fileInput of targetFileInputs) {
-        try {
-          await formFiller.uploadResume(
-            fileInput,
-            response.data.resume.fileData,
-            response.data.resume.fileName
-          );
-          uploadedCount += 1;
-        } catch (error) {
-          console.error('Failed to upload resume to input:', error);
-        }
-      }
-    }
+    const res = await formFiller.fillForm(matchedFields, response.data, {
+      onlyEmpty,
+      isFieldFilled: (el) => Boolean(getControlValue(el)),
+    });
+    filledCount = res.filledCount;
+    skippedCount = res.skippedCount;
 
     // 显示成功消息
-    if (filledCount > 0 || uploadedCount > 0) {
+    if (filledCount > 0) {
       showSuccessMessage();
     }
-    return { filledCount, skippedCount, uploadedCount };
+    return { filledCount, skippedCount, uploadedCount: 0 };
   } catch (error) {
     console.error('Fill form error:', error);
     throw error;
   }
+}
+
+async function handleUploadResumeOnly(): Promise<{ uploadedCount: number; fileName: string }> {
+  const response = await sendRuntimeMessage<UserProfile>({ type: 'GET_USER_PROFILE' });
+  if (!response.success || !response.data?.resume?.fileData) {
+    throw new Error('Career Hub 尚未同步简历 PDF，请先点「同步资料」');
+  }
+  const fileInputs = formDetector.findFileInputs();
+  if (fileInputs.length === 0) {
+    throw new Error('当前页面未检测到简历上传框（<input type="file">）');
+  }
+  let uploadedCount = 0;
+  for (const fileInput of fileInputs) {
+    try {
+      await formFiller.uploadResume(
+        fileInput,
+        response.data.resume.fileData,
+        response.data.resume.fileName,
+      );
+      uploadedCount += 1;
+    } catch (error) {
+      console.error('Failed to upload resume to input:', error);
+    }
+  }
+  if (uploadedCount === 0) {
+    throw new Error('简历上传未生效，请手动点击页面上传按钮');
+  }
+  showSuccessMessage();
+  return { uploadedCount, fileName: response.data.resume.fileName };
 }
 
 function filterFieldsBySection(fields: DetectedField[], section: FillSection): DetectedField[] {
@@ -920,6 +925,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ success: true, data: result });
     }).catch((error) => {
       sendResponse({ success: false, error: error instanceof Error ? error.message : '填充表单失败' });
+    });
+    return true;
+  }
+
+  if (message.type === 'UPLOAD_RESUME_ONLY') {
+    handleUploadResumeOnly().then((result) => {
+      sendResponse({ success: true, data: result });
+    }).catch((error) => {
+      sendResponse({ success: false, error: error instanceof Error ? error.message : '上传简历失败' });
     });
     return true;
   }

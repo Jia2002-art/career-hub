@@ -253,7 +253,13 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertEqual(vals["tas"][4], "软件工程")
             self.assertEqual(vals["degree"], "硕士")
             self.assertEqual(vals["gradDate"], "2027-06")
-            self.assertEqual(vals["fileCount"], 1)
+            # 快速填充不自动上传简历，避免触发站点解析覆盖刚填好的字段
+            self.assertEqual(vals["fileCount"], 0)
+            # 单独触发「上传简历」按钮才会上传 PDF
+            up = page.evaluate("() => window.__dispatchExtMsg({ type: 'UPLOAD_RESUME_ONLY' })")
+            self.assertTrue(up["success"], up)
+            self.assertEqual(up["data"]["uploadedCount"], 1)
+            self.assertEqual(page.evaluate("() => document.getElementById('q9-file').files.length"), 1)
         finally:
             page.close()
 

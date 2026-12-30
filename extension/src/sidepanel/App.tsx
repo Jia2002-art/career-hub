@@ -225,6 +225,26 @@ export default function App() {
     }
   };
 
+  const handleUploadResume = async () => {
+    if (actionBusy) return;
+    setActionBusy('upload-resume');
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab<{ uploadedCount?: number; fileName?: string }>(tab.id!, {
+        type: 'UPLOAD_RESUME_ONLY',
+      });
+      if (!res.success) {
+        showToast(`上传简历失败：${res.error || '未知错误'}`);
+        return;
+      }
+      showToast(`✓ 已上传简历：${res.data?.fileName || '最新 PDF'}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '上传简历失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
   const handleAIScanFill = async () => {
     if (actionBusy) return;
     setActionBusy('ai-scan');
@@ -313,7 +333,7 @@ export default function App() {
     setActionBusy('save-harvest');
     try {
       const res = await learnFieldsToCareerHub(
-        selected.map(({ label, value, section, group }) => ({ label, value, section, group })),
+        selected.map(({ label, value, section, group, occurrence }) => ({ label, value, section, group, occurrence })),
         harvestOverwrite
       );
       await loadInitialData();
@@ -507,7 +527,16 @@ export default function App() {
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
+          <button
+            className="settings-button"
+            style={{ padding: '6px 4px', fontSize: 11.5 }}
+            disabled={!profile || !!actionBusy}
+            onClick={() => void handleUploadResume()}
+            title="单独上传 Career Hub 同步的最新简历 PDF，避免与填表冲突"
+          >
+            {actionBusy === 'upload-resume' ? '上传中...' : '📄 上传简历'}
+          </button>
           <button
             className="settings-button"
             style={{ padding: '6px 4px', fontSize: 11.5 }}
@@ -572,7 +601,7 @@ export default function App() {
               {Array.from(new Set(harvested.map(i => i.section))).map(secName => {
                 const secItems = harvested.filter(i => i.section === secName);
                 const secAllChecked = secItems.every(i => i.checked);
-                const subGroups = Array.from(new Set(secItems.map(i => i.group || '')));
+                const subGroups = Array.from(new Set(secItems.map(i => i.group ? i.group + ' #' + (i.occurrence || 1) : '')));
                 return (
                   <div key={secName} style={{ border: '1px solid #d0d7de', borderRadius: 7, background: '#fff', padding: 6 }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#111827', marginBottom: 5, cursor: 'pointer' }}>
@@ -590,7 +619,7 @@ export default function App() {
                     </label>
                     <div style={{ paddingLeft: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {subGroups.map(grp => {
-                        const grpItems = secItems.filter(i => (i.group || '') === grp);
+                        const grpItems = secItems.filter(i => (i.group ? i.group + ' #' + (i.occurrence || 1) : '') === grp);
                         const grpAllChecked = grpItems.every(i => i.checked);
                         const renderChildren = (list: typeof grpItems) => list.map(item => (
                           <label

@@ -341,6 +341,7 @@ export type Message =
   | { type: 'DELETE_RESUME_PROFILE'; payload: { id: string } }
   | { type: 'PARSE_RESUME'; payload: { file: string; fileType: string; fileName: string; rawText?: string } }
   | { type: 'FILL_FORM'; payload?: { onlyEmpty?: boolean } | null }
+  | { type: 'UPLOAD_RESUME_ONLY'; payload?: null }
   | { type: 'HARVEST_FILLED_FIELDS'; payload?: null }
   | { type: 'GET_APPLICATION_PAGE_METADATA'; payload?: null }
   | { type: 'CREATE_APPLICATION_RECORD_DRAFT'; payload: { tabId: number } }
