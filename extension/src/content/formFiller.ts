@@ -202,8 +202,8 @@ export class FormFiller {
       return true;
     }
 
-    if (field.kind === 'combobox' && field.readOnly) {
-      // 优先走 DOM 变化差分（Mutation Diff），完全脱离特定 UI 库类名
+    if (field.kind === 'combobox') {
+      // 优先走 DOM 变化差分（Mutation Diff），兼容 readOnly 与飞书 .atsx-select-search__field（非 readOnly）下拉框
       const trigger = field.element.closest<HTMLElement>(
         '.ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
         '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
@@ -214,10 +214,9 @@ export class FormFiller {
         this.dismissOpenPopups(field.element);
         if (picked) return true;
       }
-      if (field.element instanceof HTMLInputElement) {
+      if (field.readOnly && field.element instanceof HTMLInputElement) {
         return await this.fillGenericDropdownField(field.element, value);
       }
-      return false;
     }
 
     if (field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement || field.element instanceof HTMLSelectElement) {

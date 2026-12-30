@@ -244,6 +244,16 @@ export function scanFormCards(): FormCard[] {
 
   for (const el of controls) {
     if (!isElementVisible(el) || ('disabled' in el && el.disabled)) continue;
+    // 若 [role="combobox"] 外层 DIV 内部已有可见 <input>/<textarea>/<select>（如飞书 .atsx-select-selection > .atsx-select-search__field），
+    // 只保留内层控件，避免同一字段被扫描两次导致卡片被错误切碎！
+    if (
+      el.tagName !== 'INPUT' &&
+      el.tagName !== 'TEXTAREA' &&
+      el.tagName !== 'SELECT' &&
+      Array.from(el.querySelectorAll<HTMLElement>('input:not([type="hidden"]), textarea, select')).some(isElementVisible)
+    ) {
+      continue;
+    }
     const ro = 'readOnly' in el && Boolean(el.readOnly);
     if (ro && !isSelectableReadOnly(el)) continue;
 
@@ -421,7 +431,10 @@ export function scanFormCards(): FormCard[] {
   const seenPeriodPickers = new Set<Element>();
   for (const picker of feishuPeriodPickers) {
     if (seenPeriodPickers.has(picker) || !isElementVisible(picker)) continue;
-    if (picker.querySelector('input:not([type="hidden"])')) continue;
+    // 仅当 Pass 1 已经成功采集了内部的可见 <input> 时才跳过，避免隐藏 0x0 input 导致漏扫
+    if (Array.from(picker.querySelectorAll<HTMLElement>('input:not([type="hidden"])')).some(el => coveredElements.has(el))) {
+      continue;
+    }
     seenPeriodPickers.add(picker);
     const halves = Array.from(picker.querySelectorAll<HTMLElement>('.atsx-date-picker-period-month-label')).filter(isElementVisible);
     const targets = halves.length > 0 ? halves : [picker];
