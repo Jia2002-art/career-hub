@@ -715,12 +715,18 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   ) || control.parentElement;
   if (!innerBox) return false;
 
-  // 若处于水平成对的「起止时间」范围框内，悬停事件与清除图标通常挂在更外层的范围容器上（高度 <= 64px）
+  // 若处于水平成对的「起止时间」范围框内，悬停事件与清除图标通常挂在更外层的紧凑范围容器上（高度 <= 64px 且宽度不超过 2.5 倍）
+  const innerRect = innerBox.getBoundingClientRect();
   let box: HTMLElement = innerBox;
   let up: HTMLElement | null = innerBox.parentElement;
   for (let d = 0; up && d < 3 && up !== document.body; d += 1) {
     const ur = up.getBoundingClientRect();
-    if (ur.height > 0 && ur.height <= 64 && ur.width >= innerBox.getBoundingClientRect().width) {
+    if (
+      ur.height > 0 &&
+      ur.height <= 64 &&
+      ur.width >= innerRect.width &&
+      ur.width <= Math.max(innerRect.width * 2.5, 420)
+    ) {
       box = up;
     } else {
       break;
