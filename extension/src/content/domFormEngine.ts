@@ -270,7 +270,7 @@ export function scanFormCards(): FormCard[] {
     else if (
       el.type === 'date' ||
       el.type === 'month' ||
-      /起止时间|开始时间|结束时间|入学时间|毕业时间|出生|日期/.test(label) ||
+      /起止时间|开始时间|结束时间|入学时间|毕业时间|获奖时间|出生|日期/.test(label) ||
       el.closest('.el-date-editor, .ant-picker, .ud__picker, .atsx-picker, [class*="date-picker"], [class*="datePicker"]')
     ) {
       kind = 'date';

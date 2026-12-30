@@ -198,14 +198,44 @@ export class FormFiller {
       if (field.readOnly || !(field.element instanceof HTMLInputElement)) {
         return await this.fillDatePickerField(field.element, value);
       }
-      // 部分日期框（如飞书获奖时间）虽非 readOnly，但需要先点开选年/月或输入后回车确认
+      // 1) 若控件本身是带弹窗的日期选择器，先尝试弹窗点选
       const pickedViaPopup = await this.fillDatePickerField(field.element, value);
       if (pickedViaPopup) return true;
-      this.fillInputField(field.element, value);
-      field.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-      await this.wait(80);
-      this.dismissOpenPopups(field.element);
-      return true;
+
+      // 2) 纯文本日期输入框（如飞书「获奖时间」仅接受 4 位年份）：按控件约束与回读校验自动降级格式
+      const inputEl = field.element;
+      const parsed = this.parseYearMonth(value);
+      const candidates: string[] = [];
+      const placeholder = inputEl.placeholder || '';
+      const prefersYearOnly =
+        inputEl.maxLength === 4 ||
+        (/(^|\D)(YYYY|年份|20\d{2})(\D|$)/i.test(placeholder) && !/MM|月/i.test(placeholder));
+      if (prefersYearOnly && parsed) {
+        candidates.push(String(parsed.year));
+      }
+      candidates.push(value);
+      if (parsed) {
+        const ym = `${parsed.year}-${String(parsed.month).padStart(2, '0')}`;
+        const ymSlash = `${parsed.year}/${String(parsed.month).padStart(2, '0')}`;
+        if (!candidates.includes(ym)) candidates.push(ym);
+        if (!candidates.includes(ymSlash)) candidates.push(ymSlash);
+        const yOnly = String(parsed.year);
+        if (!candidates.includes(yOnly)) candidates.push(yOnly);
+      }
+
+      for (const fmt of candidates) {
+        inputEl.focus();
+        this.fillInputField(inputEl, fmt);
+        await this.wait(60);
+        if ((inputEl.value || '').trim()) {
+          inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+          await this.wait(50);
+          this.dismissOpenPopups(inputEl);
+          return true;
+        }
+      }
+      this.dismissOpenPopups(inputEl);
+      return false;
     }
 
     if (field.kind === 'combobox') {

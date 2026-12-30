@@ -88,7 +88,15 @@ MOCK_PROFILE = {
             "description": "本地求职工作台",
         },
     ],
-    "awards": [],
+    "awards": [
+        {
+            "id": "award-1",
+            "name": "苏州大学研究生学业奖学金一等奖",
+            "role": "院校级",
+            "date": "2025-10",
+            "description": "",
+        }
+    ],
     "skills": ["Java", "Python"],
     "customInformation": [],
     "certifications": [],
@@ -486,6 +494,17 @@ class ExtensionE2ETests(unittest.TestCase):
             </div>
           </div>
         </section>
+        <section>
+          <h2>奖项 / 荣誉</h2>
+          <div class="atsx-form-item">
+            <label>奖项名称</label>
+            <input id="award-name" class="atsx-input" value="" />
+          </div>
+          <div class="atsx-form-item">
+            <label>获奖时间</label>
+            <input id="award-year-only" class="atsx-input" value="" oninput="if (!/^\\d{0,4}$/.test(this.value)) this.value = '';" />
+          </div>
+        </section>
         <script>
           function clearPopups() { document.querySelectorAll('.test-portal').forEach(n => n.remove()); }
           function openLocPopup() {
@@ -585,12 +604,14 @@ class ExtensionE2ETests(unittest.TestCase):
                 deg: document.getElementById('deg-val').textContent,
                 start: document.getElementById('start-half').textContent,
                 end: document.getElementById('end-half').textContent,
+                awardYear: document.getElementById('award-year-only').value,
             })""")
             self.assertEqual(vals["loc"], "中国大陆/苏州")
             self.assertEqual(vals["schoolCommitted"], "苏州大学")
             self.assertEqual(vals["deg"], "硕士")
             self.assertEqual(vals["start"], "2024-09")
             self.assertEqual(vals["end"], "2027-06")
+            self.assertEqual(vals["awardYear"], "2025")
         finally:
             page.close()
 
