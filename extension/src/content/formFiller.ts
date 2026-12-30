@@ -263,9 +263,9 @@ export class FormFiller {
       });
       if (options.length < 2 || options.length > 12) continue;
 
-      // 找题目标签（容器所属题目卡片内的 .question-title / label / 标题）
+      // 找题目标签（注意不要用宽泛的 [class*="question"] 误匹配到 .question-content）
       const questionBox =
-        container.closest<HTMLElement>('.question-main-content, .question, [class*="question"], [class*="form-item"], [class*="formItem"], section') ||
+        container.closest<HTMLElement>('.question-main-content, .question, [class*="form-item"], [class*="formItem"], section') ||
         container.parentElement;
       if (questionBox && processedContainers.has(questionBox)) continue;
 
@@ -277,6 +277,9 @@ export class FormFiller {
         if (heading && !options.some(opt => opt.contains(heading))) {
           questionLabel = (heading.textContent || '').trim();
         }
+      }
+      if (!questionLabel && questionBox?.previousElementSibling) {
+        questionLabel = (questionBox.previousElementSibling.textContent || '').trim();
       }
       if (!questionLabel && container.previousElementSibling) {
         questionLabel = (container.previousElementSibling.textContent || '').trim();
