@@ -641,6 +641,70 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_beisen_phoenix_select_label_and_styled_components_sections(self) -> None:
+        """验证北森 phoenix-select 深层包装标签提取、styled-components 哈希类名大项识别与工作职责填充。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <div class="sc-a1">教育经历</div>
+        <div class="sc-row">
+          <div class="sc-lbl">学历</div>
+          <div class="phoenix-select" style="width:260px;height:36px;border:1px solid #ccc;" onclick="openPhxDeg()">
+            <div class="phoenix-select__selection"><div class="phoenix-select__rendered">
+              <span class="phoenix-select__value" id="phx-deg-val"></span>
+              <input class="phoenix-select__input phoenix-select__input--large" style="width:4px;height:20px;" value="" />
+            </div></div>
+          </div>
+        </div>
+        <div class="sc-a2" style="margin-top:20px;">工作经历</div>
+        <div class="sc-row">
+          <div class="sc-lbl">工作职责</div>
+          <textarea id="phx-duty" class="phoenix-textarea__realTextarea" style="width:300px;height:60px;"></textarea>
+        </div>
+        <div class="sc-a3" style="margin-top:20px;">项目经历</div>
+        <div class="sc-row">
+          <div class="sc-lbl">职务</div>
+          <input id="phx-proj-role" class="phoenix-input__input" value="" />
+        </div>
+        <script>
+          function openPhxDeg() {
+            document.querySelectorAll('.phoenix-select-dropdown').forEach(n => n.remove());
+            const pop = document.createElement('div');
+            pop.className = 'phoenix-select-dropdown';
+            pop.style.cssText = 'position:fixed;left:40px;top:80px;width:200px;height:120px;background:#fff;border:1px solid #ccc;';
+            for (const opt of ['本科', '硕士', '博士']) {
+              const li = document.createElement('li');
+              li.style.cssText = 'height:28px;cursor:pointer;';
+              li.textContent = opt;
+              li.onclick = () => { document.getElementById('phx-deg-val').textContent = opt; pop.remove(); };
+              pop.appendChild(li);
+            }
+            document.body.appendChild(pop);
+          }
+        </script>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            diag = page.evaluate("() => window.__dispatchExtMsg({ type: 'EXPORT_DOM_DIAGNOSTICS' })")
+            sections = [c["section"] for c in diag["data"]["cards"]]
+            self.assertIn("教育经历", sections)
+            self.assertIn("实习经历", sections)
+            self.assertIn("项目经历", sections)
+            edu_card = next(c for c in diag["data"]["cards"] if c["section"] == "教育经历")
+            self.assertEqual(edu_card["fields"][0]["label"], "学历")
+            self.assertEqual(edu_card["fields"][0]["fieldType"], "degree")
+
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            vals = page.evaluate("""() => ({
+                deg: document.getElementById('phx-deg-val').textContent,
+                duty: document.getElementById('phx-duty').value,
+                projRole: document.getElementById('phx-proj-role').value,
+            })""")
+            self.assertEqual(vals["deg"], "硕士")
+            self.assertIn("智能助手", vals["duty"])
+            self.assertEqual(vals["projRole"], "核心开发")
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

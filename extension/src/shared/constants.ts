@@ -92,7 +92,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
   ],
   [FieldType.DESCRIPTION]: [
     'description', 'desc', 'detail', 'content', 'experience',
-    '描述', '详情', '工作内容', '项目描述', '职责描述', 'responsibility'
+    '描述', '详情', '工作内容', '工作职责', '岗位职责', '实习职责', '项目描述', '职责描述', 'responsibility'
   ],
   [FieldType.AWARD_NAME]: [
     'awardname', 'award_name', '奖项名称', '荣誉名称', '获奖名称'

@@ -241,7 +241,7 @@ export class FormFiller {
 
     if (field.kind === 'combobox') {
       const trigger = field.element.closest<HTMLElement>(
-        '.ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
+        '.phoenix-select, .ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
         '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
       ) || field.element;
 
@@ -283,6 +283,7 @@ export class FormFiller {
               // 兜底查找页面当前可见的下拉浮层（应对浮层早在 focus 时就已存在的情况）
               const visiblePopups = Array.from(
                 document.querySelectorAll<HTMLElement>(
+                  '.phoenix-select-dropdown, .phoenix-dropdown, .phoenix-menu, ' +
                   '.atsx-select-dropdown:not(.atsx-select-dropdown-hidden), ' +
                   '.ant-select-dropdown:not(.ant-select-dropdown-hidden), ' +
                   '.el-select-dropdown, .arco-select-popup, [role="listbox"], [role="tree"]'

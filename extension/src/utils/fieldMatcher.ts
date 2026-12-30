@@ -240,6 +240,7 @@ export class FieldMatcher {
     if (!labelText) {
       const genericItem = element.closest<HTMLElement>(
         '.el-form-item, .ant-form-item, .arco-form-item, .t-form__item, .n-form-item, ' +
+        '.phoenix-form__item, .phoenix-form-item, .phoenix-field, ' +
         '.ivu-form-item, .form-item, [class*="form-item"], [class*="formItem"], ' +
         '[class*="field-item"], [class*="fieldItem"], .question-main-content, .question'
       );
@@ -272,25 +273,27 @@ export class FieldMatcher {
       if (/^(必填|选填|不能为空|请输入|请选择|删除|添加|中文|english|zh|en)$/i.test(raw)) return true;
       return false;
     };
+    const widgetRoot = element.closest<HTMLElement>(
+      '.phoenix-select, .phoenix-input, .phoenix-date-picker, .phoenix-cascader, ' +
+      '.ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
+      '.el-date-editor, .ant-picker, .el-input, .ant-input-affix-wrapper, ' +
+      '[class*="date-picker"], [class*="datePicker"], [class*="select-wrap"], [class*="input-wrap"]'
+    );
+    const controlRect = (widgetRoot || element).getBoundingClientRect?.() || elRect;
     // 真实字段标签必然在控件框的「左侧」或「正上方」，而不是重叠在输入框内部（如选中值/日期显示）
     const isOutsideControl = (node: HTMLElement): boolean => {
-      if (!elRect || elRect.width === 0 || elRect.height === 0) return true;
+      if (!controlRect || controlRect.width === 0 || controlRect.height === 0) return true;
       const r = node.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return false;
-      const isLeft = r.right <= elRect.left + 20 && r.bottom > elRect.top - 12 && r.top < elRect.bottom + 12;
-      const isAbove = r.bottom <= elRect.top + 10 && r.left < elRect.right && r.right > elRect.left - 80;
+      const isLeft = r.right <= controlRect.left + 20 && r.bottom > controlRect.top - 12 && r.top < controlRect.bottom + 12;
+      const isAbove = r.bottom <= controlRect.top + 12 && r.left < controlRect.right + 40 && r.right > controlRect.left - 120;
       return isLeft || isAbove;
     };
 
-    // 如果还是没有，先跳出输入框/下拉框/日期选择器内部包装，再向上最多 6 层查找位于控件左侧或上方的前驱兄弟节点
+    // 如果还是没有，先跳出输入框/下拉框/日期选择器内部包装，再向上最多 9 层查找位于控件左侧或上方的前驱兄弟节点
     if (!labelText) {
-      const widgetRoot = element.closest<HTMLElement>(
-        '.el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
-        '.el-date-editor, .ant-picker, .el-input, .ant-input-affix-wrapper, ' +
-        '[class*="date-picker"], [class*="datePicker"], [class*="select-wrap"], [class*="input-wrap"]'
-      );
       let cur: HTMLElement | null = widgetRoot || element;
-      for (let depth = 0; cur && depth < 7; depth += 1) {
+      for (let depth = 0; cur && depth < 9; depth += 1) {
         let sib = cur.previousElementSibling as HTMLElement | null;
         while (sib) {
           if (!sib.querySelector('input, textarea, select') && isOutsideControl(sib)) {

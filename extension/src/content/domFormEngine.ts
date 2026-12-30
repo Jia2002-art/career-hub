@@ -115,10 +115,11 @@ export function readControlValue(el: HTMLElement, kind?: ControlKind, radioOptio
   // 自定义下拉/日期控件：仅读取紧贴当前控件的选中值节点
   const box = el.closest<HTMLElement>(
     '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], ' +
-    '.ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, .form-date-main'
+    '.phoenix-select, .ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, .form-date-main'
   ) || el;
 
   const valNode = box.querySelector<HTMLElement>(
+    '.phoenix-select__selected, .phoenix-select__value, .phoenix-select__single, ' +
     '.ud__select__selector__selectItem, .atsx-select-selection-selected-value, ' +
     '.ant-select-selection-item, .arco-select-view-value, .t-select__single, ' +
     '.n-base-selection-input__content, .form-ui-component-basic-text'
@@ -168,25 +169,35 @@ export function resolveSection(element: Element): FormSectionKind {
   const elRect = element.getBoundingClientRect();
   let best: FormSectionKind | null = null;
   let bestDist = Infinity;
-  const headings = document.querySelectorAll<HTMLElement>('h1, h2, h3, h4, [class*="title"], [class*="Title"], [class*="header"], [class*="Header"]');
-  for (const node of Array.from(headings)) {
-    if (node.querySelector('input, textarea, select')) continue;
-    if (node.closest('nav, aside, [class*="step"], [class*="Step"], [class*="anchor"], [class*="menu"], [class*="sidebar"]')) {
-      continue;
-    }
-    const txt = cleanText(node.textContent || '');
-    if (!txt || txt.length > 20) continue;
-    const sec = matchHeading(txt);
-    if (!sec) continue;
-    const r = node.getBoundingClientRect();
-    if (r.width === 0 || r.height === 0) continue;
-    if (r.left <= elRect.left + 120 && r.top <= elRect.top + 8) {
-      const dist = elRect.top - r.top;
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = sec;
+  const scanHeadingCandidates = (nodes: Iterable<HTMLElement>, requireShortLeaf: boolean) => {
+    for (const node of nodes) {
+      if (node.querySelector('input, textarea, select')) continue;
+      if (requireShortLeaf && node.children.length > 2) continue;
+      if (node.closest('nav, aside, button, [class*="step"], [class*="Step"], [class*="anchor"], [class*="menu"], [class*="sidebar"]')) {
+        continue;
+      }
+      const txt = cleanText(node.textContent || '');
+      if (!txt || txt.length < 2 || txt.length > (requireShortLeaf ? 12 : 20)) continue;
+      const sec = matchHeading(txt);
+      if (!sec) continue;
+      const r = node.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.left <= elRect.left + 120 && r.top <= elRect.top + 8) {
+        const dist = elRect.top - r.top;
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = sec;
+        }
       }
     }
+  };
+
+  const headings = document.querySelectorAll<HTMLElement>('h1, h2, h3, h4, [class*="title"], [class*="Title"], [class*="header"], [class*="Header"]');
+  scanHeadingCandidates(Array.from(headings), false);
+  // 兜底：兼容 styled-components / CSS Modules 等哈希类名站点（如北森 cloud.italent.cn 的 sc-* 区块标题）
+  if (!best) {
+    const genericLeaves = document.querySelectorAll<HTMLElement>('div, span, p, strong, b, label');
+    scanHeadingCandidates(Array.from(genericLeaves), true);
   }
   return best || 'other';
 }
