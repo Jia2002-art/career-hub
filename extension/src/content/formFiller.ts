@@ -2,6 +2,7 @@ import type { DetectedField, UserProfile } from '../shared/types';
 import { FieldType } from '../shared/types';
 import { GENDER_OPTIONS, DEGREE_OPTIONS } from '../shared/constants';
 import { getExtendedProfileFieldValue } from './profileFieldValue';
+import { FieldMatcher } from '../utils/fieldMatcher';
 
 export type FillSection = 'all' | 'personal' | 'education' | 'experience' | 'projects' | 'awards';
 
@@ -56,15 +57,20 @@ export class FormFiller {
       element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
       value: string;
     }>,
-    shouldContinue: () => boolean = () => true
+    shouldContinue: () => boolean = () => true,
+    canWrite: (element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => boolean = el => !el.value,
   ): Promise<number> {
     let filledCount = 0;
 
     for (const item of values) {
       if (!shouldContinue()) break;
-      if (!item.value) continue;
-      await this.fillField(item.element, item.value);
-      filledCount++;
+      if (!item.value || !item.element.isConnected || item.element.disabled || !canWrite(item.element)) continue;
+      try {
+        await this.fillField(item.element, item.value);
+        filledCount++;
+      } catch {
+        console.warn('候选值未能写入，请手动核对');
+      }
     }
 
     return filledCount;
@@ -116,12 +122,13 @@ export class FormFiller {
     let filledCount = 0;
     let skippedCount = 0;
 
+    let handledRangeElements = new Set<Element>();
     if (!onlyEmpty) {
-      await this.fillDateRangeFields(fields, profile);
+      handledRangeElements = await this.fillDateRangeFields(fields, profile);
     }
     const orderedFields = onlyEmpty
       ? fields
-      : fields.filter(field => !this.isDateRangeField(field.fieldType as FieldType));
+      : fields.filter(field => !handledRangeElements.has(field.element));
     const awardElements = orderedFields
       .filter(field => AWARD_FIELD_TYPES.has(field.fieldType as FieldType))
       .map(field => field.element);
@@ -193,12 +200,141 @@ export class FormFiller {
       }
     }
 
+    // 补充处理单选组（腾讯文档收集表 / 问卷星 / ElementUI / AntD 等的性别、最高学历等单选圆圈）
+    const radioResult = await this.fillRadioGroups(profile, onlyEmpty);
+    filledCount += radioResult.filledCount;
+    skippedCount += radioResult.skippedCount;
+
     this.dismissOpenPopups();
     console.log(`Form filling completed: filled=${filledCount}, skipped=${skippedCount}`);
     return { filledCount, skippedCount };
   }
 
-  private async fillDateRangeFields(fields: DetectedField[], profile: UserProfile): Promise<void> {
+  private async fillRadioGroups(
+    profile: UserProfile,
+    onlyEmpty: boolean
+  ): Promise<{ filledCount: number; skippedCount: number }> {
+    let filledCount = 0;
+    let skippedCount = 0;
+    const processedContainers = new Set<HTMLElement>();
+
+    const groupContainers = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[role="radiogroup"], .el-radio-group, .ant-radio-group, .arco-radio-group, ' +
+        '[class*="radio-group"], [class*="radioGroup"], [class*="question-main"], [class*="form-body-item"]'
+      )
+    );
+
+    // 兼容原生 <input type="radio"> 但没有 radiogroup 包裹的情况
+    const nativeRadios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    const byName = new Map<string, HTMLInputElement[]>();
+    for (const r of nativeRadios) {
+      const key = r.name || `anon-${r.parentElement?.className || ''}`;
+      byName.set(key, [...(byName.get(key) || []), r]);
+    }
+    for (const radios of byName.values()) {
+      if (radios.length < 2) continue;
+      let parent: HTMLElement | null = radios[0].parentElement;
+      for (let d = 0; parent && d < 5; d += 1) {
+        if (radios.every(r => parent!.contains(r))) {
+          groupContainers.push(parent);
+          break;
+        }
+        parent = parent.parentElement;
+      }
+    }
+
+    const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+
+    for (const container of groupContainers) {
+      if (processedContainers.has(container)) continue;
+      const rect = container.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+
+      const options = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[role="radio"], .el-radio, .ant-radio-wrapper, .arco-radio, ' +
+          '[class*="option-item"], [class*="choice-item"], [class*="radio-item"], label'
+        )
+      ).filter(el => {
+        const r = el.getBoundingClientRect();
+        const txt = (el.textContent || '').trim();
+        return r.width > 0 && r.height > 0 && txt.length >= 1 && txt.length <= 24;
+      });
+      if (options.length < 2 || options.length > 12) continue;
+
+      // 找题目标签（容器内标题或容器上方的最近标题）
+      const questionBox =
+        container.closest<HTMLElement>('[class*="question"], [class*="form-item"], [class*="formItem"], section') ||
+        container.parentElement;
+      if (questionBox && processedContainers.has(questionBox)) continue;
+
+      let questionLabel = '';
+      if (questionBox) {
+        const heading = questionBox.querySelector<HTMLElement>(
+          '[class*="title"], [class*="label"], legend, h1, h2, h3, h4, p'
+        );
+        if (heading && !container.contains(heading)) {
+          questionLabel = (heading.textContent || '').trim();
+        }
+      }
+      if (!questionLabel && container.previousElementSibling) {
+        questionLabel = (container.previousElementSibling.textContent || '').trim();
+      }
+      questionLabel = questionLabel
+        .replace(/^\s*[*＊]+\s*/, '')
+        .replace(/^\s*\d{1,2}\s*[.、．]?\s+/, '')
+        .replace(/\s*[:：]\s*$/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!questionLabel) continue;
+
+      const { fieldType, confidence } = FieldMatcher.matchFieldType('', '', '', questionLabel, 'radio', '');
+      if (confidence < 0.5 || fieldType === FieldType.UNKNOWN) continue;
+
+      processedContainers.add(container);
+      if (questionBox) processedContainers.add(questionBox);
+
+      const alreadyChecked = options.some(opt => {
+        const input = opt.querySelector<HTMLInputElement>('input[type="radio"]');
+        return Boolean(
+          input?.checked ||
+          opt.getAttribute('aria-checked') === 'true' ||
+          /\b(is-checked|checked|selected|active)\b/i.test(String(opt.className || ''))
+        );
+      });
+      if (onlyEmpty && alreadyChecked) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const rawValue = this.getValueForField(fieldType, profile, 0, 0, 0, 0);
+      if (!rawValue) continue;
+      const targetNorm = norm(rawValue);
+
+      const hit =
+        options.find(opt => norm(opt.textContent || '') === targetNorm) ||
+        options.find(opt => {
+          const t = norm(opt.textContent || '');
+          return Boolean(t && targetNorm && (t.includes(targetNorm) || targetNorm.includes(t)));
+        });
+
+      if (hit) {
+        hit.scrollIntoView({ block: 'center', inline: 'nearest' });
+        await this.wait(60);
+        const innerInput = hit.querySelector<HTMLInputElement>('input[type="radio"]');
+        hit.click();
+        if (innerInput && !innerInput.checked) innerInput.click();
+        filledCount += 1;
+        await this.wait(80);
+      }
+    }
+
+    return { filledCount, skippedCount };
+  }
+
+  private async fillDateRangeFields(fields: DetectedField[], profile: UserProfile): Promise<Set<Element>> {
+    const handled = new Set<Element>();
     const rangeFields = fields.filter(field => this.isDateRangeField(field.fieldType as FieldType));
     const groups = new Map<HTMLElement, DetectedField[]>();
 
@@ -241,11 +377,14 @@ export class FormFiller {
       // 先写右侧较晚时间，再写左侧较早时间，避免旧值触发校验回滚。
       if (endInput && dates.end) {
         await this.fillField(endInput, dates.end);
+        handled.add(endInput);
       }
       if (startInput && dates.start) {
         await this.fillField(startInput, dates.start);
+        handled.add(startInput);
       }
     }
+    return handled;
   }
 
   private isDateRangeField(fieldType: FieldType): boolean {
@@ -680,6 +819,16 @@ export class FormFiller {
     element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
     value: string
   ): Promise<void> {
+    if (!element.isConnected || element.matches(':disabled')) throw new Error('控件已失效');
+    if (element instanceof HTMLInputElement && ['date', 'month'].includes(element.type)) {
+      const parts = value.trim().match(/^(\d{4})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?|月)?$/);
+      if (!parts || (element.type === 'date' && !parts[3])) throw new Error('日期精度不足');
+      const probe = element.cloneNode() as HTMLInputElement;
+      probe.value = [parts[1], parts[2].padStart(2, '0'),
+        ...(element.type === 'date' ? [parts[3].padStart(2, '0')] : [])].join('-');
+      if (!probe.value || !probe.validity.valid) throw new Error('日期无效');
+      value = probe.value;
+    }
     if (element.getAttribute('role') === 'combobox' && element.closest('.ud__select')) {
       const selected = await this.fillCustomSelectField(element as HTMLInputElement, value);
       if (selected) return;
@@ -705,6 +854,7 @@ export class FormFiller {
       if (selected) return;
     }
 
+    if ('readOnly' in element && element.readOnly) throw new Error('只读控件需手动核对');
     // 根据元素类型进行不同的填充
     if (element.tagName === 'SELECT') {
       this.fillSelectField(element as HTMLSelectElement, value);
@@ -717,7 +867,10 @@ export class FormFiller {
           element.closest('.el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"], [class*="autocomplete"], [class*="combobox"]'))
       ) {
         await this.wait(140);
-        this.tryCommitVisibleDropdownOption(value);
+        if (!this.tryCommitVisibleDropdownOption(value, element)) {
+          this.dismissOpenPopups(element);
+          throw new Error('请手动确认候选项');
+        }
         this.dismissOpenPopups(element);
       }
     }
@@ -726,7 +879,7 @@ export class FormFiller {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  private tryCommitVisibleDropdownOption(value: string): boolean {
+  private tryCommitVisibleDropdownOption(value: string, element: HTMLInputElement): boolean {
     const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
     const targetNorm = norm(value);
     if (!targetNorm) return false;
@@ -740,7 +893,7 @@ export class FormFiller {
       const r = opt.getBoundingClientRect();
       return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 20 && r.height > 12;
     });
-    const exact = candidates.find(opt => norm(opt.textContent || '') === targetNorm);
+    const exact = this.uniqueOption(element, candidates, targetNorm);
     if (exact) {
       exact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
       exact.click();
@@ -809,7 +962,6 @@ export class FormFiller {
     trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
     await this.wait(80);
     trigger.click();
-    element.click();
     element.focus();
     await this.wait(300);
 
@@ -898,6 +1050,15 @@ export class FormFiller {
     return true;
   }
 
+  private uniqueOption(element: HTMLElement, options: HTMLElement[], target: string) {
+    const owner = element.getAttribute('aria-controls') || element.getAttribute('aria-owns');
+    const matches = options.filter(opt =>
+      (!owner || document.getElementById(owner)?.contains(opt)) &&
+      !opt.closest('[aria-disabled="true"], .is-disabled, .ant-select-item-option-disabled, [disabled]') &&
+      (opt.textContent || '').replace(/\s+/g, '').toLowerCase() === target);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   private async fillGenericDropdownField(element: HTMLInputElement, value: string): Promise<boolean> {
     const trigger = element.closest<HTMLElement>(
       '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
@@ -929,13 +1090,7 @@ export class FormFiller {
 
     const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
     const targetNorm = norm(value);
-    const target =
-      candidates.find(opt => norm(opt.textContent || '') === targetNorm) ||
-      candidates.find(opt => {
-        const t = norm(opt.textContent || '');
-        return Boolean(t && targetNorm && (t.includes(targetNorm) || targetNorm.includes(t)));
-      });
-
+    const target = this.uniqueOption(element, candidates, targetNorm);
     if (!target) {
       document.body.click();
       return false;
@@ -972,16 +1127,7 @@ export class FormFiller {
       dropdown?.querySelectorAll<HTMLElement>('.ud__select__list__item') || []
     );
     const normalizedValue = value.trim().toLowerCase();
-    const target = options.find(option => {
-      const text = (option.textContent || '').trim();
-      const normalizedText = text.toLowerCase();
-      return (
-        normalizedText === normalizedValue ||
-        normalizedText.includes(normalizedValue) ||
-        normalizedValue.includes(normalizedText)
-      );
-    });
-
+    const target = this.uniqueOption(element, options, normalizedValue.replace(/\s+/g, ''));
     if (!target) {
       document.body.click();
       return false;
@@ -1025,33 +1171,17 @@ export class FormFiller {
 
   // 填充下拉框
   private fillSelectField(element: HTMLSelectElement, value: string): void {
-    // 尝试精确匹配
-    for (let i = 0; i < element.options.length; i++) {
-      const option = element.options[i];
-      if (
-        option.value === value ||
-        option.text === value ||
-        option.text.includes(value) ||
-        value.includes(option.text)
-      ) {
-        element.selectedIndex = i;
-        this.triggerEvents(element);
-        return;
-      }
-    }
-
-    // 如果没有匹配，尝试部分匹配
-    for (let i = 0; i < element.options.length; i++) {
-      const option = element.options[i];
-      const optionText = option.text.toLowerCase();
-      const valueLower = value.toLowerCase();
-
-      if (optionText.includes(valueLower) || valueLower.includes(optionText)) {
-        element.selectedIndex = i;
-        this.triggerEvents(element);
-        return;
-      }
-    }
+    const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase();
+    const tokens = element.multiple ? value.split(/[、,，;；]/) : [value];
+    const options = Array.from(element.options).filter(o => o.value && !o.matches(':disabled'));
+    const targets = tokens.map(token => {
+      const key = norm(token);
+      const hits = options.filter(o => key && (norm(o.value) === key || norm(o.text) === key));
+      if (hits.length !== 1) throw new Error('选项缺失或存在歧义');
+      return hits[0];
+    });
+    for (const option of Array.from(element.options)) option.selected = targets.includes(option);
+    this.triggerEvents(element);
   }
 
   // 填充输入框
