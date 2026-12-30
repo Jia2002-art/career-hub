@@ -796,18 +796,17 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   const addedDuringHover = new Set<HTMLElement>();
   const obs = new MutationObserver((mutations) => {
     for (const m of mutations) {
+      // 只记录悬停后「真正新插入的子节点」，绝不把 box 自身的 class 变化当成新图标，避免误点内部下拉箭头
       if (m.type === 'childList') {
         for (const n of Array.from(m.addedNodes)) {
-          if (n instanceof HTMLElement) addedDuringHover.add(n);
+          if (n instanceof HTMLElement && n !== box) addedDuringHover.add(n);
         }
-      } else if (m.type === 'attributes' && m.target instanceof HTMLElement) {
-        addedDuringHover.add(m.target);
       }
     }
   });
-  obs.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+  obs.observe(box, { childList: true, subtree: true });
 
-  // 触发完整悬停事件链（覆盖外层范围容器、内层控件框与元素自身）
+  // 触发悬停事件链（覆盖外层范围容器、内层控件框与元素自身）
   for (const target of Array.from(new Set([box, innerBox, control]))) {
     target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     target.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
@@ -817,32 +816,35 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   await wait(60);
   obs.disconnect();
 
-  // 1) 优先点悬停后新挂载/新显现的右侧小图标（排除下拉箭头/日历图标）
+  const clickClearQuietly = async (el: HTMLElement): Promise<boolean> => {
+    // 只派发单次 click，不派发冒泡的 mousedown/mouseup，避免冒泡到外层 select 触发器把下拉框点开
+    el.click();
+    await wait(40);
+    return true;
+  };
+
+  // 1) 优先点悬停后「新插入」到右侧边缘的小图标（排除下拉箭头/日历图标）
   for (const node of addedDuringHover) {
     if (!node.isConnected) continue;
     const candidate = node.matches('button, span, i, a') ? node : node.querySelector<HTMLElement>('button, span, i, a, svg');
     const target = candidate instanceof SVGElement ? (candidate.parentElement as HTMLElement | null) : candidate;
-    if (!target || !isElementVisible(target)) continue;
+    if (!target || target === box || !isElementVisible(target)) continue;
     const cls = `${target.className || ''} ${target.querySelector('svg')?.getAttribute('data-icon') || ''}`;
-    if (/(arrow|caret|chevron|down|up|expand|calendar)/i.test(cls)) continue;
+    if (/(arrow|caret|chevron|down|up|expand|calendar|select-selection)/i.test(cls)) continue;
     const r = target.getBoundingClientRect();
-    if (r.width > 0 && r.width <= 36 && r.height <= 36 && r.left >= br.right - 48) {
-      fireClickWithReact(target);
-      await wait(40);
-      return true;
+    if (r.width > 0 && r.width <= 32 && r.height <= 32 && r.left >= br.right - 48) {
+      return await clickClearQuietly(target);
     }
   }
 
-  // 2) 语义明确的清除按钮（兼容纯 CSS :hover 隐藏：即使未激活 :hover 也可直接点击；绝不盲点右侧下拉箭头 SVG）
+  // 2) 语义明确的清除按钮（兼容纯 CSS :hover 隐藏）
   const explicit = box.querySelector<HTMLElement>(
     '[class*="clear" i], [data-icon*="Close" i], [data-icon*="Clear" i], ' +
     '[aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
   );
   if (explicit) {
     const clickTarget = explicit instanceof SVGElement ? (explicit.parentElement as HTMLElement | null) || explicit : explicit;
-    fireClickWithReact(clickTarget);
-    await wait(40);
-    return true;
+    return await clickClearQuietly(clickTarget);
   }
 
   return false;
