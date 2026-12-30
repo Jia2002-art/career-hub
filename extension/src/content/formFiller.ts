@@ -271,7 +271,68 @@ export class FormFiller {
       if (await tryClickRightEdgeClearIcon(box)) cleared += 1;
     }
 
+    // 清理已上传的简历/附件（重置原生 file input + 点击已上传文件条目的删除/移除图标）
+    cleared += await this.clearUploadedAttachments();
+
     this.dismissOpenPopups();
+    return cleared;
+  }
+
+  private async clearUploadedAttachments(): Promise<number> {
+    let cleared = 0;
+
+    // 1) 重置原生 <input type="file">
+    const fileInputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+    for (const input of fileInputs) {
+      if (input.files && input.files.length > 0) {
+        try {
+          input.value = '';
+          this.triggerEvents(input);
+          cleared += 1;
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // 2) 点击已上传文件展示条（含 .pdf / .doc / .docx）上的删除/移除/× 图标
+    const fileRows = Array.from(document.querySelectorAll<HTMLElement>('div, li')).filter(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height === 0 || r.height > 96) return false;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 140 || !/\.(pdf|docx?)\b/i.test(txt)) return false;
+      // 跳过更大的外层容器，只取最贴近文件名和删除图标的那一层
+      return !Array.from(el.children).some(ch => {
+        const cr = (ch as HTMLElement).getBoundingClientRect();
+        return cr.height > 0 && /\.(pdf|docx?)\b/i.test(ch.textContent || '') && Boolean(ch.querySelector('button, svg, [class*="delete" i], [class*="remove" i], [class*="close" i], [class*="clear" i]'));
+      });
+    });
+
+    const clicked = new Set<Element>();
+    for (const row of fileRows) {
+      row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+      row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+      await this.wait(40);
+
+      const delBtn = row.querySelector<HTMLElement>(
+        '[class*="delete" i], [class*="remove" i], [class*="trash" i], [class*="close" i], [class*="clear" i], ' +
+        '[aria-label*="删除"], [aria-label*="移除"], [aria-label*="清除"], [title*="删除"], [title*="移除"]'
+      ) || Array.from(row.querySelectorAll<HTMLElement>('button, a, span, i')).find(el => {
+        const t = (el.textContent || '').trim();
+        return /^(删除|移除|×|✕)$/.test(t);
+      });
+
+      if (delBtn && !clicked.has(delBtn)) {
+        clicked.add(delBtn);
+        delBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+        delBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+        delBtn.click();
+        cleared += 1;
+        await this.wait(50);
+      }
+    }
+
     return cleared;
   }
 
