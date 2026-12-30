@@ -104,14 +104,44 @@ export class FormFiller {
     return element.value === value;
   }
 
-  // 清空当前页面可见的可写表单控件（兼容 React/Vue 受控组件）
-  clearForm(): number {
+  // 清空当前页面可见的表单控件（含 React/Vue 受控输入框，以及飞书/ElementUI/AntD 下拉与日期框的清除图标）
+  async clearForm(): Promise<number> {
+    let cleared = 0;
+
+    // 1) 先点击自定义下拉框/日期框的清除（×）按钮（兼容飞书 .ud__select/.atsx-select、ElementUI、AntD）
+    const customControls = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .el-date-editor, ' +
+        '.ant-select, .ant-picker, .arco-select, .arco-picker, [class*="select"], [class*="picker"]'
+      )
+    );
+    const clickedClears = new Set<Element>();
+    for (const box of customControls) {
+      const r = box.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || r.height > 100) continue;
+      box.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+      box.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      const clearBtn = box.querySelector<HTMLElement>(
+        '.ud__select__clear, .ud__input-clear, .atsx-select-clear, .atsx-picker-clear, ' +
+        '.el-input__clear, .el-icon-circle-close, .ant-select-clear, .ant-picker-clear, ' +
+        '[class*="clear-icon"], [class*="clearIcon"], [class*="clear-btn"], [aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear"]'
+      );
+      if (clearBtn && !clickedClears.has(clearBtn)) {
+        const cr = clearBtn.getBoundingClientRect();
+        if (cr.width > 0 && cr.height > 0) {
+          clickedClears.add(clearBtn);
+          clearBtn.click();
+          cleared += 1;
+        }
+      }
+    }
+
+    // 2) 清空所有可见的可写输入框、多行文本框与原生下拉框
     const elements = Array.from(
       document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
         'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]), textarea, select'
       )
     );
-    let cleared = 0;
     for (const el of elements) {
       if (el.disabled) continue;
       const rect = el.getBoundingClientRect();
@@ -916,9 +946,10 @@ export class FormFiller {
       if (selected) return;
     }
 
-    // 北森 / AntD / ElementUI 等自定义日期选择器（readOnly + 日期值如 2026-04 / 至今）
+    // 北森 / AntD / ElementUI 等只读自定义日期选择器（仅对 readOnly 日期框走弹窗点选，可写日期框直接输入）
     if (
       element instanceof HTMLInputElement &&
+      element.readOnly &&
       this.isDatePickerElement(element) &&
       (this.parseYearMonth(value) !== null || /^(至今|现在|present)$/i.test(value.trim()))
     ) {
@@ -926,11 +957,12 @@ export class FormFiller {
       if (picked) return;
     }
 
-    // ElementUI / AntD / Arco / TDesign / NaiveUI / 北森等自定义只读下拉框
+    // 飞书 / ElementUI / AntD / Arco / TDesign / NaiveUI / 北森等自定义只读下拉框
     if (
       element instanceof HTMLInputElement &&
       element.readOnly &&
-      element.closest('.el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"]')
+      (element.closest('.ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, [class*="select"]') ||
+        /请选择|select/i.test(element.placeholder || ''))
     ) {
       const selected = await this.fillGenericDropdownField(element, value);
       if (selected) return;
@@ -1143,19 +1175,21 @@ export class FormFiller {
 
   private async fillGenericDropdownField(element: HTMLInputElement, value: string): Promise<boolean> {
     const trigger = element.closest<HTMLElement>(
+      '.ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
       '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection'
     ) || element;
 
     trigger.scrollIntoView({ block: 'center', inline: 'nearest' });
     await this.wait(80);
     trigger.click();
-    element.click();
+    if (element !== trigger) element.click();
     await this.wait(280);
 
     const candidates = Array.from(
       document.querySelectorAll<HTMLElement>(
+        '.ud__select__list__item, .atsx-select-dropdown-menu-item, ' +
         '.el-select-dropdown__item, .ant-select-item-option, .arco-select-option, ' +
-        '.t-select-option, .n-base-select-option, [role="option"], [class*="select-dropdown"] li'
+        '.t-select-option, .n-base-select-option, [role="option"], [class*="select-dropdown"] li, [class*="dropdown-menu-item"]'
       )
     ).filter(opt => {
       const style = window.getComputedStyle(opt);

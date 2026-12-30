@@ -547,17 +547,24 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
       value = getControlValue(innerControl);
     }
     if (!value) {
-      const txt = (valHost.innerText || valHost.textContent || '')
-        .replace(/\b(必填|选填|不能为空)\b/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (
-        txt &&
-        txt.length <= 200 &&
-        !/^(请选择|请输入|select|please\s)/i.test(txt) &&
-        !/(必填项未填写|不能为空|请填写|请选择)/.test(txt)
-      ) {
-        value = txt;
+      // 无内部控件时，仅当 valHost 确实是带边框/控件类名的输入或下拉框才读其文本，避免把灰色提示文案（如“无准确的毕业时间可填写预计毕业时间”）误当成值
+      const vs = window.getComputedStyle(valHost);
+      const hasBorder = parseFloat(vs.borderTopWidth || '0') > 0 || parseFloat(vs.borderBottomWidth || '0') > 0;
+      const clsStr = String(valHost.className || '');
+      const looksLikeControl = hasBorder || /(select|picker|input|value|control|date|combobox)/i.test(clsStr);
+      if (looksLikeControl) {
+        const txt = (valHost.innerText || valHost.textContent || '')
+          .replace(/\b(必填|选填|不能为空)\b/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (
+          txt &&
+          txt.length <= 200 &&
+          !/^(请选择|请输入|select|please\s|无准确|可填写|请填写|例如|提示|说明|注[：:]|最多|不超过)/i.test(txt) &&
+          !/(必填项未填写|不能为空|请填写|请选择)/.test(txt)
+        ) {
+          value = txt;
+        }
       }
     }
     if (!value || isSkippedLabel(label, value)) continue;
@@ -939,12 +946,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'CLEAR_FORM') {
-    try {
-      const clearedCount = formFiller.clearForm();
+    formFiller.clearForm().then((clearedCount) => {
       sendResponse({ success: true, data: { clearedCount } });
-    } catch (error) {
+    }).catch((error) => {
       sendResponse({ success: false, error: error instanceof Error ? error.message : '清空表单失败' });
-    }
+    });
     return true;
   }
 

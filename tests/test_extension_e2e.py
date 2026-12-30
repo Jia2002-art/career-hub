@@ -292,6 +292,40 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_feishu_harvest_ignores_hint_text_and_clear_clicks_clear_icon(self) -> None:
+        feishu_html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <h2>教育经历</h2>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>学校 *</label></div>
+          <div><input id="fs-school" value="苏州大学" style="border:1px solid #ccc;" /></div>
+        </div>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>学历 *</label></div>
+          <div class="ud__select" style="border:1px solid #ccc;height:34px;display:flex;align-items:center;">
+            <span id="fs-deg-val" class="ud__select__selector__selectItem">硕士</span>
+            <button id="fs-deg-clear" class="ud__select__clear" style="width:16px;height:16px;" onclick="document.getElementById('fs-deg-val').textContent=''">×</button>
+          </div>
+        </div>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>起止时间 *</label></div>
+          <div style="color:#999;font-size:12px;">无准确的毕业时间可填写预计毕业时间</div>
+          <div style="border:1px solid #ccc;"><input value="2024-09" /></div>
+        </div>
+        </body></html>"""
+        page = self._load_page(feishu_html)
+        try:
+            harv = page.evaluate("() => window.__dispatchExtMsg({ type: 'HARVEST_FILLED_FIELDS' })")
+            self.assertTrue(harv["success"], harv)
+            values = [f["value"] for f in harv["data"]["fields"]]
+            self.assertNotIn("无准确的毕业时间可填写预计毕业时间", values)
+
+            clr = page.evaluate("() => window.__dispatchExtMsg({ type: 'CLEAR_FORM' })")
+            self.assertTrue(clr["success"], clr)
+            self.assertEqual(page.evaluate("() => document.getElementById('fs-school').value"), "")
+            self.assertEqual(page.evaluate("() => document.getElementById('fs-deg-val').textContent"), "")
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()
