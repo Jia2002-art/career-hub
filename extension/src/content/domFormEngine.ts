@@ -558,6 +558,107 @@ export function scanFormCards(): FormCard[] {
   return cards;
 }
 
+const SECTION_ADD_KEYWORDS: Partial<Record<FormSectionKind, RegExp>> = {
+  education: /教育|学历/,
+  experience: /实习|工作/,
+  projects: /项目/,
+  awards: /奖项|荣誉|获奖/,
+};
+
+function findAddButtonForSection(section: FormSectionKind, allCards: FormCard[]): HTMLElement | null {
+  const secCards = allCards.filter(c => c.section === section && c.fields.length > 0);
+  if (secCards.length === 0) return null;
+
+  const lastCard = secCards[secCards.length - 1];
+  const lastCardBottom = Math.max(...lastCard.fields.map(f => f.rect.top + f.rect.height));
+  const nextOtherTops = allCards
+    .filter(c => c.section !== section && c.fields.length > 0)
+    .map(c => Math.min(...c.fields.map(f => f.rect.top)))
+    .filter(top => top > lastCardBottom - 10);
+  const nextSectionTop = nextOtherTops.length > 0 ? Math.min(...nextOtherTops) : Infinity;
+
+  const secKw = SECTION_ADD_KEYWORDS[section];
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLElement>('button, a, [role="button"], span, div')
+  ).filter(el => {
+    if (!isElementVisible(el)) return false;
+    if (el.children.length > 3) return false;
+    if (el.querySelector('input, textarea, select')) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.width > 280 || r.height < 16 || r.height > 60) return false;
+    const txt = cleanText(el.textContent || '');
+    if (!txt || txt.length > 16) return false;
+    // 严格排除上传简历/添加文件/附件类按钮
+    if (/文件|附件|简历|上传|图片|头像|链接|作品/.test(txt)) return false;
+    return /^[+＋]?\s*(添加|新增|增加|继续添加|add)/i.test(txt);
+  });
+
+  // 去掉包含更内层匹配按钮的外层 div，优先点最贴近文字的可点击节点
+  const leafCandidates = candidates.filter(c => !candidates.some(other => other !== c && c.contains(other)));
+
+  // 1) 优先匹配带区块名称的明确按钮（如「+ 添加教育经历」「新增项目经历」）
+  if (secKw) {
+    const explicit = leafCandidates.find(el => {
+      const txt = cleanText(el.textContent || '');
+      const r = el.getBoundingClientRect();
+      return secKw.test(txt) && r.top >= lastCardBottom - 120 && r.top <= nextSectionTop + 40;
+    });
+    if (explicit) return explicit;
+  }
+
+  // 2) 其次匹配位于当前区块最后一张卡片正下方、下一个区块之前的通用「+ 添加 / + 新增」按钮
+  const generic = leafCandidates
+    .filter(el => {
+      const txt = cleanText(el.textContent || '');
+      if (!/^[+＋]?\s*(添加|新增|继续添加|添加一条|新增一条|添加更多|add)$/i.test(txt)) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= lastCardBottom - 24 && r.top <= Math.min(nextSectionTop, lastCardBottom + 280);
+    })
+    .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+
+  return generic[0] || null;
+}
+
+/**
+ * 自动补齐可重复大项（教育/实习/项目/奖项）的卡片数量：
+ * 若页面当前卡片数少于资料中的记录数，自动点击对应区块的「+ 添加」按钮并校验数量确实增长，直到数量一致或达到上限。
+ */
+export async function ensureSectionCardCounts(
+  profile: UserProfile,
+  sectionFilter: 'all' | 'personal' | 'education' | 'experience' | 'projects' | 'awards' = 'all'
+): Promise<number> {
+  const allTargets: Array<{ section: FormSectionKind; desired: number }> = [
+    { section: 'education', desired: Math.min(profile.education?.length || 0, 8) },
+    { section: 'experience', desired: Math.min(profile.experience?.length || 0, 8) },
+    { section: 'projects', desired: Math.min(profile.projects?.length || 0, 8) },
+    { section: 'awards', desired: Math.min(profile.awards?.length || 0, 8) },
+  ];
+  const targets = allTargets.filter(t => sectionFilter === 'all' || sectionFilter === t.section);
+
+  let totalAdded = 0;
+  for (const { section, desired } of targets) {
+    if (desired <= 1) continue;
+    for (let step = 0; step < 6; step += 1) {
+      const cards = scanFormCards();
+      const currentCount = cards.filter(c => c.section === section).length;
+      if (currentCount === 0 || currentCount >= desired) break;
+
+      const addBtn = findAddButtonForSection(section, cards);
+      if (!addBtn) break;
+
+      addBtn.scrollIntoView({ block: 'center', inline: 'nearest' });
+      await wait(60);
+      fireClickWithReact(addBtn);
+      await wait(350);
+
+      const afterCount = scanFormCards().filter(c => c.section === section).length;
+      if (afterCount <= currentCount) break;
+      totalAdded += afterCount - currentCount;
+    }
+  }
+  return totalAdded;
+}
+
 /** 整卡绑定：为一张卡片挑选唯一对应的 UserProfile 记录下标，杜绝跨卡错位 */
 export function bindCardRecordIndex(
   card: FormCard,

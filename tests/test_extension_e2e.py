@@ -762,6 +762,57 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_auto_add_missing_cards_for_education_and_projects(self) -> None:
+        """验证页面初始仅有 1 段教育/1 段项目时，自动点击对应区块「+ 添加」补齐数量并全部填满，且绝不误点「+ 添加文件」。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <button id="decoy-upload" onclick="window.__clickedUpload = true">+ 添加文件</button>
+        <section>
+          <h2>教育经历</h2>
+          <div id="edu-list">
+            <div class="card"><label>学校名称</label><input class="edu-school" value="" /></div>
+          </div>
+          <button id="add-edu" onclick="addEdu()">+ 添加教育经历</button>
+        </section>
+        <section style="margin-top:24px;">
+          <h2>项目经历</h2>
+          <div id="proj-list">
+            <div class="card"><label>项目名称</label><input class="proj-name" value="" /></div>
+          </div>
+          <button id="add-proj" onclick="addProj()">+ 添加</button>
+        </section>
+        <script>
+          function addEdu() {
+            const d = document.createElement('div');
+            d.className = 'card';
+            d.innerHTML = '<label>学校名称</label><input class="edu-school" value="" />';
+            document.getElementById('edu-list').appendChild(d);
+          }
+          function addProj() {
+            const d = document.createElement('div');
+            d.className = 'card';
+            d.innerHTML = '<label>项目名称</label><input class="proj-name" value="" />';
+            document.getElementById('proj-list').appendChild(d);
+          }
+        </script>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            res = page.evaluate("""() => ({
+                clickedUpload: !!window.__clickedUpload,
+                schools: Array.from(document.querySelectorAll('.edu-school')).map(el => el.value),
+                projects: Array.from(document.querySelectorAll('.proj-name')).map(el => el.value),
+            })""")
+            self.assertFalse(res["clickedUpload"])
+            self.assertEqual(res["schools"], ["苏州大学", "河南工业大学"])
+            self.assertEqual(
+                res["projects"],
+                ["报名材料智能审核系统", "企业级EHR Agentic AI业务自动化", "求职本地工作台 Career Hub"],
+            )
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

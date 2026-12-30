@@ -5,7 +5,7 @@ import { groupPageScanFields, type PageScanField, type PageScanSection } from '.
 import { extractApplicationPageMetadata } from './applicationRecordMetadata.ts';
 import { createVisualRegionFillController } from './visualRegionFill.ts';
 import { FieldMatcher } from '../utils/fieldMatcher';
-import { scanFormCards } from './domFormEngine';
+import { ensureSectionCardCounts, scanFormCards } from './domFormEngine';
 import type {
   DetectedField,
   FocusedFieldWriteResult,
@@ -225,10 +225,8 @@ async function fillSection(
       throw new Error('请先在 Career Hub 设置求职资料！');
     }
 
-    // 先补足需要点击“添加”才会出现的动态经历行，再由统一引擎按「区块 → 卡片 → 字段」扫描并整卡绑定填充
-    if (!onlyEmpty) {
-      await formFiller.prepareDynamicSections(response.data, section);
-    }
+    // 无论是快速填充还是补充空项，都先比对教育/实习/项目/奖项当前卡片数与资料条数，不足时自动点击对应区块的「+ 添加」补齐
+    await ensureSectionCardCounts(response.data, section);
     const cards = scanFormCards();
     const scopedCards = section === 'all' ? cards : cards.filter(c => c.section === section);
     const totalMatchable = scopedCards.reduce(
