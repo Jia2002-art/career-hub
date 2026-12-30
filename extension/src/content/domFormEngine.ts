@@ -18,7 +18,7 @@ import { FieldType } from '../shared/types';
 import { FieldMatcher } from '../utils/fieldMatcher';
 import { isElementVisible, isSelectableReadOnly, querySelectorAllDeep } from './formDetector';
 
-export type FormSectionKind = 'personal' | 'education' | 'experience' | 'projects' | 'awards' | 'other';
+export type FormSectionKind = 'personal' | 'education' | 'experience' | 'projects' | 'awards' | 'language' | 'other';
 export type ControlKind = 'text' | 'textarea' | 'select' | 'combobox' | 'date' | 'radio';
 
 export interface FormFieldNode {
@@ -54,10 +54,11 @@ const SECTION_LABELS: Record<FormSectionKind, string> = {
   experience: '实习经历',
   projects: '项目经历',
   awards: '奖项 / 荣誉',
+  language: '语言能力',
   other: '其它表单',
 };
 
-const REPEATABLE_SECTIONS = new Set<FormSectionKind>(['education', 'experience', 'projects', 'awards']);
+const REPEATABLE_SECTIONS = new Set<FormSectionKind>(['education', 'experience', 'projects', 'awards', 'language']);
 
 function cleanText(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim();
@@ -135,7 +136,11 @@ export function resolveSection(element: Element): FormSectionKind {
     if (/实习经历|工作经历|实习\/工作/.test(t)) return 'experience';
     if (/项目经历|项目经验/.test(t)) return 'projects';
     if (/奖项|荣誉|获奖|证书|资格/.test(t)) return 'awards';
+    if (/语言能力|外语能力|语言水平/.test(t)) return 'language';
     if (/基本信息|基础信息|个人信息|求职意向/.test(t)) return 'personal';
+    if (/自我评价|个人评价|自我介绍|个人总结|技能特长|专业技能|作品集|校园经历|社团经历|家庭成员|家庭信息|附加信息|补充信息/.test(t)) {
+      return 'other';
+    }
     return null;
   };
 
@@ -225,6 +230,9 @@ function isPrimaryCardField(section: FormSectionKind, label: string, fieldType: 
   }
   if (section === 'awards') {
     return fieldType === FieldType.AWARD_NAME || /获奖项|获奖名称|奖项名称|荣誉名称|奖励名称|证书名称|^奖项$|^证书$/.test(label);
+  }
+  if (section === 'language') {
+    return /^语言$|语种|外语/.test(label);
   }
   return false;
 }

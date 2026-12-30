@@ -505,6 +505,25 @@ class ExtensionE2ETests(unittest.TestCase):
             <input id="award-year-only" class="atsx-input" value="" oninput="if (!/^\\d{0,4}$/.test(this.value)) this.value = '';" />
           </div>
         </section>
+        <section>
+          <h2>语言能力</h2>
+          <div class="atsx-form-item">
+            <label>语言</label>
+            <div class="atsx-select" style="width:260px;height:36px;border:1px solid #ccc;">
+              <div class="atsx-select-selection" role="combobox" style="width:100%;height:36px;">
+                <div class="atsx-select-selection-selected-value">英语</div>
+              </div>
+            </div>
+          </div>
+          <div class="atsx-form-item">
+            <label>精通程度</label>
+            <div class="atsx-select" style="width:260px;height:36px;border:1px solid #ccc;">
+              <div class="atsx-select-selection" role="combobox" style="width:100%;height:36px;">
+                <div class="atsx-select-selection-selected-value">日常会话</div>
+              </div>
+            </div>
+          </div>
+        </section>
         <script>
           function clearPopups() { document.querySelectorAll('.test-portal').forEach(n => n.remove()); }
           function openLocPopup() {
@@ -612,6 +631,13 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertEqual(vals["start"], "2024-09")
             self.assertEqual(vals["end"], "2027-06")
             self.assertEqual(vals["awardYear"], "2025")
+
+            harv = page.evaluate("() => window.__dispatchExtMsg({ type: 'HARVEST_FILLED_FIELDS' })")
+            lang_fields = [f for f in harv["data"]["fields"] if f["section"] == "语言能力"]
+            self.assertEqual(
+                [(f["group"], f["label"], f["value"]) for f in lang_fields],
+                [("英语", "语言", "英语"), ("英语", "精通程度", "日常会话")],
+            )
         finally:
             page.close()
 

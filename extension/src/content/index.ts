@@ -470,7 +470,7 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
         !label ||
         label === value ||
         /^\d{4}[-/.年]\d{1,2}/.test(label) ||
-        /^(请输入|请选择|搜索|验证码|语言|language|中文|english|删除|添加)/i.test(label)
+        /^(请输入|请选择|搜索|验证码|切换语言|中文|english|删除|添加)/i.test(label)
       ) {
         continue;
       }

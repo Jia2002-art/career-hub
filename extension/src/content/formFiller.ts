@@ -129,6 +129,7 @@ export class FormFiller {
       experience: new Set(),
       projects: new Set(),
       awards: new Set(),
+      language: new Set(),
       other: new Set(),
     };
     let filledCount = 0;
