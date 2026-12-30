@@ -155,14 +155,18 @@ async function handleAIPageFill() {
     await formFiller.prepareDynamicSections(response.data, 'all');
     detectedFields = formDetector.detectFields();
     const scannedFields = collectPageScanFields();
-    if (scannedFields.length === 0) {
-      status.update('未检测到可扫描的空白表单字段', 'warning');
-      return;
-    }
-
     const groups = groupPageScanFields(scannedFields);
     const fieldsByIndex = new Map(scannedFields.map(field => [field.index, field]));
     let filledCount = 0;
+
+    // 同步处理页面上的单选组（如腾讯文档的性别、最高学历）
+    const radioRes = await formFiller.fillRadioGroups(response.data, true);
+    filledCount += radioRes.filledCount;
+
+    if (scannedFields.length === 0 && filledCount === 0) {
+      status.update('未检测到可扫描的空白表单字段', 'warning');
+      return;
+    }
 
     for (const group of groups) {
       if (cancelled) return;
@@ -181,17 +185,6 @@ async function handleAIPageFill() {
     }
 
     if (cancelled) return;
-
-    const fileInputs = formDetector.findFileInputs();
-    if (fileInputs.length > 0 && response.data.resume) {
-      for (const fileInput of fileInputs) {
-        await formFiller.uploadResume(
-          fileInput,
-          response.data.resume.fileData,
-          response.data.resume.fileName,
-        );
-      }
-    }
 
     status.update(`AI 扫描填充完成：已填 ${filledCount} 项`, 'success');
   } catch (error) {
@@ -238,7 +231,10 @@ async function fillSection(
     detectedFields = formDetector.detectFields();
 
     // 尝试用 LLM 匹配低置信度字段
-    await enhanceDetectionWithLLM();
+    if (formDetector.getUnmatchedFields().length &&
+        window.confirm('将未识别字段标签发给配置的模型辅助匹配？取消仅使用本地规则。')) {
+      await enhanceDetectionWithLLM();
+    }
 
     const matchedFields = filterFieldsBySection(detectedFields, section);
 
@@ -375,7 +371,8 @@ function collectPageScanFields(): ScannedPageField[] {
     if ('readOnly' in element && element.readOnly && !isSelectableReadOnly(element)) {
       return false;
     }
-    return !getControlValue(element);
+    return !/password|captcha|one-time-code|验证码|密码/i.test([element.type, element.name,
+      element.id, element.autocomplete, FieldMatcher.extractIdentifiers(element).labelText].join(' '));
   });
   const rowCounters = new Map<string, number>();
 
@@ -383,7 +380,8 @@ function collectPageScanFields(): ScannedPageField[] {
     const container = element.closest<HTMLElement>(
       '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], ' +
       '.el-form-item, .ant-form-item, .arco-form-item, .t-form__item, .n-form-item, ' +
-      '.form-item, [class*="form-item"], [class*="formItem"], [class*="field-item"], [class*="fieldItem"]',
+      '.form-item, [class*="form-item"], [class*="formItem"], [class*="field-item"], [class*="fieldItem"], ' +
+      '.question-main-content, .question',
     );
     const ids = FieldMatcher.extractIdentifiers(element);
     const name = (
@@ -400,10 +398,10 @@ function collectPageScanFields(): ScannedPageField[] {
       element.getAttribute('placeholder') ||
       ''
     ).trim();
-    const key = `${name}|${label}`;
+    const section = toPageScanSection(getElementSection(element));
+    const key = JSON.stringify([section, name, label]);
     const occurrence = rowCounters.get(key) || 0;
     rowCounters.set(key, occurrence + 1);
-    const section = toPageScanSection(getElementSection(element));
     const dateInputs = isDateRangeControl(name, label) && container
       ? Array.from(container.querySelectorAll('input:not([type="hidden"]), textarea, select'))
         .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
@@ -428,13 +426,13 @@ function collectPageScanFields(): ScannedPageField[] {
       options: getKnownOptions(label, name),
       context,
     };
-  });
+  }).filter(field => !getControlValue(field.element));
 }
 
 function getControlValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): string {
   if (element instanceof HTMLSelectElement) {
-    const opt = element.selectedOptions?.[0];
-    return ((opt?.textContent || element.value || '')).trim();
+    return Array.from(element.selectedOptions).filter(o => o.value)
+      .map(o => o.text.trim() || o.value).join('、');
   }
   const direct = (element.value || '').trim();
   if (direct && !/^(请选择|请输入|select|please\s)/i.test(direct)) {
@@ -582,9 +580,10 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
   // 为重复区块（教育经历 / 实习经历 / 项目经历 / 奖项）建立父子归属（如：教育经历 › 苏州大学 / 河南工业大学）
   const activeGroupBySection = new Map<string, string>();
   const labelsInCurrentGroup = new Map<string, Set<string>>();
+  const occurrences = new Map<string, number>();
   const groupCounter = new Map<string, number>();
   const seen = new Set<string>();
-  const out: Array<{ label: string; value: string; section: string; group: string }> = [];
+  const out: Array<{ label: string; value: string; section: string; group: string; occurrence: number }> = [];
 
   for (const item of merged) {
     const isEducationKey = item.section === '教育经历' && /学校|院校|大学/.test(item.label) && !/类型|级别|地址/.test(item.label);
@@ -595,6 +594,8 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
       /获奖项|获奖名称|奖项名称|荣誉名称|奖励名称|证书名称|^奖项$|^荣誉$|^证书$/.test(item.label);
 
     if (isEducationKey || isExpKey || isProjKey || isAwardKey) {
+      const key = JSON.stringify([item.section, item.value]);
+      occurrences.set(key, (occurrences.get(key) || 0) + 1);
       activeGroupBySection.set(item.section, item.value);
       labelsInCurrentGroup.set(item.section, new Set([item.label]));
     } else {
@@ -611,10 +612,11 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
     }
 
     const group = activeGroupBySection.get(item.section) || '';
-    const dedupKey = `${item.section}|${group}|${item.label}|${item.value}`;
+    const occurrence = occurrences.get(JSON.stringify([item.section, group])) || 1;
+    const dedupKey = JSON.stringify([item.section, group, occurrence, item.label, item.value]);
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
-    out.push({ label: item.label, value: item.value, section: item.section, group });
+    out.push({ label: item.label, value: item.value, section: item.section, group, occurrence });
   }
   return out;
 }
@@ -669,7 +671,12 @@ async function fillPageScanGroup(
   const values = Object.entries(response.data)
     .map(([index, value]) => {
       const field = fields.find(item => item.index === Number(index));
-      return field ? { element: field.element, value } : null;
+      if (!field || typeof value !== 'string' || !value.trim() || !shouldContinue()
+          || getControlValue(field.element) || !field.element.isConnected) return null;
+      const approved = window.confirm(['AI 建议，来源及置信度未经验证，请核对后确认',
+        getPageSectionName(section), field.label || field.name, value].join('\n'));
+      console.info('AI_FILL_SECTION', { section, index: field.index, approved });
+      return approved ? { element: field.element, value } : null;
     })
     .filter((item): item is {
       element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -677,7 +684,7 @@ async function fillPageScanGroup(
     } => Boolean(item))
     .sort((a, b) => getDateRangeFillPriority(a.element) - getDateRangeFillPriority(b.element));
 
-  return formFiller.fillElementValues(values, shouldContinue);
+  return formFiller.fillElementValues(values, shouldContinue, el => !getControlValue(el));
 }
 
 function showAIRegionStatus(initialText: string) {
@@ -767,6 +774,7 @@ async function enhanceDetectionWithLLM() {
       for (const [indexStr, fieldType] of Object.entries(mappings)) {
         const idx = parseInt(indexStr);
         if (fieldType !== 'unknown' && unmatched[idx]) {
+          if (!window.confirm('模型推测（未经验证）：' + unmatched[idx].identifiers.labelText + ' → ' + fieldType + '，允许使用资料填入？')) continue;
           detectedFields.push({
             element: unmatched[idx].element,
             fieldType,

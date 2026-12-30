@@ -236,16 +236,16 @@ export class FieldMatcher {
       }
     }
 
-    // 通用表单项容器（ElementUI / AntD / Arco / TDesign / NaiveUI / 北森 / 万兴等）
+    // 通用表单项容器（ElementUI / AntD / Arco / TDesign / NaiveUI / 北森 / 腾讯文档收集表等）
     if (!labelText) {
       const genericItem = element.closest<HTMLElement>(
         '.el-form-item, .ant-form-item, .arco-form-item, .t-form__item, .n-form-item, ' +
         '.ivu-form-item, .form-item, [class*="form-item"], [class*="formItem"], ' +
-        '[class*="field-item"], [class*="fieldItem"]'
+        '[class*="field-item"], [class*="fieldItem"], .question-main-content, .question'
       );
       if (genericItem) {
         const labelEl = genericItem.querySelector(
-          '.el-form-item__label, .ant-form-item-label, .arco-form-item-label, ' +
+          '.question-title, .el-form-item__label, .ant-form-item-label, .arco-form-item-label, ' +
           '.t-form__label, .n-form-item-label, label, [class*="label"]'
         );
         if (labelEl && !labelEl.contains(element)) {

@@ -210,7 +210,7 @@ export class FormFiller {
     return { filledCount, skippedCount };
   }
 
-  private async fillRadioGroups(
+  async fillRadioGroups(
     profile: UserProfile,
     onlyEmpty: boolean
   ): Promise<{ filledCount: number; skippedCount: number }> {
@@ -220,8 +220,8 @@ export class FormFiller {
 
     const groupContainers = Array.from(
       document.querySelectorAll<HTMLElement>(
-        '[role="radiogroup"], .el-radio-group, .ant-radio-group, .arco-radio-group, ' +
-        '[class*="radio-group"], [class*="radioGroup"], [class*="question-main"], [class*="form-body-item"]'
+        '[role="radiogroup"], .form-choice-radio, .form-choice, .el-radio-group, .ant-radio-group, .arco-radio-group, ' +
+        '[class*="radio-group"], [class*="radioGroup"], [class*="form-body-item"]'
       )
     );
 
@@ -253,7 +253,7 @@ export class FormFiller {
 
       const options = Array.from(
         container.querySelectorAll<HTMLElement>(
-          '[role="radio"], .el-radio, .ant-radio-wrapper, .arco-radio, ' +
+          '[role="radio"], .form-choice-radio-option, .form-choice-option, .el-radio, .ant-radio-wrapper, .arco-radio, ' +
           '[class*="option-item"], [class*="choice-item"], [class*="radio-item"], label'
         )
       ).filter(el => {
@@ -263,18 +263,18 @@ export class FormFiller {
       });
       if (options.length < 2 || options.length > 12) continue;
 
-      // 找题目标签（容器内标题或容器上方的最近标题）
+      // 找题目标签（容器所属题目卡片内的 .question-title / label / 标题）
       const questionBox =
-        container.closest<HTMLElement>('[class*="question"], [class*="form-item"], [class*="formItem"], section') ||
+        container.closest<HTMLElement>('.question-main-content, .question, [class*="question"], [class*="form-item"], [class*="formItem"], section') ||
         container.parentElement;
       if (questionBox && processedContainers.has(questionBox)) continue;
 
       let questionLabel = '';
       if (questionBox) {
         const heading = questionBox.querySelector<HTMLElement>(
-          '[class*="title"], [class*="label"], legend, h1, h2, h3, h4, p'
+          '.question-title, [class*="title"], [class*="label"], legend, h1, h2, h3, h4, p'
         );
-        if (heading && !container.contains(heading)) {
+        if (heading && !options.some(opt => opt.contains(heading))) {
           questionLabel = (heading.textContent || '').trim();
         }
       }
@@ -323,6 +323,8 @@ export class FormFiller {
         hit.scrollIntoView({ block: 'center', inline: 'nearest' });
         await this.wait(60);
         const innerInput = hit.querySelector<HTMLInputElement>('input[type="radio"]');
+        hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+        hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
         hit.click();
         if (innerInput && !innerInput.checked) innerInput.click();
         filledCount += 1;

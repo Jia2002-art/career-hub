@@ -393,8 +393,15 @@ async function handleAIFillSection(
     ], controller.signal);
 
     let jsonStr = result.content.trim();
-    if (jsonStr.startsWith('```')) {
-      jsonStr = jsonStr.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
+    const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (fenceMatch) {
+      jsonStr = fenceMatch[1].trim();
+    } else {
+      const start = jsonStr.indexOf('{');
+      const end = jsonStr.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        jsonStr = jsonStr.slice(start, end + 1);
+      }
     }
     const rawMappings = JSON.parse(jsonStr) as Record<string, unknown>;
     const validFields = new Map(payload.fields.map(field => [String(field.index), field]));
