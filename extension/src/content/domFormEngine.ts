@@ -680,42 +680,104 @@ export async function pickFromPopup(popup: HTMLElement, value: string): Promise<
   return true;
 }
 
-/** 悬停并检测控件框右侧小图标（清除 ×），不依赖特定 UI 库类名 */
-export function tryClickRightEdgeClearIcon(control: HTMLElement): boolean {
+function fireClickWithReact(el: HTMLElement): void {
+  el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+  el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+  el.click();
+  const reactKey = Object.keys(el).find(k => k.startsWith('__reactEventHandlers$') || k.startsWith('__reactProps$'));
+  const handlers = reactKey ? (el as unknown as Record<string, { onClick?: (e: unknown) => void }>)[reactKey] : null;
+  if (typeof handlers?.onClick === 'function') {
+    handlers.onClick({
+      target: el,
+      currentTarget: el,
+      type: 'click',
+      nativeEvent: new MouseEvent('click'),
+      bubbles: true,
+      cancelable: true,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      isDefaultPrevented: () => false,
+      isPropagationStopped: () => false,
+      persist: () => {},
+    });
+  }
+}
+
+/**
+ * 通用清除自定义下拉/日期控件的 ⊗ 图标：
+ * 1. 兼容 React/Vue 的异步 onMouseEnter（先触发 pointer/mouse 悬停事件并等待渲染，用 MutationObserver 捕获新出现的右侧 ⊗ SVG 图标）
+ * 2. 兼容纯 CSS :hover 隐藏的清除图标（JS 无法激活 CSS :hover，因此对语义明确的 clear 元素即使 display:none/opacity:0 也直接触发点击）
+ */
+export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<boolean> {
   const box = control.closest<HTMLElement>(
     '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .el-date-editor, ' +
-    '.ant-select, .ant-picker, .arco-select, .arco-picker, [class*="select"], [class*="picker"]'
+    '.ant-select, .ant-picker, .arco-select, .arco-picker, [class*="select"], [class*="picker"], [class*="date"]'
   ) || control.parentElement;
   if (!box) return false;
   const br = box.getBoundingClientRect();
-  if (br.width < 40 || br.height === 0 || br.height > 100) return false;
+  if (br.width < 40 || br.height === 0 || br.height > 120) return false;
 
-  box.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-  box.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  const addedDuringHover = new Set<HTMLElement>();
+  const obs = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.type === 'childList') {
+        for (const n of Array.from(m.addedNodes)) {
+          if (n instanceof HTMLElement) addedDuringHover.add(n);
+        }
+      } else if (m.type === 'attributes' && m.target instanceof HTMLElement) {
+        addedDuringHover.add(m.target);
+      }
+    }
+  });
+  obs.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
 
-  // 1) 明确的清除语义（class / aria-label / title / 文本 ×）
-  const explicit = box.querySelector<HTMLElement>(
-    '[class*="clear"], [class*="Clear"], [aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
-  );
-  if (explicit && isElementVisible(explicit)) {
-    const er = explicit.getBoundingClientRect();
-    if (er.width <= 32 && er.height <= 32) {
-      explicit.click();
+  // 触发完整悬停事件链（覆盖 React onMouseEnter / onPointerEnter / 原生 mouseover）
+  for (const target of [box, control]) {
+    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    target.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false }));
+    target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+  }
+  await wait(50);
+  obs.disconnect();
+
+  // 1) 优先点悬停后新挂载/新显现的右侧小图标（无视 CSS 类名，支持纯 SVG ⊗ 图标）
+  for (const node of addedDuringHover) {
+    if (!node.isConnected) continue;
+    const candidate = node.matches('button, span, i, a') ? node : node.querySelector<HTMLElement>('button, span, i, a, svg');
+    const target = candidate instanceof SVGElement ? (candidate.parentElement as HTMLElement | null) : candidate;
+    if (!target || !isElementVisible(target)) continue;
+    const r = target.getBoundingClientRect();
+    if (r.width > 0 && r.width <= 36 && r.height <= 36 && r.left >= br.right - 48) {
+      fireClickWithReact(target);
+      await wait(40);
       return true;
     }
   }
 
-  // 2) 几何兜底：控件框最右侧 36px 内的小图标按钮（文本为 × / ✕ / x）
-  const icons = Array.from(box.querySelectorAll<HTMLElement>('button, span, i, a')).filter(el => {
-    if (!isElementVisible(el)) return false;
+  // 2) 语义明确的清除按钮（兼容纯 CSS :hover 隐藏：即使未激活 :hover 也可直接点击）
+  const explicit = box.querySelector<HTMLElement>(
+    '[class*="clear" i], [aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
+  );
+  if (explicit) {
+    fireClickWithReact(explicit);
+    await wait(40);
+    return true;
+  }
+
+  // 3) 几何兜底：控件框最右侧 44px 内包含 SVG 或 × 的小图标（排除下拉箭头与日历图标）
+  const rightIcons = Array.from(box.querySelectorAll<HTMLElement>('button, span, i, a')).filter(el => {
+    const cls = String(el.className || '');
+    if (/(arrow|caret|chevron|down|calendar|suffix-icon-arrow)/i.test(cls)) return false;
     const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.width > 28 || r.height > 28) return false;
-    if (r.left < br.right - 40) return false;
+    if (r.width === 0 || r.width > 32 || r.height > 32) return false;
+    if (r.left < br.right - 44) return false;
     const txt = cleanText(el.textContent || '');
-    return /^[×✕✖x]$/i.test(txt);
+    return /^[×✕✖x]$/i.test(txt) || Boolean(el.querySelector('svg'));
   });
-  if (icons.length > 0) {
-    icons[0].click();
+  if (rightIcons.length > 0) {
+    fireClickWithReact(rightIcons[rightIcons.length - 1]);
+    await wait(40);
     return true;
   }
   return false;

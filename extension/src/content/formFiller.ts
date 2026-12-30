@@ -244,7 +244,7 @@ export class FormFiller {
           continue;
         }
         if (field.readOnly || field.kind === 'combobox' || field.kind === 'date') {
-          if (tryClickRightEdgeClearIcon(field.element)) {
+          if (await tryClickRightEdgeClearIcon(field.element)) {
             cleared += 1;
             continue;
           }
@@ -258,12 +258,12 @@ export class FormFiller {
       }
     }
 
-    // 兜底：任何未在卡片扫描内但带明确清除图标的自定义下拉/日期控件
+    // 兜底：任何未在卡片扫描内但带清除图标的自定义下拉/日期控件
     const extraBoxes = Array.from(
-      document.querySelectorAll<HTMLElement>('.ud__select, .atsx-select, .el-select, .ant-select, .el-date-editor, .ant-picker')
+      document.querySelectorAll<HTMLElement>('.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker')
     );
     for (const box of extraBoxes) {
-      if (tryClickRightEdgeClearIcon(box)) cleared += 1;
+      if (await tryClickRightEdgeClearIcon(box)) cleared += 1;
     }
 
     this.dismissOpenPopups();

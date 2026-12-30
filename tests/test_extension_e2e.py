@@ -303,7 +303,13 @@ class ExtensionE2ETests(unittest.TestCase):
           <div class="ud-formily-item-label"><label>学历 *</label></div>
           <div class="ud__select" style="border:1px solid #ccc;height:34px;display:flex;align-items:center;">
             <span id="fs-deg-val" class="ud__select__selector__selectItem">硕士</span>
-            <button id="fs-deg-clear" class="ud__select__clear" style="width:16px;height:16px;" onclick="document.getElementById('fs-deg-val').textContent=''">×</button>
+            <span id="fs-deg-clear" class="ud__select__clear" style="display:none;width:16px;height:16px;" onclick="document.getElementById('fs-deg-val').textContent=''"><svg width="14" height="14"></svg></span>
+          </div>
+        </div>
+        <div class="ud-formily-item">
+          <div class="ud-formily-item-label"><label>家乡 *</label></div>
+          <div id="fs-home-box" class="hashed-select-xyz" style="border:1px solid #ccc;height:34px;width:240px;display:flex;align-items:center;justify-content:space-between;" onmouseenter="setTimeout(() => { if (!this.querySelector('.h-clr')) { const s = document.createElement('span'); s.className='h-clr'; s.style.cssText='width:18px;height:18px;display:inline-block;'; s.innerHTML='<svg width=14 height=14></svg>'; s.onclick = () => { document.getElementById('fs-home-inp').value=''; s.remove(); }; this.appendChild(s); } }, 10)">
+            <input id="fs-home-inp" readonly placeholder="请选择" value="中国大陆" />
           </div>
         </div>
         <div class="ud-formily-item">
@@ -323,6 +329,7 @@ class ExtensionE2ETests(unittest.TestCase):
             self.assertTrue(clr["success"], clr)
             self.assertEqual(page.evaluate("() => document.getElementById('fs-school').value"), "")
             self.assertEqual(page.evaluate("() => document.getElementById('fs-deg-val').textContent"), "")
+            self.assertEqual(page.evaluate("() => document.getElementById('fs-home-inp').value"), "")
         finally:
             page.close()
 
