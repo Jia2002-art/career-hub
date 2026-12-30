@@ -1417,8 +1417,8 @@ export class FormFiller {
     if (!popup) return false;
 
     const clickCell = (panel: HTMLElement, predicate: (txt: string, el: HTMLElement) => boolean): boolean => {
-      const cells = Array.from(
-        panel.querySelectorAll<HTMLElement>('li, td, button, a, span, div')
+      const all = Array.from(
+        panel.querySelectorAll<HTMLElement>('a, button, span, li, td, div')
       ).filter(el => {
         if (el.children.length > 1) return false;
         const s = window.getComputedStyle(el);
@@ -1426,12 +1426,20 @@ export class FormFiller {
         const r = el.getBoundingClientRect();
         return r.width > 12 && r.height > 12 && r.width < 160 && r.height < 60;
       });
-      const hit = cells.find(el => predicate((el.textContent || '').replace(/\s+/g, '').toLowerCase(), el));
+      // 优先命中叶子节点（如 <td><a class="phoenix-calendar-month-panel-month">9月</a></td> 里的 <a>），
+      // 事件从内层 <a> 冒泡到外层 <td>，两边绑定的 onClick 都能触发！
+      const leaves = all.filter(el => el.children.length === 0);
+      const containers = all.filter(el => el.children.length > 0);
+      const ordered = [...leaves, ...containers];
+      const hit = ordered.find(el => predicate((el.textContent || '').replace(/\s+/g, '').toLowerCase(), el));
       if (!hit) return false;
-      hit.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-      hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-      hit.click();
+      const clickTarget = (hit.children.length === 1 && hit.firstElementChild instanceof HTMLElement)
+        ? hit.firstElementChild
+        : hit;
+      clickTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      clickTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      clickTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      clickTarget.click();
       return true;
     };
 
@@ -1451,37 +1459,49 @@ export class FormFiller {
     if (pickedYearDirectly) {
       await this.wait(180);
     } else {
-      // 若浮层是带年份标题的月历面板：先尝试点标题上的年份（类名或纯文本「2026年」）进入年份网格，否则按上一年/下一年箭头翻年
-      const headerYear =
-        popup.querySelector<HTMLElement>('[class*="year-select"], [class*="yearBtn"], [class*="header-year"]') ||
-        Array.from(popup.querySelectorAll<HTMLElement>('button, a, span, div')).find(el => {
-          if (el.children.length > 0) return false;
-          const s = window.getComputedStyle(el);
-          if (s.display === 'none' || s.visibility === 'hidden') return false;
-          const txt = (el.textContent || '').replace(/\s+/g, '');
-          return /^(19\d{2}|20\d{2})年?$/.test(txt);
-        }) ||
-        null;
-      if (headerYear) {
-        headerYear.click();
-        await this.wait(180);
-        const p2 = findPopup() || popup;
-        pickedYearDirectly = clickCell(p2, (txt) => yearLabels.has(txt));
-        if (pickedYearDirectly) await this.wait(180);
-      }
-      if (!pickedYearDirectly) {
+      // 2) 若面板头部自带上一年/下一年按钮（如北森 .phoenix-calendar-prev-year-btn / AntD super-prev），优先翻年保持在月份视图
+      const initialYear = readDisplayedYear(popup);
+      let adjustedByArrows = false;
+      if (initialYear !== null && initialYear !== targetYear && Math.abs(targetYear - initialYear) <= 10) {
         for (let step = 0; step < 12; step += 1) {
           const curYear = readDisplayedYear(popup);
-          if (curYear === null || curYear === targetYear) break;
+          if (curYear === null || curYear === targetYear) {
+            adjustedByArrows = curYear === targetYear;
+            break;
+          }
           const goPrev = targetYear < curYear;
           const btn = popup.querySelector<HTMLElement>(
             goPrev
-              ? '.el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
-              : '.el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
+              ? '.phoenix-calendar-prev-year-btn, .el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
+              : '.phoenix-calendar-next-year-btn, .el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
           );
           if (!btn) break;
+          btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+          btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
           btn.click();
-          await this.wait(80);
+          await this.wait(90);
+        }
+      }
+      // 3) 若未通过箭头翻年到位，再尝试点击标题上的年份（如 2026年）切到年份网格选年
+      if (!adjustedByArrows && readDisplayedYear(popup) !== targetYear) {
+        const headerYear =
+          popup.querySelector<HTMLElement>('[class*="year-select"], [class*="yearBtn"], [class*="header-year"]') ||
+          Array.from(popup.querySelectorAll<HTMLElement>('button, a, span, div')).find(el => {
+            if (el.children.length > 0) return false;
+            const s = window.getComputedStyle(el);
+            if (s.display === 'none' || s.visibility === 'hidden') return false;
+            const txt = (el.textContent || '').replace(/\s+/g, '');
+            return /^(19\d{2}|20\d{2})年?$/.test(txt);
+          }) ||
+          null;
+        if (headerYear) {
+          headerYear.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+          headerYear.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+          headerYear.click();
+          await this.wait(180);
+          const p2 = findPopup() || popup;
+          pickedYearDirectly = clickCell(p2, (txt) => yearLabels.has(txt));
+          if (pickedYearDirectly) await this.wait(180);
         }
       }
     }

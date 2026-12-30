@@ -688,42 +688,50 @@ class ExtensionE2ETests(unittest.TestCase):
             document.body.appendChild(pop);
           }
           function openPhxDate() {
-            document.querySelectorAll('.phoenix-select-dropdown').forEach(n => n.remove());
+            document.querySelectorAll('.phoenix-date-picker').forEach(n => n.remove());
             const pop = document.createElement('div');
-            pop.className = 'phoenix-select-dropdown';
+            pop.className = 'phoenix-date-picker';
             pop.style.cssText = 'position:fixed;left:40px;top:120px;width:240px;height:180px;background:#fff;border:1px solid #ccc;';
-            const renderMonths = (y) => {
+            let curY = 2026;
+            const renderMonths = () => {
               pop.innerHTML = '';
+              const cal = document.createElement('div');
+              cal.className = 'phoenix-calendar phoenix-calendar-month-calendar';
               const hdr = document.createElement('div');
+              hdr.className = 'phoenix-calendar-header';
+              const prev = document.createElement('a');
+              prev.className = 'phoenix-calendar-prev-year-btn';
+              prev.textContent = '«';
+              prev.style.cursor = 'pointer';
+              prev.onclick = (e) => { e.stopPropagation(); curY -= 1; renderMonths(); };
               const yBtn = document.createElement('span');
-              yBtn.textContent = y + '年';
-              yBtn.style.cursor = 'pointer';
-              yBtn.onclick = (e) => {
-                e.stopPropagation();
-                pop.innerHTML = '';
-                for (const yr of ['2020', '2024', '2026', '2027']) {
-                  const c = document.createElement('div');
-                  c.style.cssText = 'display:inline-block;width:54px;height:28px;cursor:pointer;';
-                  c.textContent = yr;
-                  c.onclick = (ev) => { ev.stopPropagation(); renderMonths(yr); };
-                  pop.appendChild(c);
-                }
-              };
+              yBtn.textContent = curY + '年';
+              hdr.appendChild(prev);
               hdr.appendChild(yBtn);
-              pop.appendChild(hdr);
+              cal.appendChild(hdr);
+              const tbl = document.createElement('table');
+              const tr = document.createElement('tr');
               for (const m of ['1月', '6月', '9月']) {
-                const mc = document.createElement('div');
-                mc.style.cssText = 'display:inline-block;width:54px;height:28px;cursor:pointer;';
-                mc.textContent = m;
-                mc.onclick = () => {
+                const td = document.createElement('td');
+                const a = document.createElement('a');
+                a.className = 'phoenix-calendar-month-panel-month';
+                a.style.cssText = 'display:inline-block;width:54px;height:28px;cursor:pointer;';
+                a.textContent = m;
+                // 事件只绑在内层 <a> 上，验证不会只点外层 <td> 而漏触发
+                a.onclick = (e) => {
+                  e.stopPropagation();
                   const mm = m.replace('月', '').padStart(2, '0');
-                  document.getElementById('phx-start-val').value = y + '-' + mm;
+                  document.getElementById('phx-start-val').value = curY + '-' + mm;
                   pop.remove();
                 };
-                pop.appendChild(mc);
+                td.appendChild(a);
+                tr.appendChild(td);
               }
+              tbl.appendChild(tr);
+              cal.appendChild(tbl);
+              pop.appendChild(cal);
             };
-            renderMonths('2026');
+            renderMonths();
             document.body.appendChild(pop);
           }
         </script>
