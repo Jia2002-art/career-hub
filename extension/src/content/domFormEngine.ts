@@ -804,12 +804,14 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   await wait(60);
   obs.disconnect();
 
-  // 1) 优先点悬停后新挂载/新显现的右侧小图标（无视 CSS 类名，支持纯 SVG ⊗ 图标）
+  // 1) 优先点悬停后新挂载/新显现的右侧小图标（排除下拉箭头/日历图标）
   for (const node of addedDuringHover) {
     if (!node.isConnected) continue;
     const candidate = node.matches('button, span, i, a') ? node : node.querySelector<HTMLElement>('button, span, i, a, svg');
     const target = candidate instanceof SVGElement ? (candidate.parentElement as HTMLElement | null) : candidate;
     if (!target || !isElementVisible(target)) continue;
+    const cls = `${target.className || ''} ${target.querySelector('svg')?.getAttribute('data-icon') || ''}`;
+    if (/(arrow|caret|chevron|down|up|expand|calendar)/i.test(cls)) continue;
     const r = target.getBoundingClientRect();
     if (r.width > 0 && r.width <= 36 && r.height <= 36 && r.left >= br.right - 48) {
       fireClickWithReact(target);
@@ -818,30 +820,17 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
     }
   }
 
-  // 2) 语义明确的清除按钮（兼容纯 CSS :hover 隐藏：即使未激活 :hover 也可直接点击）
+  // 2) 语义明确的清除按钮（兼容纯 CSS :hover 隐藏：即使未激活 :hover 也可直接点击；绝不盲点右侧下拉箭头 SVG）
   const explicit = box.querySelector<HTMLElement>(
-    '[class*="clear" i], [aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
+    '[class*="clear" i], [data-icon*="Close" i], [data-icon*="Clear" i], ' +
+    '[aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
   );
   if (explicit) {
-    fireClickWithReact(explicit);
+    const clickTarget = explicit instanceof SVGElement ? (explicit.parentElement as HTMLElement | null) || explicit : explicit;
+    fireClickWithReact(clickTarget);
     await wait(40);
     return true;
   }
 
-  // 3) 几何兜底：控件框最右侧 44px 内包含 SVG 或 × 的小图标（排除下拉箭头与日历图标）
-  const rightIcons = Array.from(box.querySelectorAll<HTMLElement>('button, span, i, a')).filter(el => {
-    const cls = String(el.className || '');
-    if (/(arrow|caret|chevron|down|calendar|suffix-icon-arrow)/i.test(cls)) return false;
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.width > 32 || r.height > 32) return false;
-    if (r.left < br.right - 44) return false;
-    const txt = cleanText(el.textContent || '');
-    return /^[×✕✖x]$/i.test(txt) || Boolean(el.querySelector('svg'));
-  });
-  if (rightIcons.length > 0) {
-    fireClickWithReact(rightIcons[rightIcons.length - 1]);
-    await wait(40);
-    return true;
-  }
   return false;
 }
