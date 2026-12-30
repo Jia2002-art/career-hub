@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, existsSync, readdirSync, cpSync } from 'fs';
+import { copyFileSync, mkdirSync, existsSync, readdirSync, cpSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -61,6 +61,8 @@ try {
     console.warn('⚠ PDF.js standard fonts not found, some PDF fonts may not work');
   }
 
+  // 最后一步写入完整构建标记，供本机 /api/extension/build-id 原子判定构建已全部落盘，避免构建中途触发重载
+  writeFileSync(join(distDir, '.build_id'), String(Date.now()), 'utf8');
   console.log('\n✅ 构建完成！可以加载 dist/ 目录到浏览器。');
 } catch (error) {
   console.error('构建后处理失败:', error);

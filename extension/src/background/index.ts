@@ -881,13 +881,15 @@ const BUILD_ID_URL = 'http://127.0.0.1:8000/api/extension/build-id';
 const BUILD_ID_STORAGE_KEY = '__ch_ext_build_id__';
 const BUILD_CHECK_ALARM = 'ch_check_extension_build';
 
+let isAutoReloading = false;
+
 async function checkExtensionAutoReload(): Promise<void> {
-  if (typeof chrome === 'undefined' || !chrome.runtime?.reload) return;
+  if (isAutoReloading || typeof chrome === 'undefined' || !chrome.runtime?.reload) return;
   try {
     const resp = await fetch(BUILD_ID_URL, { cache: 'no-store' });
     if (!resp.ok) return;
     const data = await resp.json() as { ok?: boolean; build_id?: string };
-    const latest = String(data?.build_id || '').trim();
+    const latest = data?.ok ? String(data.build_id || '').trim() : '';
     if (!latest) return;
 
     const stored = await chrome.storage.local.get(BUILD_ID_STORAGE_KEY);
@@ -897,8 +899,10 @@ async function checkExtensionAutoReload(): Promise<void> {
       return;
     }
     if (known !== latest) {
-      // 先写入新 build_id 再 reload，确保重载后不会死循环
+      isAutoReloading = true;
+      // 先写入新 build_id 再延迟 600ms reload，确保所有 chunk 已落盘且不会重复触发
       await chrome.storage.local.set({ [BUILD_ID_STORAGE_KEY]: latest });
+      await new Promise((resolve) => setTimeout(resolve, 600));
       chrome.runtime.reload();
     }
   } catch {

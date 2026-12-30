@@ -1348,14 +1348,19 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
     # --- 浏览器扩展（Manifest V3 本地桥接接口） ---
     @app.get("/api/extension/build-id")
     def extension_build_id() -> dict[str, Any]:
-        """返回 extension/dist 最新构建指纹，供浏览器扩展后台检测并自动热重载。"""
+        """返回 extension/dist 最新构建指纹，仅在完整构建标记 .build_id 与核心产物全部落盘后返回，防止构建中途重载报错。"""
         dist_dir = ROOT / "extension" / "dist"
-        parts: list[str] = []
+        marker = dist_dir / ".build_id"
+        if not marker.exists():
+            return {"ok": False, "build_id": ""}
         for rel in ("content.js", "background.js", "manifest.json"):
-            fp = dist_dir / rel
-            if fp.exists():
-                parts.append(str(fp.stat().st_mtime_ns))
-        return {"ok": True, "build_id": "-".join(parts)}
+            if not (dist_dir / rel).exists():
+                return {"ok": False, "build_id": ""}
+        try:
+            build_id = marker.read_text(encoding="utf-8").strip()
+        except OSError:
+            return {"ok": False, "build_id": ""}
+        return {"ok": bool(build_id), "build_id": build_id}
 
     @app.get("/api/extension/status")
     def extension_status() -> dict[str, Any]:
