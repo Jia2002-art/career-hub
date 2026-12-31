@@ -18,11 +18,26 @@ const loading = ref(true)
 const loadError = ref(false)
 let lastRequest = 0
 const q = ref('')
-const contentType = ref('')
-const season = ref('')
-const tech = ref('')
-const company = ref('')
+const contentTypes = ref<string[]>([])
+const seasons = ref<string[]>([])
+const techs = ref<string[]>([])
+const companies = ref<string[]>([])
 const onlyFav = ref(false)
+function toggleTag(list: string[], val: string) {
+  const idx = list.indexOf(val)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(val)
+  load()
+}
+function addTagFromSelect(list: string[], event: Event) {
+  const sel = event.target as HTMLSelectElement
+  const val = sel.value
+  if (val && !list.includes(val)) {
+    list.push(val)
+    load()
+  }
+  sel.value = ''
+}
 const profile = ref<UserProfile | null>(null)
 const onlyMatched = ref(false)
 const minMatch = ref<'' | 'mid' | 'strong'>('')
@@ -216,15 +231,15 @@ function avatarChar(name: string): string {
 }
 
 function hasFilter(): boolean {
-  return Boolean(q.value.trim() || contentType.value || season.value || tech.value || company.value || onlyFav.value || onlyMatched.value || minMatch.value)
+  return Boolean(q.value.trim() || contentTypes.value.length || seasons.value.length || techs.value.length || companies.value.length || onlyFav.value || onlyMatched.value || minMatch.value)
 }
 
 function clearFilters() {
   q.value = ''
-  contentType.value = ''
-  season.value = ''
-  tech.value = ''
-  company.value = ''
+  contentTypes.value = []
+  seasons.value = []
+  techs.value = []
+  companies.value = []
   onlyFav.value = false
   onlyMatched.value = false
   minMatch.value = ''
@@ -264,10 +279,10 @@ async function load() {
   try {
     const res = await api.posts({
       q: q.value.trim(),
-      content_type: contentType.value,
-      season: season.value,
-      tech: tech.value,
-      company: company.value,
+      content_type: contentTypes.value.join(','),
+      season: seasons.value.join(','),
+      tech: techs.value.join(','),
+      company: companies.value.join(','),
       favorites_only: onlyFav.value,
       matched_only: onlyMatched.value,
       min_match: minMatch.value,
@@ -627,35 +642,39 @@ onBeforeUnmount(() => {
 
     <section class="library-filters" aria-label="筛选帖子">
       <div class="filter-tabs" role="group" aria-label="内容类型">
-        <button class="tab-chip" :aria-pressed="!contentType" @click="contentType = ''; load()">
+        <button class="tab-chip" :aria-pressed="!contentTypes.length" @click="contentTypes = []; load()">
           全部 <span style="opacity:.6">{{ stats.posts }}</span>
         </button>
         <button v-for="(n, k) in props.stats.content_type" :key="k" class="tab-chip"
-                :aria-pressed="contentType === k" @click="contentType = String(k); load()">
+                :aria-pressed="contentTypes.includes(String(k))" @click="toggleTag(contentTypes, String(k))">
           {{ k }} <span style="opacity:.6">{{ n }}</span>
         </button>
       </div>
       <div class="filter-bar">
         <div class="filter-extra">
-          <select v-model="tech" class="select" aria-label="技术栈" @change="load">
-            <option value="">技术栈</option>
-            <option v-for="(n, k) in props.stats.tech_stack" :key="k" :value="k">{{ k }} ({{ n }})</option>
+          <select class="select" aria-label="添加技术栈" @change="addTagFromSelect(techs, $event)">
+            <option value="">+ 技术栈{{ techs.length ? ` (${techs.length})` : '' }}</option>
+            <option v-for="(n, k) in props.stats.tech_stack" :key="k" :value="k">{{ techs.includes(String(k)) ? '✓ ' : '' }}{{ k }} ({{ n }})</option>
           </select>
-          <select v-model="company" class="select" aria-label="公司" @change="load">
-            <option value="">公司</option>
-            <option v-for="(n, k) in props.stats.companies" :key="k" :value="k">{{ k }} ({{ n }})</option>
+          <select class="select" aria-label="添加公司" @change="addTagFromSelect(companies, $event)">
+            <option value="">+ 公司{{ companies.length ? ` (${companies.length})` : '' }}</option>
+            <option v-for="(n, k) in props.stats.companies" :key="k" :value="k">{{ companies.includes(String(k)) ? '✓ ' : '' }}{{ k }} ({{ n }})</option>
           </select>
         </div>
         <div class="season-row" role="group" aria-label="招聘季">
-          <button class="season-chip" :aria-pressed="!season" @click="season = ''; load()">全部招聘季</button>
+          <button class="season-chip" :aria-pressed="!seasons.length" @click="seasons = []; load()">全部招聘季</button>
           <button v-for="g in ['实习', '秋招', '春招', '未标注']" :key="g" class="season-chip"
-                  :aria-pressed="season === g" @click="season = g; load()">
+                  :aria-pressed="seasons.includes(g)" @click="toggleTag(seasons, g)">
             {{ g }} <span>{{ props.stats.season_groups?.[g] || 0 }}</span>
           </button>
         </div>
         <button class="btn fav-chip" :aria-pressed="onlyFav" @click="onlyFav = !onlyFav; load()">
           <HubIcon name="bookmark" />我的收藏 {{ stats.favorites || favSet.size }}
         </button>
+      </div>
+      <div v-if="techs.length || companies.length" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+        <span v-for="t in techs" :key="'t-'+t" class="chip" style="cursor:pointer" @click="toggleTag(techs, t)">技术栈：{{ t }} ×</span>
+        <span v-for="c in companies" :key="'c-'+c" class="chip" style="cursor:pointer" @click="toggleTag(companies, c)">公司：{{ c }} ×</span>
       </div>
     </section>
 

@@ -372,10 +372,10 @@ class JobStore:
         blocked = set(self._blocked_norms())
         applied = self._applied_matchers()
         kw_tokens = [t for t in re.split(r"\s+", _s(q).lower()) if t]
-        loc_q = _s(location).lower()
-        ind_q = _s(industry).lower()
-        type_q = _s(job_type).lower()
-        src_q = _s(source_id).strip()
+        loc_list = [x.strip().lower() for x in re.split(r"[,，]", _s(location)) if x.strip()]
+        ind_list = [x.strip().lower() for x in re.split(r"[,，]", _s(industry)) if x.strip()]
+        type_list = [x.strip().lower() for x in re.split(r"[,，]", _s(job_type)) if x.strip()]
+        src_list = [x.strip() for x in re.split(r"[,，]", _s(source_id)) if x.strip()]
 
         city_prefs = [re.sub(r"[省市]$", "", _s(c)).lower() for c in (target_cities or []) if _s(c)]
         role_prefs = [_s(r).lower() for r in (target_roles or []) if _s(r)]
@@ -447,13 +447,13 @@ class JobStore:
 
         items: list[dict[str, Any]] = []
         for d in available:
-            if loc_q and loc_q not in _s(d.get("location")).lower():
+            if loc_list and not any(lq in _s(d.get("location")).lower() for lq in loc_list):
                 continue
-            if ind_q and ind_q not in _s(d.get("industry")).lower():
+            if ind_list and not any(iq in _s(d.get("industry")).lower() for iq in ind_list):
                 continue
-            if type_q and type_q not in _s(d.get("job_type")).lower():
+            if type_list and not any(tq in _s(d.get("job_type")).lower() for tq in type_list):
                 continue
-            if src_q and _s(d.get("source_id")) != src_q:
+            if src_list and _s(d.get("source_id")) not in src_list:
                 continue
             if has_referral and not _s(d.get("referral_code")):
                 continue

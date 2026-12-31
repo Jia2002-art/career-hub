@@ -497,17 +497,22 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         profile = _current_profile()
         profile_active = not profile.is_empty
         q_tokens = [t for t in re.split(r"\s+", q.strip().lower()) if t]
+        ct_list = [x.strip() for x in re.split(r"[,，]", content_type) if x.strip()]
+        track_list = [x.strip() for x in re.split(r"[,，]", track) if x.strip()]
+        tech_list = [x.strip() for x in re.split(r"[,，]", tech) if x.strip()]
+        comp_list = [x.strip() for x in re.split(r"[,，]", company) if x.strip()]
+        season_list = [x.strip() for x in re.split(r"[,，]", season) if x.strip()]
         filtered = []
         for p in posts:
-            if content_type and p.content_type != content_type:
+            if ct_list and p.content_type not in ct_list:
                 continue
-            if track and track not in p.job_tracks:
+            if track_list and not any(t in p.job_tracks for t in track_list):
                 continue
-            if tech and tech not in p.tech_stack:
+            if tech_list and not any(t in p.tech_stack for t in tech_list):
                 continue
-            if company and company not in p.companies:
+            if comp_list and not any(c in p.companies for c in comp_list):
                 continue
-            if season and season_group(p.seasons) != season:
+            if season_list and season_group(p.seasons) not in season_list:
                 continue
             if favorites_only and p.fingerprint not in favs:
                 continue
