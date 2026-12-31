@@ -58,8 +58,8 @@ export class FieldMatcher {
     if (type === 'tel') {
       return { fieldType: FieldType.PHONE, confidence: 1.0 };
     }
-    if (type === 'date') {
-      if (searchText.includes('birth')) {
+    if (type === 'date' || /出生|年龄/.test(labelText)) {
+      if (searchText.includes('birth') || /出生|年龄/.test(labelText)) {
         return { fieldType: FieldType.BIRTH_DATE, confidence: 0.9 };
       }
     }
@@ -99,7 +99,7 @@ export class FieldMatcher {
       if (/名称|名字|项目名|name|title/.test(searchText) && !/公司|学校|学院|专业/.test(searchText)) {
         return { fieldType: FieldType.PROJECT_NAME, confidence: 0.98 };
       }
-      if (/职务|角色|职位|担任|role|position/.test(searchText) || (type !== 'textarea' && /^职责$/.test(labelText.trim()))) {
+      if (/职务|角色|职位|担任|role|position/.test(searchText) || (type !== 'textarea' && /^职责(\s|$)/.test(labelText.trim()))) {
         return { fieldType: FieldType.PROJECT_ROLE, confidence: 0.96 };
       }
       if (/结束|终止|to|end|finish/.test(searchText)) {
@@ -283,10 +283,16 @@ export class FieldMatcher {
       }
     }
 
-    // 如果没有找到 label[for]，尝试找父级 label
+    // 如果没有找到 label[for]，尝试找父级 label（排除像 Moka sd-Input-container 这样用 <label> 包裹输入值和下拉展示值的控件容器）
     if (!labelText) {
       const parentLabel = element.closest('label');
-      if (parentLabel) {
+      const isWidgetWrapperLabel = Boolean(
+        parentLabel && (
+          /sd-input-container|sd-select-container|input-container|select-container/i.test(String(parentLabel.className || '')) ||
+          parentLabel.querySelector('[class*="display-value"], [class*="selected-value"]')
+        )
+      );
+      if (parentLabel && !isWidgetWrapperLabel) {
         const raw = (parentLabel.textContent || '').replace(/^\s*[*＊]+\s*/, '').replace(/\s+/g, ' ').trim();
         if (!isInvalidLabel(raw)) labelText = raw;
       }
@@ -295,6 +301,7 @@ export class FieldMatcher {
       '.phoenix-select, .phoenix-input, .phoenix-date-picker, .phoenix-cascader, ' +
       '.ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
       '.el-date-editor, .ant-picker, .el-input, .ant-input-affix-wrapper, ' +
+      '[class*="sd-Dropdown-container"], [class*="sd-Select-container"], [class*="sd-Input-container"], ' +
       '[class*="date-picker"], [class*="datePicker"], [class*="select-wrap"], [class*="input-wrap"]'
     );
     const controlRect = (widgetRoot || element).getBoundingClientRect?.() || elRect;

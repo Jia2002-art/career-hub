@@ -279,7 +279,7 @@ export class FormFiller {
       const trigger = field.element.closest<HTMLElement>(
         '.phoenix-select, .ud__select__selector, .ud__select, .atsx-select-selection, .atsx-select, ' +
         '.el-select, .ant-select-selector, .ant-select, .arco-select-view, .t-select, .n-base-selection, ' +
-        '[class*="sd-Select" i], [class*="sd-Dropdown" i], [class*="sd-Input-container" i]'
+        '[class*="sd-Select-container" i], [class*="sd-Input-container" i], [class*="sd-Select" i], [class*="sd-Dropdown" i]'
       ) || field.element;
 
       let popup = await openAndCapturePopup(trigger);
@@ -328,10 +328,10 @@ export class FormFiller {
                   '[role="listbox"], [role="tree"], [role="menu"]'
                 )
               ).filter(el => {
-                if (el.contains(trigger) || trigger.contains(el)) return false;
+                if (el === field.element || el.contains(field.element)) return false;
                 const s = window.getComputedStyle(el);
                 const r = el.getBoundingClientRect();
-                return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' && r.width >= 80 && r.height >= 28;
+                return (s.position === 'fixed' || s.position === 'absolute') && s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' && r.width >= 80 && r.height >= 28;
               });
               activePopup = visiblePopups.pop() || null;
             }

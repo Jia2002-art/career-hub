@@ -69,6 +69,7 @@ function cleanLabel(raw: string): string {
   return raw
     .replace(/^\s*[*＊]+\s*/, '')
     .replace(/^\s*\d{1,2}\s*[.、．]?\s+/, '')
+    .replace(/\s*[*＊]+\s*$/, '')
     .replace(/\s*[:：]\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -116,11 +117,12 @@ export function readControlValue(el: HTMLElement, kind?: ControlKind, radioOptio
   // 自定义下拉/日期控件：仅读取紧贴当前控件的选中值节点
   const box = el.closest<HTMLElement>(
     '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], ' +
+    '[class*="sd-Select-container"], [class*="sd-Input-container"], ' +
     '.phoenix-select, .ud__select, .atsx-select, .el-select, .ant-select, .arco-select, .t-select, .n-select, .form-date-main'
   ) || el;
 
   const valNode = box.querySelector<HTMLElement>(
-    '.phoenix-select__selected, .phoenix-select__value, .phoenix-select__single, ' +
+    '[class*="sd-Input-display-value"], .phoenix-select__selected, .phoenix-select__value, .phoenix-select__single, ' +
     '.ud__select__selector__selectItem, .atsx-select-selection-selected-value, ' +
     '.ant-select-selection-item, .arco-select-view-value, .t-select__single, ' +
     '.n-base-selection-input__content, .form-ui-component-basic-text'
@@ -805,14 +807,19 @@ export async function capturePopupAfterAction(
 ): Promise<HTMLElement | null> {
   const isFloatingCandidate = (el: HTMLElement): boolean => {
     if (el === document.body || el === document.documentElement) return false;
-    if (el.contains(trigger) || trigger.contains(el)) return false;
+    if (el === trigger || el.contains(trigger)) return false;
     const s = window.getComputedStyle(el);
     if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
     const r = el.getBoundingClientRect();
     if (r.width < 80 || r.height < 36 || r.width > window.innerWidth * 0.95) return false;
+    const isFloatingPos = s.position === 'fixed' || s.position === 'absolute';
+    // 允许像 Moka Sugar Design 一样把 position:fixed/absolute 的下拉浮层挂在容器内部（只要浮层本身不包含 trigger 输入框）
+    if (trigger.contains(el)) {
+      const innerInp = trigger.querySelector('input, textarea');
+      if (!isFloatingPos || (innerInp && el.contains(innerInp))) return false;
+    }
     const role = (el.getAttribute('role') || '').toLowerCase();
     const cls = String(el.className || '');
-    const isFloatingPos = s.position === 'fixed' || s.position === 'absolute';
     const isPopupSemantic =
       role === 'listbox' || role === 'menu' || role === 'tree' || role === 'dialog' || role === 'grid' ||
       /(dropdown|popup|popover|picker-panel|picker-dropdown|calendar|select-menu|cascader-menus)/i.test(cls);
@@ -945,16 +952,33 @@ export async function pickFromPopup(popup: HTMLElement, value: string): Promise<
   });
 
   const items = semanticItems.length > 0 ? [...semanticItems, ...genericItems] : genericItems;
+  const pickDeepest = (list: HTMLElement[]): HTMLElement | undefined => {
+    if (list.length <= 1) return list[0];
+    // 优先选叶子/最内层节点（例如 Moka 的 option-label），点击后事件会沿冒泡链命中任意外层 React onClick 容器
+    const sorted = [...list].sort((a, b) => {
+      if (a.contains(b)) return 1;
+      if (b.contains(a)) return -1;
+      return a.children.length - b.children.length;
+    });
+    return sorted[0];
+  };
 
   // 1) 精确匹配（含同义词，如 硕士 ↔ 硕士研究生）
-  let hit = items.find(el => aliases.includes(norm(el.textContent || '')));
+  const exactMatches = items.filter(el => aliases.includes(norm(el.textContent || '')));
+  let hit = pickDeepest(exactMatches);
   // 2) 包含匹配（优先匹配更短/更贴近选项本身的叶子节点）
   if (!hit) {
     const partial = items.filter(el => {
       const t = norm(el.textContent || '');
       return aliases.some(a => a.length >= 2 && t.length >= 2 && (t.includes(a) || a.includes(t)));
     });
-    partial.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+    partial.sort((a, b) => {
+      const lenDiff = (a.textContent || '').length - (b.textContent || '').length;
+      if (lenDiff !== 0) return lenDiff;
+      if (a.contains(b)) return 1;
+      if (b.contains(a)) return -1;
+      return a.children.length - b.children.length;
+    });
     hit = partial[0];
   }
   if (!hit) return false;

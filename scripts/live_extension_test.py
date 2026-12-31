@@ -37,19 +37,22 @@ def _find_extension_sw(context, timeout_sec: float = 10.0):
     return None
 
 
-def _send_to_active_tab(sw, message: dict[str, Any]) -> dict[str, Any]:
+def _send_to_target_tab(sw, target_host: str, message: dict[str, Any]) -> dict[str, Any]:
     return sw.evaluate(
-        """async (msg) => {
-            const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-            const tab = tabs[0] || (await chrome.tabs.query({}))[0];
-            if (!tab || !tab.id) return { success: false, error: 'no active tab' };
+        """async ({ host, msg }) => {
+            const tabs = await chrome.tabs.query({});
+            const tab =
+                tabs.find(t => (t.url || '').includes(host)) ||
+                tabs.find(t => t.active && !(t.url || '').startsWith('http://127.0.0.1')) ||
+                tabs[0];
+            if (!tab || !tab.id) return { success: false, error: 'no target tab' };
             try {
                 return await chrome.tabs.sendMessage(tab.id, msg);
             } catch (err) {
                 return { success: false, error: String(err) };
             }
         }""",
-        message,
+        {"host": target_host, "msg": message},
     )
 
 
@@ -72,7 +75,7 @@ def _sync_career_hub_profile(sw) -> dict[str, Any]:
     )
 
 
-def _wait_for_form_inputs(page, timeout_sec: float = 15.0) -> int:
+def _wait_for_form_inputs(page, timeout_sec: float = 15.0, min_inputs: int = 10) -> int:
     deadline = time.time() + timeout_sec
     count = 0
     while time.time() < deadline:
@@ -81,7 +84,9 @@ def _wait_for_form_inputs(page, timeout_sec: float = 15.0) -> int:
                 """() => Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
                     .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length"""
             )
-            if count >= 3:
+            if count >= min_inputs:
+                # 等待 SPA 异步拉取服务器草稿数据完成，避免拉取结果回写覆盖刚填的表单
+                time.sleep(3.5)
                 return count
         except Exception:
             pass
@@ -133,27 +138,45 @@ def main() -> int:
             print(f"[sync] {json.dumps(sync_res, ensure_ascii=False)}")
 
             page = context.pages[0] if context.pages else context.new_page()
+            page.bring_to_front()
             page.goto(args.url, wait_until="domcontentloaded", timeout=30000)
 
+            from urllib.parse import urlparse
+            target_host = urlparse(args.url).netloc
+
             if args.wait_login > 0:
-                print(f"[wait-login] 请在弹出的 Edge 窗口中完成登录并进入填表页（最多等待 {args.wait_login} 秒）...")
-                time.sleep(args.wait_login)
+                print(f"[wait-login] 请在弹出的 Edge 窗口中完成登录（检测到表单出现会自动继续，最多等待 {args.wait_login} 秒）...", flush=True)
+                deadline = time.time() + args.wait_login
+                while time.time() < deadline:
+                    try:
+                        cnt = page.evaluate(
+                            """() => Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'))
+                                .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length"""
+                        )
+                        if cnt >= 10:
+                            print(f"[wait-login] 已检测到表单页（{cnt} 个控件），继续执行测试...", flush=True)
+                            time.sleep(1.5)
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(1.0)
             else:
                 visible_cnt = _wait_for_form_inputs(page, timeout_sec=15.0)
                 print(f"[page] title={page.title()!r} url={page.url} visible_inputs={visible_cnt}")
 
             actions = [a.strip().lower() for a in args.action.split(",") if a.strip()]
             for act in actions:
+                sw = _find_extension_sw(context, timeout_sec=10.0) or sw
                 if act == "diag":
-                    res = _send_to_active_tab(sw, {"type": "EXPORT_DOM_DIAGNOSTICS"})
+                    res = _send_to_target_tab(sw, target_host, {"type": "EXPORT_DOM_DIAGNOSTICS"})
                 elif act == "clear":
-                    res = _send_to_active_tab(sw, {"type": "CLEAR_FORM"})
+                    res = _send_to_target_tab(sw, target_host, {"type": "CLEAR_FORM"})
                 elif act == "fill":
-                    res = _send_to_active_tab(sw, {"type": "FILL_FORM", "payload": {"onlyEmpty": False}})
+                    res = _send_to_target_tab(sw, target_host, {"type": "FILL_FORM", "payload": {"onlyEmpty": False}})
                 elif act == "fill-empty":
-                    res = _send_to_active_tab(sw, {"type": "FILL_FORM", "payload": {"onlyEmpty": True}})
+                    res = _send_to_target_tab(sw, target_host, {"type": "FILL_FORM", "payload": {"onlyEmpty": True}})
                 elif act == "harvest":
-                    res = _send_to_active_tab(sw, {"type": "HARVEST_FILLED_FIELDS"})
+                    res = _send_to_target_tab(sw, target_host, {"type": "HARVEST_FILLED_FIELDS"})
                 else:
                     res = {"success": False, "error": f"unknown action: {act}"}
                 print(f"[action:{act}] {json.dumps(res, ensure_ascii=False, indent=2)}")

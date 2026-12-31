@@ -964,6 +964,74 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_moka_nested_sd_dropdown_leaf_click_and_label_stability(self) -> None:
+        """验证 Moka Sugar Design 嵌套浮层（挂在 sd-Dropdown-container 内部、onClick 在内层 sd-Menu-content-item）可正常点选，且填后标签不被 sd-Input-display-value 覆盖。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <section>
+          <h2>个人信息</h2>
+          <div class="field-wrap">
+            <div class="field-title">性别 *</div>
+            <div class="sd-Dropdown-container-1CigZ" id="gender-dd">
+              <label class="sd-Input-container-2S_vM sd-Select-container-1Eq4x" onclick="toggleGenderMenu()">
+                <span class="sd-Input-display-value-RwqDy" id="gender-val"></span>
+                <input id="gender-inp" type="text" class="sd-Input-input-10L0t sd-Input-has-addon-3djHe" placeholder="请选择" value="" />
+              </label>
+              <span id="gender-portal"></span>
+            </div>
+          </div>
+        </section>
+        <script>
+          function toggleGenderMenu() {
+            const portal = document.getElementById('gender-portal');
+            if (portal.children.length > 0) return;
+            const dd = document.createElement('div');
+            dd.className = 'sd-Dropdown-dropdown-GmACl';
+            dd.style.cssText = 'position:fixed;left:40px;top:110px;width:220px;height:100px;background:#fff;border:1px solid #ccc;';
+            for (const opt of ['男', '女']) {
+              const outer = document.createElement('div');
+              outer.className = 'sd-Select-common-item-3YCIH';
+              outer.style.cssText = 'height:34px;';
+              const inner = document.createElement('div');
+              inner.className = 'sd-Menu-content-item-3BOO1';
+              inner.style.cssText = 'height:34px;cursor:pointer;';
+              inner.onclick = (e) => {
+                e.stopPropagation();
+                document.getElementById('gender-val').textContent = opt;
+                portal.innerHTML = '';
+              };
+              const leaf = document.createElement('div');
+              leaf.className = 'option-label-p2B4XVc4Pn';
+              leaf.style.cssText = 'height:20px;';
+              leaf.textContent = opt;
+              inner.appendChild(leaf);
+              outer.appendChild(inner);
+              dd.appendChild(outer);
+            }
+            portal.appendChild(dd);
+          }
+        </script>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            res = page.evaluate("""() => ({
+                displayVal: document.getElementById('gender-val').textContent,
+                popupOpen: document.getElementById('gender-portal').children.length > 0,
+            })""")
+            self.assertEqual(res["displayVal"], "男")
+            self.assertFalse(res["popupOpen"])
+
+            diag = page.evaluate("() => window.__dispatchExtMsg({ type: 'EXPORT_DOM_DIAGNOSTICS' })")
+            self.assertTrue(diag["success"], diag)
+            personal = [c for c in diag["data"]["cards"] if c["section"] == "基本信息"]
+            self.assertEqual(len(personal), 1)
+            gender_field = personal[0]["fields"][0]
+            self.assertEqual(gender_field["label"], "性别")
+            self.assertTrue(gender_field["hasValue"])
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()
