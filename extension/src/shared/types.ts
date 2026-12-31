@@ -22,6 +22,10 @@ export interface UserProfile {
   skills: string[];
   certifications: CertificationInfo[];
   resume?: ResumeInfo;
+  idCardImages?: {
+    front?: { fileName: string; fileData: string };
+    back?: { fileName: string; fileData: string };
+  };
 }
 
 export interface CustomInformation {

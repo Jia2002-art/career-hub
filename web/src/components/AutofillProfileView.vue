@@ -46,6 +46,32 @@ const certifications = ref<CertificationItem[]>([])
 const skills = ref<string[]>([])
 const basicExtraRows = ref<Array<{ key: string; value: string }>>([])
 const itemExtras = ref<Record<string, Array<{ key: string; value: string }>>>({})
+const idCardAssets = ref<{ front?: { exists: boolean; file_name: string }; back?: { exists: boolean; file_name: string } }>({})
+
+async function handleIdCardUpload(side: 'front' | 'back', event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const res = await api.uploadIdCardImage(side, file)
+    idCardAssets.value = res.id_card_assets || {}
+    emit('toast', `已保存身份证${side === 'front' ? '人像面' : '国徽面'}（仅存本机）`)
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    input.value = ''
+  }
+}
+
+async function handleIdCardDelete(side: 'front' | 'back') {
+  try {
+    const res = await api.deleteIdCardImage(side)
+    idCardAssets.value = res.id_card_assets || {}
+    emit('toast', `已移除身份证${side === 'front' ? '人像面' : '国徽面'}`)
+  } catch (e) {
+    emit('toast', String(e), true)
+  }
+}
 
 function getExtraRows(id: string): Array<{ key: string; value: string }> {
   if (!itemExtras.value[id]) itemExtras.value[id] = []
@@ -75,6 +101,7 @@ async function loadAll() {
     const [res, rList] = await Promise.all([api.autofillProfile(), api.listResumes()])
     resumes.value = rList
     const p = res.profile
+    idCardAssets.value = res.id_card_assets || {}
     form.value = {
       name: p.name || '', gender: p.gender || '', phone: p.phone || '', email: p.email || '',
       birthday: p.birthday || '', political_status: p.political_status || '',
@@ -328,6 +355,28 @@ onMounted(loadAll)
         <label><span>内推码</span><input v-model="form.referral_code" placeholder="留空则优先用职位表内推码" /></label>
         <label><span>到岗时间</span><input v-model="form.available_time" placeholder="如：2027-07 / 随时" /></label>
         <label><span>身份证号（仅存本机）</span><input v-model="form.id_card" placeholder="选填，仅存本机" /></label>
+        <label>
+          <span>身份证人像面（仅存本机）</span>
+          <div class="row" style="gap:6px;align-items:center">
+            <label class="btn ghost sm" style="margin:0;cursor:pointer">
+              {{ idCardAssets.front?.exists ? '更换人像面' : '上传人像面' }}
+              <input type="file" accept="image/*" style="display:none" @change="handleIdCardUpload('front', $event)" />
+            </label>
+            <span v-if="idCardAssets.front?.exists" class="muted" style="font-size:12px">已存</span>
+            <button v-if="idCardAssets.front?.exists" type="button" class="btn ghost sm" @click="handleIdCardDelete('front')">删除</button>
+          </div>
+        </label>
+        <label>
+          <span>身份证国徽面（仅存本机）</span>
+          <div class="row" style="gap:6px;align-items:center">
+            <label class="btn ghost sm" style="margin:0;cursor:pointer">
+              {{ idCardAssets.back?.exists ? '更换国徽面' : '上传国徽面' }}
+              <input type="file" accept="image/*" style="display:none" @change="handleIdCardUpload('back', $event)" />
+            </label>
+            <span v-if="idCardAssets.back?.exists" class="muted" style="font-size:12px">已存</span>
+            <button v-if="idCardAssets.back?.exists" type="button" class="btn ghost sm" @click="handleIdCardDelete('back')">删除</button>
+          </div>
+        </label>
         <label>
           <span>默认关联简历（用于同步 PDF）</span>
           <select v-model="form.resume_id">

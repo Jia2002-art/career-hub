@@ -299,6 +299,17 @@ export const api = {
     request<AutofillProfileResponse>('/api/jobs/autofill-profile', {
       method: 'PUT', body: JSON.stringify(body),
     }),
+  uploadIdCardImage: async (side: 'front' | 'back', file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const resp = await fetch(`/api/jobs/autofill-profile/id-card/${side}`, { method: 'POST', body: fd })
+    if (!resp.ok) throw new Error(await resp.text())
+    return resp.json() as Promise<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>
+  },
+  deleteIdCardImage: (side: 'front' | 'back') =>
+    request<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>(
+      `/api/jobs/autofill-profile/id-card/${side}`, { method: 'DELETE' },
+    ),
   importResumeToAutofill: (resumeId = '') =>
     request<{
       resume_title: string

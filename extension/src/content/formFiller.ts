@@ -223,9 +223,38 @@ export class FormFiller {
       }
     }
 
+    // 若当前页存在身份证正反面 OCR 上传框（如北森 upload-ocr-front / upload-ocr-back），且本机已存图片，自动随表填入
+    filledCount += await this.fillIdCardUploads(profile, onlyEmpty);
+
     this.dismissOpenPopups();
     console.log(`Card-based filling completed: filled=${filledCount}, skipped=${skippedCount}`);
     return { filledCount, skippedCount };
+  }
+
+  private async fillIdCardUploads(profile: UserProfile, onlyEmpty: boolean): Promise<number> {
+    const imgs = profile.idCardImages;
+    if (!imgs || (!imgs.front?.fileData && !imgs.back?.fileData)) return 0;
+    let uploaded = 0;
+    const fileInputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+    for (const inp of fileInputs) {
+      if (onlyEmpty && inp.files && inp.files.length > 0) continue;
+      const lbl = inp.id ? document.querySelector(`label[for="${CSS.escape(inp.id)}"]`) : null;
+      const meta = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${lbl?.textContent || ''} ${inp.parentElement?.textContent || ''}`.toLowerCase();
+      const isFront = /(ocr.*front|id.*front|人像面|身份证正面)/i.test(meta) && !/(back|国徽面|反面|背面)/i.test(meta);
+      const isBack = /(ocr.*back|id.*back|国徽面|身份证反面|身份证背面)/i.test(meta) && !/(front|人像面|正面)/i.test(meta);
+      if (isFront && imgs.front?.fileData) {
+        try {
+          await this.uploadResume(inp, imgs.front.fileData, imgs.front.fileName || 'id_card_front.jpg');
+          uploaded += 1;
+        } catch { /* ignore */ }
+      } else if (isBack && imgs.back?.fileData) {
+        try {
+          await this.uploadResume(inp, imgs.back.fileData, imgs.back.fileName || 'id_card_back.jpg');
+          uploaded += 1;
+        } catch { /* ignore */ }
+      }
+    }
+    return uploaded;
   }
 
   private async fillCardField(field: FormFieldNode, value: string): Promise<boolean> {

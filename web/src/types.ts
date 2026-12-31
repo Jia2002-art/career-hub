@@ -689,6 +689,10 @@ export interface AutofillProfileResponse {
   profile: AutofillProfile
   fields: AutofillProfileField[]
   ready: boolean
+  id_card_assets?: {
+    front?: { exists: boolean; file_name: string }
+    back?: { exists: boolean; file_name: string }
+  }
 }
 
 export interface AutofillEntry {
