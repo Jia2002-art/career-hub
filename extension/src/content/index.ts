@@ -270,8 +270,21 @@ async function handleUploadResumeOnly(): Promise<{ uploadedCount: number; fileNa
   if (fileInputs.length === 0) {
     throw new Error('当前页面未检测到简历上传框（<input type="file">）');
   }
+  // 优先只传到明确的「上传简历」框（如 #resumeKey），避免同时误传到「上传附件 / 上传照片 / 作品集」
+  const scoreResumeInput = (inp: HTMLInputElement): number => {
+    const meta = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${inp.parentElement?.parentElement?.textContent || ''}`.toLowerCase();
+    let score = 0;
+    if (/resume|cv|简历/.test(meta)) score += 10;
+    if (/附件|作品|照片|头像|portrait|avatar|photo/.test(meta) && !/上传简历|简历格式/.test(meta)) score -= 8;
+    if (/video\/|audio\//.test(inp.accept || '')) score -= 6;
+    return score;
+  };
+  const sortedInputs = [...fileInputs].sort((a, b) => scoreResumeInput(b) - scoreResumeInput(a));
+  const targets = sortedInputs.length > 1 && scoreResumeInput(sortedInputs[0]) > scoreResumeInput(sortedInputs[1])
+    ? [sortedInputs[0]]
+    : sortedInputs;
   let uploadedCount = 0;
-  for (const fileInput of fileInputs) {
+  for (const fileInput of targets) {
     try {
       await formFiller.uploadResume(
         fileInput,
@@ -477,6 +490,7 @@ function harvestFilledFields(): Array<{ label: string; value: string; section: s
         !value ||
         !label ||
         label === value ||
+        (/手机|电话|phone/i.test(label) && /^\+\d{1,4}$/.test(value)) ||
         /^\d{4}[-/.年]\d{1,2}/.test(label) ||
         /^(请输入|请选择|搜索|验证码|切换语言|中文|english|删除|添加)/i.test(label)
       ) {

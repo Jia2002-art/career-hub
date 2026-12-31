@@ -28,7 +28,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     'idnumber', 'cardnumber', '证件号'
   ],
   [FieldType.CURRENT_ADDRESS]: [
-    '所在地', '现居地', '现居城市', '现居住地', '目前所在地', '当前所在地',
+    '所在地', '所在城市', '现居地', '现居城市', '现居住地', '目前所在地', '当前所在地',
     '居住地', 'current_city', 'currentcity', 'current_address', 'currentaddress'
   ],
   [FieldType.HOMETOWN]: [

@@ -164,11 +164,41 @@ def main() -> int:
                 visible_cnt = _wait_for_form_inputs(page, timeout_sec=15.0)
                 print(f"[page] title={page.title()!r} url={page.url} visible_inputs={visible_cnt}")
 
-            actions = [a.strip().lower() for a in args.action.split(",") if a.strip()]
-            for act in actions:
+            actions = [a.strip() for a in args.action.split(",") if a.strip()]
+            for act_raw in actions:
+                act = act_raw.lower()
                 sw = _find_extension_sw(context, timeout_sec=10.0) or sw
+                if act.startswith("shot:"):
+                    tag = act_raw.split(":", 1)[1].strip() or "step"
+                    p = Path("data") / f"live_{tag}.png"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(p), full_page=True)
+                    print(f"[shot:{tag}] saved to {p}", flush=True)
+                    continue
+                if act == "popups":
+                    popups = page.evaluate(
+                        """() => {
+                            const out = [];
+                            for (const el of document.querySelectorAll('div, ul, section, [role="listbox"], [role="menu"]')) {
+                                const s = getComputedStyle(el);
+                                if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') continue;
+                                if (s.position !== 'fixed' && s.position !== 'absolute') continue;
+                                const r = el.getBoundingClientRect();
+                                if (r.width < 80 || r.height < 28 || r.width > window.innerWidth * 0.9) continue;
+                                const cls = String(el.className || '');
+                                if (!/(dropdown|popup|popover|menu|listbox|select-menu|calendar|picker)/i.test(cls) &&
+                                    !['listbox', 'menu', 'tree'].includes((el.getAttribute('role') || '').toLowerCase())) continue;
+                                out.push({ cls: cls.slice(0, 120), rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }, text: (el.innerText || '').trim().slice(0, 120) });
+                            }
+                            return out;
+                        }"""
+                    )
+                    print(f"[action:popups] {json.dumps(popups, ensure_ascii=False, indent=2)}", flush=True)
+                    continue
                 if act == "diag":
                     res = _send_to_target_tab(sw, target_host, {"type": "EXPORT_DOM_DIAGNOSTICS"})
+                elif act == "upload":
+                    res = _send_to_target_tab(sw, target_host, {"type": "UPLOAD_RESUME_ONLY"})
                 elif act == "clear":
                     res = _send_to_target_tab(sw, target_host, {"type": "CLEAR_FORM"})
                 elif act == "fill":
@@ -179,8 +209,8 @@ def main() -> int:
                     res = _send_to_target_tab(sw, target_host, {"type": "HARVEST_FILLED_FIELDS"})
                 else:
                     res = {"success": False, "error": f"unknown action: {act}"}
-                print(f"[action:{act}] {json.dumps(res, ensure_ascii=False, indent=2)}")
-                time.sleep(0.8)
+                print(f"[action:{act}] {json.dumps(res, ensure_ascii=False, indent=2)}", flush=True)
+                time.sleep(1.0)
 
             shot_path = Path(args.screenshot)
             shot_path.parent.mkdir(parents=True, exist_ok=True)

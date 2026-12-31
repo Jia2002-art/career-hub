@@ -47,7 +47,7 @@ export class FieldMatcher {
     if (
       type === 'password' ||
       /验证码|紧急联系人|推荐人|密码|captcha|one-time-code|password/i.test(nonAutoText) ||
-      /^是否/.test(labelText.trim())
+      (/^是否/.test(labelText.trim()) && !/是否全日制/.test(labelText.trim()))
     ) {
       return { fieldType: FieldType.UNKNOWN, confidence: 0 };
     }
@@ -69,7 +69,7 @@ export class FieldMatcher {
 
     // 字节等站点会使用 education_type 作为学历类型字段名。
     // 必须在通用的 education/school 模式前精确判断，避免被误识别成学校。
-    if (/学历类型|学习形式|培养方式|education[_\s-]?type|study[_\s-]?type/.test(searchText)) {
+    if (/学历类型|学习形式|培养方式|是否全日制|education[_\s-]?type|study[_\s-]?type/.test(searchText)) {
       return { fieldType: FieldType.EDUCATION_TYPE, confidence: 1.0 };
     }
 

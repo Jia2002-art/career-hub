@@ -347,18 +347,31 @@ export class FormFiller {
         }
       }
 
-      // 多级地区树 / 级联下拉框（如第一级为「中国大陆」，展开后再匹配省/市）
+      // 多级地区树 / 级联下拉框（如飞书「中国大陆 → 省 → 市」或 Moka「省份 → 城市 → 县区 + 确认」）
       if (popup && popup.isConnected && /[\u4e00-\u9fa5]{2,}/.test(value)) {
         const txt = popup.textContent || '';
-        if (/中国大陆|中国/.test(txt) && !txt.includes(value)) {
-          const expanded = await pickFromPopup(popup, '中国大陆') || await pickFromPopup(popup, '中国');
-          if (expanded) {
-            await this.wait(280);
-            const parts = value.length >= 4 ? [value.slice(0, 2), value.slice(2), value] : [value];
-            for (const part of parts) {
-              if (await pickFromPopup(popup, part)) {
-                await this.wait(220);
-              }
+        const isChinaRoot = /中国大陆|中国/.test(txt) && !/省份/.test(txt) && !txt.includes(value);
+        const isProvinceCascader = /省份/.test(txt) && /热门地区|城市/.test(txt);
+        if (isChinaRoot || isProvinceCascader) {
+          if (isChinaRoot) {
+            await (pickFromPopup(popup, '中国大陆') || pickFromPopup(popup, '中国'));
+            await this.wait(260);
+          }
+          const parts = value.length >= 4 ? [value.slice(0, 2), value.slice(2), value] : [value];
+          let pickedAny = false;
+          for (const part of parts) {
+            if (await pickFromPopup(popup, part)) {
+              pickedAny = true;
+              await this.wait(240);
+            }
+          }
+          if (pickedAny) {
+            const confirmBtn = Array.from(popup.querySelectorAll<HTMLElement>('button, span, div')).find(
+              el => el.children.length === 0 && /^(确认|确定)$/.test((el.textContent || '').trim())
+            );
+            if (confirmBtn) {
+              confirmBtn.click();
+              await this.wait(150);
             }
             this.dismissOpenPopups(field.element);
             return true;
@@ -417,7 +430,10 @@ export class FormFiller {
           continue;
         }
         if (field.readOnly || field.kind === 'combobox' || field.kind === 'date') {
-          const box = field.element.closest<HTMLElement>('.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker');
+          const box = field.element.closest<HTMLElement>(
+            '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker, ' +
+            '[class*="sd-Select-container"], [class*="sd-Input-container"]'
+          );
           if (box) attemptedBoxes.add(box);
           if (await tryClickRightEdgeClearIcon(field.element)) {
             cleared += 1;
@@ -440,7 +456,10 @@ export class FormFiller {
 
     // 兜底：任何未在卡片扫描内但带清除图标的自定义下拉/日期控件
     const extraBoxes = Array.from(
-      document.querySelectorAll<HTMLElement>('.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker')
+      document.querySelectorAll<HTMLElement>(
+        '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .ant-select, .el-date-editor, .ant-picker, ' +
+        '[class*="sd-Select-container"], [class*="sd-Input-container"]'
+      )
     );
     for (const box of extraBoxes) {
       if (attemptedBoxes.has(box)) continue;
@@ -498,6 +517,7 @@ export class FormFiller {
 
       const delBtn = row.querySelector<HTMLElement>(
         '[class*="delete" i], [class*="remove" i], [class*="trash" i], [class*="close" i], [class*="clear" i], ' +
+        '[class*="icondelete" i], [class*="iconremove" i], [class*="iconclose" i], [class*="iconclear" i], ' +
         '[aria-label*="删除"], [aria-label*="移除"], [aria-label*="清除"], [title*="删除"], [title*="移除"]'
       ) || Array.from(row.querySelectorAll<HTMLElement>('button, a, span, i')).find(el => {
         const t = (el.textContent || '').trim();
@@ -1382,8 +1402,13 @@ export class FormFiller {
       if (active && active !== document.body && typeof active.blur === 'function') {
         active.blur();
       }
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      const escInit = { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true };
+      el?.dispatchEvent(new KeyboardEvent('keydown', escInit));
+      document.dispatchEvent(new KeyboardEvent('keydown', escInit));
+      window.dispatchEvent(new KeyboardEvent('keydown', escInit));
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, view: window }));
       document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, view: window }));
       document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
       document.body.click();
     } catch {
@@ -1557,11 +1582,11 @@ export class FormFiller {
         return true;
       }
     } else {
-      // 2) 若面板头部自带上一年/下一年按钮（如北森 .phoenix-calendar-prev-year-btn / AntD super-prev），优先翻年保持在月份视图
+      // 2) 若面板头部自带上一年/下一年按钮（如北森 .phoenix-calendar-prev-year-btn / AntD super-prev / Moka icondoubleLeft），优先翻年保持在月份视图
       const initialYear = readDisplayedYear(popup);
       let adjustedByArrows = false;
-      if (initialYear !== null && initialYear !== targetYear && Math.abs(targetYear - initialYear) <= 10) {
-        for (let step = 0; step < 12; step += 1) {
+      if (initialYear !== null && initialYear !== targetYear && Math.abs(targetYear - initialYear) <= 30) {
+        for (let step = 0; step < 32; step += 1) {
           const curYear = readDisplayedYear(popup);
           if (curYear === null || curYear === targetYear) {
             adjustedByArrows = curYear === targetYear;
@@ -1570,14 +1595,14 @@ export class FormFiller {
           const goPrev = targetYear < curYear;
           const btn = popup.querySelector<HTMLElement>(
             goPrev
-              ? '.phoenix-calendar-prev-year-btn, .el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
-              : '.phoenix-calendar-next-year-btn, .el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
+              ? '.phoenix-calendar-prev-year-btn, .el-icon-d-arrow-left, .ant-picker-header-super-prev-btn, [class*="icondoubleLeft" i], [class*="super-prev"], [class*="prev-year"], [class*="prevYear"], [aria-label*="前一年"], [aria-label*="上一年"], [title*="前一年"], [title*="上一年"]'
+              : '.phoenix-calendar-next-year-btn, .el-icon-d-arrow-right, .ant-picker-header-super-next-btn, [class*="icondoubleRight" i], [class*="super-next"], [class*="next-year"], [class*="nextYear"], [aria-label*="后一年"], [aria-label*="下一年"], [title*="后一年"], [title*="下一年"]'
           );
           if (!btn) break;
           btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
           btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
           btn.click();
-          await this.wait(90);
+          await this.wait(60);
         }
       }
       // 3) 若未通过箭头翻年到位，再尝试点击标题上的年份（如 2026年）切到年份网格选年

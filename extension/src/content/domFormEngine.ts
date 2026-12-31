@@ -1019,7 +1019,8 @@ function fireClickWithReact(el: HTMLElement): void {
 export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<boolean> {
   const innerBox = control.closest<HTMLElement>(
     '.ud__select, .atsx-select, .ud__picker, .atsx-picker, .el-select, .el-date-editor, ' +
-    '.ant-select, .ant-picker, .arco-select, .arco-picker, [class*="select"], [class*="picker"], [class*="date"]'
+    '.ant-select, .ant-picker, .arco-select, .arco-picker, ' +
+    '[class*="sd-Select-container"], [class*="sd-Input-container"], [class*="select"], [class*="picker"], [class*="date"]'
   ) || control.parentElement;
   if (!innerBox) return false;
 
@@ -1138,7 +1139,8 @@ export async function tryClickRightEdgeClearIcon(control: HTMLElement): Promise<
   const explicit = Array.from(
     box.querySelectorAll<HTMLElement>(
       '[data-cy="clear"], [class*="selection__clear" i], [class*="__clear" i], [class*="clear-icon" i], ' +
-      '[class*="clear-btn" i], [class*="clearBtn" i], [data-icon*="Close" i], [data-icon*="Clear" i], ' +
+      '[class*="clear-btn" i], [class*="clearBtn" i], [class*="iconclear" i], [class*="input-clear" i], ' +
+      '[class*="select-clear" i], [class*="-clear-" i], [data-icon*="Close" i], [data-icon*="Clear" i], ' +
       '[aria-label*="清除"], [aria-label*="清空"], [aria-label*="clear" i], [title*="清除"], [title*="清空"]'
     )
   ).find(el =>

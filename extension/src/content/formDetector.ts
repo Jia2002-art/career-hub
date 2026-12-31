@@ -36,13 +36,14 @@ export function isSelectableReadOnly(element: HTMLElement): boolean {
     return true;
   }
   const placeholder = (element.getAttribute('placeholder') || '').trim();
-  if (/请选择|选择|select/i.test(placeholder)) {
+  if (/请选择|选择|select|出生|日期|年月/i.test(placeholder)) {
     return true;
   }
   return Boolean(
     element.closest(
       '.ud__select, .el-select, .ant-select, .arco-select, .t-select, .n-select, ' +
-      '.el-cascader, .el-date-editor, .ant-picker, [class*="select"], [class*="picker"], [class*="cascader"]'
+      '.el-cascader, .el-date-editor, .ant-picker, ' +
+      '[class*="sd-Dropdown-container"], [class*="sd-picker"], [class*="select"], [class*="picker"], [class*="cascader"]'
     )
   );
 }
