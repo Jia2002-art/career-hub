@@ -313,8 +313,13 @@ export class FormFiller {
         return true;
       }
 
-      // 可搜索下拉框（如飞书 学校/所在地、Moka sd-Select）：先往内部搜索框输入关键词触发筛选列表，轮询等待候选出现后再点选具体项
+      // 可搜索下拉框（如飞书 学校/所在地、北森弹窗内搜索框 phoenix-input--hasPrefix、Moka sd-Select）：
+      // 若已打开的弹窗内部自带搜索输入框，优先往弹窗内搜索框输入关键词！
+      const popupSearchInput = popup?.isConnected
+        ? popup.querySelector<HTMLInputElement>('input:not([type="hidden"]):not([readonly])')
+        : null;
       const searchInput =
+        popupSearchInput ||
         (field.element instanceof HTMLInputElement && !field.element.readOnly ? field.element : null) ||
         trigger.querySelector<HTMLInputElement>('input:not([type="hidden"]):not([readonly])');
       if (searchInput) {
@@ -372,11 +377,13 @@ export class FormFiller {
         }
       }
 
-      // 多级地区树 / 级联下拉框（如飞书「中国大陆 → 省 → 市」或 Moka「省份 → 城市 → 县区 + 确认」）
+      // 多级地区树 / 级联下拉框（如飞书「中国大陆 → 省 → 市」、北森/Moka「省份 → 城市 → 县区 + 确认」）
       if (popup && popup.isConnected && /[\u4e00-\u9fa5]{2,}/.test(value)) {
         const txt = popup.textContent || '';
         const isChinaRoot = /中国大陆|中国/.test(txt) && !/省份/.test(txt) && !txt.includes(value);
-        const isProvinceCascader = /省份/.test(txt) && /热门地区|城市/.test(txt);
+        const isProvinceCascader =
+          (/省份/.test(txt) && /热门地区|城市/.test(txt)) ||
+          (/(北京|上海|广东|江苏|浙江)/.test(txt) && /(河南|河北|山东|四川|湖北|安徽|福建)/.test(txt));
         if (isChinaRoot || isProvinceCascader) {
           if (isChinaRoot) {
             await (pickFromPopup(popup, '中国大陆') || pickFromPopup(popup, '中国'));
