@@ -357,21 +357,62 @@ export class FormFiller {
             await (pickFromPopup(popup, '中国大陆') || pickFromPopup(popup, '中国'));
             await this.wait(260);
           }
-          const parts = value.length >= 4 ? [value.slice(0, 2), value.slice(2), value] : [value];
+          const cityToProv: Record<string, string> = {
+            苏州: '江苏', 南京: '江苏', 无锡: '江苏', 常州: '江苏', 南通: '江苏', 徐州: '江苏', 扬州: '江苏',
+            杭州: '浙江', 宁波: '浙江', 温州: '浙江', 嘉兴: '浙江', 绍兴: '浙江', 金华: '浙江',
+            广州: '广东', 深圳: '广东', 东莞: '广东', 佛山: '广东', 珠海: '广东', 惠州: '广东', 中山: '广东',
+            商丘: '河南', 郑州: '河南', 洛阳: '河南', 开封: '河南', 新乡: '河南', 南阳: '河南',
+            武汉: '湖北', 成都: '四川', 西安: '陕西', 长沙: '湖南', 合肥: '安徽', 芜湖: '安徽',
+            济南: '山东', 青岛: '山东', 烟台: '山东', 福州: '福建', 厦门: '福建', 泉州: '福建',
+            沈阳: '辽宁', 大连: '辽宁', 哈尔滨: '黑龙江', 长春: '吉林', 昆明: '云南', 贵阳: '贵州',
+            南宁: '广西', 海口: '海南', 石家庄: '河北', 太原: '山西', 南昌: '江西', 兰州: '甘肃',
+            呼和浩特: '内蒙古', 银川: '宁夏', 西宁: '青海', 乌鲁木齐: '新疆', 拉萨: '西藏',
+          };
+          const cleanVal = value.replace(/[省市区县]$/, '');
+          let parts: string[];
+          if (value.length >= 4) {
+            parts = [value.slice(0, 2), value.slice(2), value];
+          } else if (cityToProv[cleanVal]) {
+            parts = [cityToProv[cleanVal], cleanVal];
+          } else {
+            parts = [cleanVal];
+          }
           let pickedAny = false;
           for (const part of parts) {
             if (await pickFromPopup(popup, part)) {
               pickedAny = true;
-              await this.wait(240);
+              await this.wait(260);
             }
           }
           if (pickedAny) {
-            const confirmBtn = Array.from(popup.querySelectorAll<HTMLElement>('button, span, div')).find(
-              el => el.children.length === 0 && /^(确认|确定)$/.test((el.textContent || '').trim())
-            );
-            if (confirmBtn) {
-              confirmBtn.click();
-              await this.wait(150);
+            const clickConfirm = async (): Promise<boolean> => {
+              const btn = Array.from(popup!.querySelectorAll<HTMLElement>('button, span, div')).find(
+                el => el.children.length === 0 && /^(确认|确定)$/.test((el.textContent || '').trim())
+              );
+              if (!btn) return false;
+              const target = btn.closest<HTMLElement>('button') || btn;
+              if ((target as HTMLButtonElement).disabled) return false;
+              target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+              target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+              target.click();
+              await this.wait(200);
+              return !popup!.isConnected || window.getComputedStyle(popup!).display === 'none';
+            };
+            const closed = await clickConfirm();
+            // 若 Moka 三级省市区强制要求选到县区才启用「确认」，自动点选第一个区县再确认
+            if (!closed && popup.isConnected && /县区/.test(popup.textContent || '')) {
+              const firstDist = Array.from(popup.querySelectorAll<HTMLElement>('div, span, li')).find(el => {
+                if (el.children.length > 0) return false;
+                const t = (el.textContent || '').trim();
+                return t.length >= 2 && t.length <= 12 && /(区|县|市|园区)$/.test(t) && !/^(县区|城市|省份|热门地区|北京市|上海市|深圳市|杭州市)$/.test(t);
+              });
+              if (firstDist) {
+                firstDist.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+                firstDist.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+                firstDist.click();
+                await this.wait(220);
+                await clickConfirm();
+              }
             }
             this.dismissOpenPopups(field.element);
             return true;
@@ -1463,11 +1504,12 @@ export class FormFiller {
     if (!parsed) return false;
     const { year: targetYear, month: targetMonth, day: targetDay, yearOnly } = parsed;
 
-    // 飞书 .atsx-date-picker-period-month-label 需要直接点击左半/右半自身；北森日期控件外层是 .phoenix-select
+    // 飞书 .atsx-date-picker-period-month-label 需要直接点击左半/右半自身；北森/Moka 日期控件外层是 .phoenix-select / sd-Select-container
     const trigger = element.matches('.atsx-date-picker-period-month-label')
       ? element
       : (element.closest<HTMLElement>(
-          '.phoenix-date-picker, .phoenix-select, .el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
+          '.phoenix-date-picker, .phoenix-select, .el-date-editor, .ant-picker, .arco-picker, .t-date-picker, .n-date-picker, ' +
+          '[class*="sd-Select-container"], [class*="sd-Input-container"], [class*="date-picker"], [class*="datePicker"], [class*="picker"]'
         ) || element);
     const diffPopup = await openAndCapturePopup(trigger);
 
@@ -1475,7 +1517,7 @@ export class FormFiller {
       if (diffPopup && diffPopup.isConnected) {
         const s = window.getComputedStyle(diffPopup);
         const r = diffPopup.getBoundingClientRect();
-        if (s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 100 && r.height >= 100) {
+        if (s.display !== 'none' && s.visibility !== 'hidden' && r.width >= 48 && r.height >= 36) {
           return diffPopup;
         }
       }

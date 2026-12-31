@@ -811,7 +811,7 @@ export async function capturePopupAfterAction(
     const s = window.getComputedStyle(el);
     if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
     const r = el.getBoundingClientRect();
-    if (r.width < 80 || r.height < 36 || r.width > window.innerWidth * 0.95) return false;
+    if (r.width < 48 || r.height < 36 || r.width > window.innerWidth * 0.95) return false;
     const isFloatingPos = s.position === 'fixed' || s.position === 'absolute';
     // 允许像 Moka Sugar Design 一样把 position:fixed/absolute 的下拉浮层挂在容器内部（只要浮层本身不包含 trigger 输入框）
     if (trigger.contains(el)) {
