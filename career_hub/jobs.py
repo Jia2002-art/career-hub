@@ -351,18 +351,49 @@ class JobStore:
             row = conn.execute("SELECT * FROM job_items WHERE id = ?", (job_id,)).fetchone()
         return dict(row) if row else None
 
-    # ---------- 推荐（最新优先） ----------
-    def recommendations(self, q: str = "", limit: int = 100, offset: int = 0) -> dict[str, Any]:
+    # ---------- 推荐（支持多维筛选 + 画像匹配打分 + 排序） ----------
+    def recommendations(
+        self,
+        q: str = "",
+        limit: int = 100,
+        offset: int = 0,
+        *,
+        location: str = "",
+        industry: str = "",
+        job_type: str = "",
+        source_id: str = "",
+        has_referral: bool = False,
+        has_url: bool = False,
+        sort: str = "latest",
+        target_cities: list[str] | None = None,
+        target_roles: list[str] | None = None,
+        target_companies: list[str] | None = None,
+    ) -> dict[str, Any]:
         blocked = set(self._blocked_norms())
         applied = self._applied_matchers()
-        kw = _s(q).lower()
+        kw_tokens = [t for t in re.split(r"\s+", _s(q).lower()) if t]
+        loc_q = _s(location).lower()
+        ind_q = _s(industry).lower()
+        type_q = _s(job_type).lower()
+        src_q = _s(source_id).strip()
+
+        city_prefs = [re.sub(r"[省市]$", "", _s(c)).lower() for c in (target_cities or []) if _s(c)]
+        role_prefs = [_s(r).lower() for r in (target_roles or []) if _s(r)]
+        comp_prefs = [norm_company(c) for c in (target_companies or []) if _s(c)]
+
         with self._connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM job_items ORDER BY discovered_at DESC, rowid DESC"
             ).fetchall()
-        items: list[dict[str, Any]] = []
+
+        available: list[dict[str, Any]] = []
         filtered_applied = 0
         filtered_blocked = 0
+        loc_counts: dict[str, int] = {}
+        ind_counts: dict[str, int] = {}
+        type_counts: dict[str, int] = {}
+        src_counts: dict[str, tuple[str, int]] = {}
+
         for r in rows:
             d = dict(r)
             if d["registered_at"] or d["skip_reason"] == "applied" or _matches_applied(
@@ -373,16 +404,86 @@ class JobStore:
             if d["company_norm"] in blocked or d["skip_reason"] == "blocked":
                 filtered_blocked += 1
                 continue
-            if kw and kw not in " ".join((d["company"], d["position"], d["location"],
-                                          d["industry"], d["job_type"], d["note"])).lower():
+
+            # 统计可用池的分面选项
+            for part in re.split(r"[/、,，\s]+", _s(d.get("location"))):
+                part = re.sub(r"市$", "", part.strip())
+                if 2 <= len(part) <= 8:
+                    loc_counts[part] = loc_counts.get(part, 0) + 1
+            ind_val = _s(d.get("industry"))
+            if ind_val:
+                ind_counts[ind_val] = ind_counts.get(ind_val, 0) + 1
+            jt_val = _s(d.get("job_type"))
+            if jt_val:
+                type_counts[jt_val] = type_counts.get(jt_val, 0) + 1
+            sid = _s(d.get("source_id"))
+            if sid:
+                sname, scnt = src_counts.get(sid, (_s(d.get("source_name")) or sid, 0))
+                src_counts[sid] = (sname, scnt + 1)
+
+            # 计算职位与个人求职意向的匹配分
+            score = 0
+            reasons: list[str] = []
+            pos_blob = f"{d['position']} {d['industry']} {d['note']}".lower()
+            loc_blob = _s(d.get("location")).lower()
+            if comp_prefs and any(cp and cp in d["company_norm"] for cp in comp_prefs):
+                score += 4
+                reasons.append("目标公司")
+            if role_prefs:
+                for rp in role_prefs:
+                    rp_parts = [p for p in re.split(r"[/、,，\s]+", rp) if len(p) >= 2] or [rp]
+                    if any(p in pos_blob for p in rp_parts):
+                        score += 4
+                        reasons.append("意向岗位")
+                        break
+            if city_prefs and any(cp and cp in loc_blob for cp in city_prefs):
+                score += 3
+                reasons.append("意向城市")
+            if _s(d.get("referral_code")):
+                score += 1
+            d["match_score"] = score
+            d["match_reasons"] = reasons
+            available.append(d)
+
+        items: list[dict[str, Any]] = []
+        for d in available:
+            if loc_q and loc_q not in _s(d.get("location")).lower():
                 continue
+            if ind_q and ind_q not in _s(d.get("industry")).lower():
+                continue
+            if type_q and type_q not in _s(d.get("job_type")).lower():
+                continue
+            if src_q and _s(d.get("source_id")) != src_q:
+                continue
+            if has_referral and not _s(d.get("referral_code")):
+                continue
+            if has_url and not _s(d.get("url")):
+                continue
+            if kw_tokens:
+                hay = " ".join((d["company"], d["position"], d["location"],
+                                d["industry"], d["job_type"], d["note"], d["referral_code"])).lower()
+                if not all(t in hay for t in kw_tokens):
+                    continue
             items.append(d)
-        # 按表内更新时间倒序；没有更新时间的信息源回退到导入时间；同时间保持原导入顺序
-        items.sort(key=lambda d: d.get("source_updated_at") or d.get("discovered_at") or "", reverse=True)
+
+        if sort == "match":
+            items.sort(
+                key=lambda d: (d.get("match_score", 0), d.get("source_updated_at") or d.get("discovered_at") or ""),
+                reverse=True,
+            )
+        else:
+            items.sort(key=lambda d: d.get("source_updated_at") or d.get("discovered_at") or "", reverse=True)
+
         total = len(items)
         return {
             "items": items[offset:offset + max(1, min(limit, 500))],
             "total": total,
+            "facets": {
+                "locations": [k for k, _ in sorted(loc_counts.items(), key=lambda x: x[1], reverse=True)[:24]],
+                "industries": [k for k, _ in sorted(ind_counts.items(), key=lambda x: x[1], reverse=True)[:20]],
+                "job_types": [k for k, _ in sorted(type_counts.items(), key=lambda x: x[1], reverse=True)[:12]],
+                "sources": [{"id": sid, "name": sname, "count": scnt} for sid, (sname, scnt) in src_counts.items()],
+            },
             "stats": {
                 "total_collected": len(rows),
                 "blocked_companies": len(blocked),

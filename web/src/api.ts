@@ -287,8 +287,17 @@ export const api = {
       blocked: number; dedup_applied: number; invalid: number }>('/api/jobs/sync', {
       method: 'POST', body: JSON.stringify({ url }),
     }),
-  jobRecommendations: (q = '') =>
-    request<JobRecommendations>(`/api/jobs/recommendations?q=${encodeURIComponent(q)}`),
+  jobRecommendations: (params: string | Record<string, string | number | boolean> = '') => {
+    const qs = new URLSearchParams()
+    if (typeof params === 'string') {
+      if (params) qs.set('q', params)
+    } else {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== '' && v !== false && v !== undefined && v !== null) qs.set(k, String(v))
+      })
+    }
+    return request<JobRecommendations>(`/api/jobs/recommendations?${qs.toString()}`)
+  },
   blockedCompanies: () => request<{ items: BlockedCompany[] }>('/api/jobs/blocked'),
   blockCompany: (company: string, reason = '不感兴趣') =>
     request<{ company: string }>('/api/jobs/block', {

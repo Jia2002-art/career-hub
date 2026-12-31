@@ -16,6 +16,27 @@ const recs = ref<JobRecommendations>({
 })
 const blocked = ref<BlockedCompany[]>([])
 const query = ref('')
+const filterLocation = ref('')
+const filterIndustry = ref('')
+const filterJobType = ref('')
+const filterSourceId = ref('')
+const onlyReferral = ref(false)
+const onlyHasUrl = ref(false)
+const sortBy = ref<'latest' | 'match'>('latest')
+const hasJobFilter = computed(() => Boolean(
+  query.value.trim() || filterLocation.value || filterIndustry.value || filterJobType.value || filterSourceId.value || onlyReferral.value || onlyHasUrl.value
+))
+function clearJobFilters() {
+  query.value = ''
+  filterLocation.value = ''
+  filterIndustry.value = ''
+  filterJobType.value = ''
+  filterSourceId.value = ''
+  onlyReferral.value = false
+  onlyHasUrl.value = false
+  sortBy.value = 'latest'
+  loadAll()
+}
 const busy = ref(false)
 const showAdd = ref(false)
 const showSchedule = ref(false)
@@ -140,7 +161,18 @@ async function runScheduleNow() {
 async function loadAll() {
   try {
     const [s, r, b] = await Promise.all([
-      api.jobSources(), api.jobRecommendations(query.value), api.blockedCompanies(),
+      api.jobSources(),
+      api.jobRecommendations({
+        q: query.value.trim(),
+        location: filterLocation.value,
+        industry: filterIndustry.value,
+        job_type: filterJobType.value,
+        source_id: filterSourceId.value,
+        has_referral: onlyReferral.value,
+        has_url: onlyHasUrl.value,
+        sort: sortBy.value,
+      }),
+      api.blockedCompanies(),
     ])
     sources.value = s.items
     recs.value = r
@@ -570,14 +602,46 @@ onMounted(() => {
     <div class="jobs-section">
       <div class="side-head">
         <strong>推荐职位（{{ recs.total }}）</strong>
-        <div class="row">
-          <input v-model="query" type="text" class="jobs-search" placeholder="搜索公司 / 岗位 / 地点"
+        <div class="row" style="flex-wrap:wrap;gap:6px">
+          <input v-model="query" type="text" class="jobs-search" placeholder="空格分隔多关键词（如：苏州 后端）"
                  @keyup.enter="search" />
           <button class="btn ghost sm" @click="search">搜索</button>
         </div>
       </div>
+      <div class="card" style="padding:10px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <select v-model="filterLocation" class="select" style="width:auto;font-size:12px" @change="loadAll">
+          <option value="">全部城市</option>
+          <option v-for="loc in recs.facets?.locations || []" :key="loc" :value="loc">{{ loc }}</option>
+        </select>
+        <select v-model="filterIndustry" class="select" style="width:auto;font-size:12px" @change="loadAll">
+          <option value="">全部行业</option>
+          <option v-for="ind in recs.facets?.industries || []" :key="ind" :value="ind">{{ ind }}</option>
+        </select>
+        <select v-model="filterJobType" class="select" style="width:auto;font-size:12px" @change="loadAll">
+          <option value="">全部类型</option>
+          <option v-for="jt in recs.facets?.job_types || []" :key="jt" :value="jt">{{ jt }}</option>
+        </select>
+        <select v-if="(recs.facets?.sources?.length || 0) > 1" v-model="filterSourceId" class="select" style="width:auto;font-size:12px" @change="loadAll">
+          <option value="">全部信息源</option>
+          <option v-for="src in recs.facets?.sources || []" :key="src.id" :value="src.id">{{ src.name }} ({{ src.count }})</option>
+        </select>
+        <label class="muted tiny" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+          <input v-model="onlyReferral" type="checkbox" @change="loadAll" /> 仅看带内推码
+        </label>
+        <label class="muted tiny" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+          <input v-model="onlyHasUrl" type="checkbox" @change="loadAll" /> 仅看有链接
+        </label>
+        <button
+          class="btn sm"
+          :class="sortBy === 'match' ? 'primary' : 'ghost'"
+          @click="sortBy = sortBy === 'match' ? 'latest' : 'match'; loadAll()"
+        >
+          {{ sortBy === 'match' ? '按匹配度优先 ↓' : '按更新时间' }}
+        </button>
+        <button v-if="hasJobFilter" class="btn ghost sm" @click="clearJobFilters">清空筛选</button>
+      </div>
       <div v-if="!recs.items.length" class="card muted tiny pad">
-        暂无待推荐职位：先添加并拉取信息源；已投递或已屏蔽的公司不会显示在这里。
+        {{ hasJobFilter ? '没有符合当前筛选条件的职位，试试放宽筛选或清空条件。' : '暂无待推荐职位：先添加并拉取信息源；已投递或已屏蔽的公司不会显示在这里。' }}
       </div>
       <div v-else class="job-list">
         <div v-for="job in recs.items" :key="job.id" class="card job-card">
@@ -592,6 +656,7 @@ onMounted(() => {
             </div>
           </div>
           <div class="row job-tags">
+            <span v-if="job.match_reasons?.length" class="tag tag-ok">★ 匹配：{{ job.match_reasons.join(' · ') }}</span>
             <span v-if="job.location" class="tag">{{ job.location }}</span>
             <span v-if="job.industry" class="tag">{{ job.industry }}</span>
             <span v-if="job.job_type" class="tag">{{ job.job_type }}</span>

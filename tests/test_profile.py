@@ -120,14 +120,28 @@ class MatchPostTests(unittest.TestCase):
         m = match_post(post, prof)
         kinds = {h["kind"] for h in m["hits"]}
         self.assertEqual(kinds, {"job_track", "tech", "company", "season", "content_type", "keyword"})
-        # 岗位 4*2 + 技术 2*3 + 公司 2 + 季 2 + 类型 1 + 关键词 2 = 21 → 封顶 100
-        self.assertEqual(m["score"], 21)
+        # 基础分 21 + 标题直击加权，封顶 100%
+        self.assertGreaterEqual(m["score"], 21)
         self.assertEqual(m["percent"], 100)
         self.assertEqual(m["level"], "强")
         labels = [h["label"] for h in m["hits"]]
         self.assertIn("大模型", labels)
         # 关键词大小写不敏感：画像里的 agent 命中正文里的 Agent
         self.assertTrue(any(h["kind"] == "keyword" and h["label"] == "agent" for h in m["hits"]))
+
+    def test_synonym_and_title_bonus(self) -> None:
+        prof = Profile(target_roles=["AI应用开发"], tech_stack=["Spring Boot"], companies=["字节跳动"])
+        post = _post(
+            title="字节 Agent 岗位一面复盘",
+            content="聊了 SpringBoot 和 RAG 项目",
+            job_tracks=["大模型"],
+            tech_stack=["SpringBoot"],
+            companies=["字节"],
+        )
+        m = match_post(post, prof)
+        self.assertTrue(m["matched"])
+        self.assertEqual(m["level"], "强")
+        self.assertEqual({h["kind"] for h in m["hits"]}, {"job_track", "tech", "company"})
 
     def test_season_uses_group(self) -> None:
         prof = Profile(seasons=["实习"])

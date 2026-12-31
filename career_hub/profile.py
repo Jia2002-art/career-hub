@@ -43,6 +43,87 @@ KIND_LABELS = {
     "keyword": "关键词",
 }
 
+_ROLE_ALIASES: tuple[tuple[str, ...], ...] = (
+    ("后端", "服务端", "后台", "后端开发", "java后端", "go后端", "python后端", "c++后端"),
+    ("ai应用", "ai应用开发", "大模型应用", "agent", "llm", "aigc", "ai", "智能体", "ai工程"),
+    ("算法", "大模型算法", "nlp", "搜广推", "推荐算法", "机器学习", "深度学习"),
+    ("前端", "web前端", "前端开发"),
+    ("测开", "测试开发", "qa"),
+    ("客户端", "android", "ios", "移动端"),
+    ("数据", "数据分析", "数据开发", "大数据"),
+)
+_TECH_ALIASES: tuple[tuple[str, ...], ...] = (
+    ("spring boot", "springboot", "spring"),
+    ("mysql", "sql"),
+    ("redis", "缓存"),
+    ("langgraph", "langchain", "agent", "rag", "大模型", "llm"),
+    ("python", "fastapi", "pytorch", "django"),
+    ("java", "jvm", "juc", "mybatis"),
+    ("go", "golang"),
+    ("c++", "cpp"),
+    ("docker", "k8s", "kubernetes"),
+    ("kafka", "rabbitmq", "mq", "消息队列"),
+)
+_COMPANY_ALIASES: tuple[tuple[str, ...], ...] = (
+    ("字节", "字节跳动", "抖音", "bytedance"),
+    ("腾讯", "鹅厂", "tencent"),
+    ("阿里", "阿里巴巴", "淘天", "阿里云", "钉钉", "alibaba"),
+    ("蚂蚁", "蚂蚁集团", "支付宝"),
+    ("美团", "meituan"),
+    ("华为", "huawei"),
+    ("百度", "baidu"),
+    ("京东", "jd"),
+    ("拼多多", "pdd"),
+    ("网易", "netease"),
+    ("快手", "kuaishou"),
+    ("小红书", "xhs"),
+    ("滴滴", "didi"),
+    ("小米", "xiaomi"),
+    ("携程", "ctrip"),
+    ("b站", "哔哩哔哩", "bilibili"),
+)
+
+
+def _norm_key(s: str) -> str:
+    return re.sub(r"[\s\-_/·]+", "", str(s or "").strip().lower())
+
+
+def _expand_aliases(value: str, groups: tuple[tuple[str, ...], ...]) -> set[str]:
+    low = str(value or "").strip().lower()
+    nk = _norm_key(low)
+    out = {low, nk} if low else set()
+    for g in groups:
+        g_norms = {_norm_key(x) for x in g}
+        if nk in g_norms or any(gn and len(gn) >= 2 and (gn in nk or nk in gn) for gn in g_norms):
+            for x in g:
+                out.add(x.lower())
+                out.add(_norm_key(x))
+    return {x for x in out if x}
+
+
+def _match_against_tags_or_text(
+    pref_item: str,
+    post_tags: list[str],
+    title_low: str,
+    body_low: str,
+    groups: tuple[tuple[str, ...], ...],
+) -> tuple[bool, bool]:
+    """返回 (是否命中, 是否标题直击)。支持归一化、同义词扩展与正文兜底。"""
+    aliases = _expand_aliases(pref_item, groups)
+    if not aliases:
+        return False, False
+    title_nk = _norm_key(title_low)
+    in_title = any((len(a) >= 2 and (a in title_low or a in title_nk)) for a in aliases)
+    for tag in post_tags:
+        tn = _norm_key(tag)
+        if tn in aliases or any(len(a) >= 2 and (a in tn or tn in a) for a in aliases):
+            return True, in_title
+    if in_title:
+        return True, True
+    if any(len(a) >= 2 and a in body_low for a in aliases):
+        return True, False
+    return False, False
+
 _FIXED_SEASONS = ("春招", "秋招", "实习")
 
 
@@ -124,37 +205,45 @@ class Profile:
 
 
 def match_post(post: Post, profile: Profile) -> dict[str, Any]:
-    """计算一篇帖子的画像匹配度（规则可解释，只做标记不改排序）。
+    """计算一篇帖子的画像匹配度（同义词 + 归一化 + 标题加权，规则可解释）。
 
     返回：{matched, score(原始加权分), percent(0-100), level(强/中/弱), hits:[{kind, kind_label, label, weight}]}
     """
     if profile.is_empty:
         return {"matched": False, "score": 0, "percent": 0, "level": "", "hits": []}
 
-    raw_hits: list[tuple[str, str]] = []
-    for t in post.job_tracks:
-        if t in profile.target_roles:
-            raw_hits.append(("job_track", t))
-    for t in post.tech_stack:
-        if t in profile.tech_stack:
-            raw_hits.append(("tech", t))
-    for c in post.companies:
-        if c in profile.companies:
-            raw_hits.append(("company", c))
+    title_low = (post.title or "").lower()
+    body_low = (post.content or "").lower()
+    haystack = title_low + "\n" + body_low
+
+    raw_hits: list[tuple[str, str, int]] = []
+    for pref in profile.target_roles:
+        hit, in_title = _match_against_tags_or_text(pref, list(post.job_tracks), title_low, body_low, _ROLE_ALIASES)
+        if hit:
+            raw_hits.append(("job_track", pref, 1 if in_title else 0))
+    for pref in profile.tech_stack:
+        hit, in_title = _match_against_tags_or_text(pref, list(post.tech_stack), title_low, body_low, _TECH_ALIASES)
+        if hit:
+            raw_hits.append(("tech", pref, 1 if in_title else 0))
+    for pref in profile.companies:
+        hit, in_title = _match_against_tags_or_text(pref, list(post.companies), title_low, body_low, _COMPANY_ALIASES)
+        if hit:
+            raw_hits.append(("company", pref, 1 if in_title else 0))
     sg = season_group(post.seasons)
     if sg in profile.seasons:
-        raw_hits.append(("season", sg))
+        raw_hits.append(("season", sg, 0))
     if post.content_type in profile.content_types:
-        raw_hits.append(("content_type", post.content_type))
-    haystack = (post.title + "\n" + post.content).lower()
+        raw_hits.append(("content_type", post.content_type, 0))
     for kw in profile.keywords:
-        if kw.lower() in haystack:
-            raw_hits.append(("keyword", kw))
+        kl = kw.lower()
+        if kl in haystack:
+            raw_hits.append(("keyword", kw, 1 if kl in title_low else 0))
 
-    # 同类命中按 cap 封顶，保持顺序
+    # 同类命中按 cap 封顶，标题直击优先
+    raw_hits.sort(key=lambda x: x[2], reverse=True)
     hits: list[dict[str, Any]] = []
     used: Counter[str] = Counter()
-    for kind, label in raw_hits:
+    for kind, label, bonus in raw_hits:
         if used[kind] >= WEIGHTS[kind]["cap"]:
             continue
         used[kind] += 1
@@ -162,7 +251,7 @@ def match_post(post: Post, profile: Profile) -> dict[str, Any]:
             "kind": kind,
             "kind_label": KIND_LABELS[kind],
             "label": label,
-            "weight": WEIGHTS[kind]["weight"],
+            "weight": WEIGHTS[kind]["weight"] + bonus,
         })
 
     score = sum(h["weight"] for h in hits)

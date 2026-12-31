@@ -554,11 +554,19 @@ export interface JobItem {
   discovered_at: string
   registered_at: string | null
   application_id: string | null
+  match_score?: number
+  match_reasons?: string[]
 }
 
 export interface JobRecommendations {
   items: JobItem[]
   total: number
+  facets?: {
+    locations: string[]
+    industries: string[]
+    job_types: string[]
+    sources: Array<{ id: string; name: string; count: number }>
+  }
   stats: {
     total_collected: number
     blocked_companies: number

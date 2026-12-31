@@ -25,6 +25,8 @@ const company = ref('')
 const onlyFav = ref(false)
 const profile = ref<UserProfile | null>(null)
 const onlyMatched = ref(false)
+const minMatch = ref<'' | 'mid' | 'strong'>('')
+const sortBy = ref<'latest' | 'match'>('latest')
 const favSet = ref<Set<string>>(new Set())
 const detail = ref<Post | null>(null)
 // 站内大图查看：当前索引（null 表示未打开），图片列表跟随详情
@@ -214,7 +216,7 @@ function avatarChar(name: string): string {
 }
 
 function hasFilter(): boolean {
-  return Boolean(q.value.trim() || contentType.value || season.value || tech.value || company.value || onlyFav.value || onlyMatched.value)
+  return Boolean(q.value.trim() || contentType.value || season.value || tech.value || company.value || onlyFav.value || onlyMatched.value || minMatch.value)
 }
 
 function clearFilters() {
@@ -225,6 +227,8 @@ function clearFilters() {
   company.value = ''
   onlyFav.value = false
   onlyMatched.value = false
+  minMatch.value = ''
+  sortBy.value = 'latest'
   load()
 }
 
@@ -266,6 +270,8 @@ async function load() {
       company: company.value,
       favorites_only: onlyFav.value,
       matched_only: onlyMatched.value,
+      min_match: minMatch.value,
+      sort: sortBy.value,
       limit: 100,
     })
     if (request !== lastRequest) return
@@ -664,9 +670,30 @@ onBeforeUnmount(() => {
       </strong>
       <button v-if="hasFilter()" class="text-action" @click="clearFilters">清空筛选</button>
       <span class="profile-bar-text" :title="profileText">{{ profileText }}</span>
-      <button v-if="profileActive" class="btn sm" :aria-pressed="onlyMatched" :class="{ primary: onlyMatched }" @click="onlyMatched = !onlyMatched; load()">
-        只看匹配
-      </button>
+      <template v-if="profileActive">
+        <select
+          v-model="minMatch"
+          class="select"
+          style="width:auto;padding:4px 8px;font-size:12px"
+          aria-label="匹配度筛选"
+          @change="onlyMatched = false; load()"
+        >
+          <option value="">全部匹配度</option>
+          <option value="mid">中 + 强匹配</option>
+          <option value="strong">仅强匹配</option>
+        </select>
+        <button class="btn sm" :aria-pressed="onlyMatched" :class="{ primary: onlyMatched }" @click="onlyMatched = !onlyMatched; if (onlyMatched) minMatch = ''; load()">
+          有匹配
+        </button>
+        <button
+          class="btn sm"
+          :aria-pressed="sortBy === 'match'"
+          :class="{ primary: sortBy === 'match' }"
+          @click="sortBy = sortBy === 'match' ? 'latest' : 'match'; load()"
+        >
+          {{ sortBy === 'match' ? '按匹配度 ↓' : '按匹配排序' }}
+        </button>
+      </template>
       <button class="text-action" @click="emit('goProfile')">
         {{ profileActive ? '编辑画像' : '设置画像，查看匹配度' }}<HubIcon name="arrow" />
       </button>

@@ -486,6 +486,8 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         season: str = "",
         favorites_only: bool = False,
         matched_only: bool = False,
+        min_match: str = "",
+        sort: str = "latest",
         q: str = "",
         limit: int = Query(50, ge=1, le=200),
         offset: int = Query(0, ge=0),
@@ -494,7 +496,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         favs = set(store.favorites()) if favorites_only else set()
         profile = _current_profile()
         profile_active = not profile.is_empty
-        q_low = q.strip().lower()
+        q_tokens = [t for t in re.split(r"\s+", q.strip().lower()) if t]
         filtered = []
         for p in posts:
             if content_type and p.content_type != content_type:
@@ -509,12 +511,20 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                 continue
             if favorites_only and p.fingerprint not in favs:
                 continue
-            if q_low and q_low not in (p.title + p.content).lower():
-                continue
+            if q_tokens:
+                hay = (p.title + " " + p.content + " " + " ".join(p.companies) + " " + " ".join(p.tech_stack)).lower()
+                if not all(t in hay for t in q_tokens):
+                    continue
             m = match_post(p, profile) if profile_active else None
             if matched_only and not (m and m["matched"]):
                 continue
+            if min_match == "strong" and not (m and m["level"] == "强"):
+                continue
+            if min_match == "mid" and not (m and m["level"] in ("强", "中")):
+                continue
             filtered.append((p, m))
+        if sort == "match" and profile_active:
+            filtered.sort(key=lambda pair: (pair[1]["score"] if pair[1] else 0, pair[1]["percent"] if pair[1] else 0), reverse=True)
         total = len(filtered)
         page = filtered[offset:offset + limit]
         # 列表不返回超长正文，详情页单独取；match 为画像匹配结果（未设画像时为 null）
@@ -1217,9 +1227,37 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         return {"source": src["name"], "status": "ok", "total": len(rows), **stats}
 
     @app.get("/api/jobs/recommendations")
-    def job_recommendations(q: str = "", limit: int = Query(100, ge=1, le=500),
-                            offset: int = Query(0, ge=0)) -> dict[str, Any]:
-        return jobs.recommendations(q=q, limit=limit, offset=offset)
+    def job_recommendations(
+        q: str = "",
+        location: str = "",
+        industry: str = "",
+        job_type: str = "",
+        source_id: str = "",
+        has_referral: bool = False,
+        has_url: bool = False,
+        sort: str = "latest",
+        limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+    ) -> dict[str, Any]:
+        af = load_autofill_profile(app.state.autofill_profile_path)
+        up = _current_profile()
+        target_cities = [c for c in re.split(r"[/、,，\s]+", f"{af.get('target_city', '')} {af.get('current_city', '')}") if c.strip()]
+        target_roles = list(up.target_roles) + [r for r in re.split(r"[/、,，\s]+", str(af.get("target_position") or "")) if r.strip()]
+        return jobs.recommendations(
+            q=q,
+            limit=limit,
+            offset=offset,
+            location=location,
+            industry=industry,
+            job_type=job_type,
+            source_id=source_id,
+            has_referral=has_referral,
+            has_url=has_url,
+            sort=sort,
+            target_cities=target_cities,
+            target_roles=target_roles,
+            target_companies=list(up.companies),
+        )
 
     _LOCAL_ASSET_SLOTS = ("id_card_front", "id_card_back", "photo", "transcript", "enrollment_report")
     _LOCAL_ASSET_EXTS = ("jpg", "jpeg", "png", "webp", "pdf")
