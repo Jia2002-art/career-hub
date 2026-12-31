@@ -132,14 +132,18 @@ export function readControlValue(el: HTMLElement, kind?: ControlKind, radioOptio
   return candidate;
 }
 
-/** 识别控件所属大区块（排除右侧步骤导航条） */
+/** 识别控件所属大区块（排除右侧步骤导航条与普通字段标签） */
 export function resolveSection(element: Element): FormSectionKind {
   const matchHeading = (raw: string): FormSectionKind | null => {
-    const t = cleanText(raw);
+    const t = cleanText(raw).replace(/^\s*[*＊]+\s*/, '').replace(/\s*[:：]\s*$/, '');
+    // 字段级标签（如「外语证书/分数」「证书编号」「奖项名称」「资格证号」）绝不是大区块标题
+    if (/分数|编号|号码|名称|类型|级别|等级|时间|日期|描述|详情|说明|内容|附件|扫描件|照片/.test(t)) {
+      return null;
+    }
     if (/教育经历|教育背景|学历信息/.test(t)) return 'education';
     if (/实习经历|工作经历|实习\/工作/.test(t)) return 'experience';
     if (/项目经历|项目经验/.test(t)) return 'projects';
-    if (/奖项|荣誉|获奖|证书|资格/.test(t)) return 'awards';
+    if (/奖项|荣誉|获奖|荣誉证书|资格证书|证书情况|证书与奖项/.test(t)) return 'awards';
     if (/语言能力|外语能力|语言水平/.test(t)) return 'language';
     if (/基本信息|基础信息|个人信息|求职意向/.test(t)) return 'personal';
     if (/自我评价|个人评价|自我介绍|个人总结|技能特长|专业技能|作品集|校园经历|社团经历|家庭成员|家庭信息|附加信息|补充信息/.test(t)) {
@@ -176,6 +180,9 @@ export function resolveSection(element: Element): FormSectionKind {
     for (const node of nodes) {
       if (node.querySelector('input, textarea, select')) continue;
       if (requireShortLeaf && node.children.length > 2) continue;
+      if (requireShortLeaf && (node.tagName === 'LABEL' || node.closest('label, [class*="form-item"], [class*="formItem"], [class*="field-item"], [class*="phoenix-form__item"], [class*="label" i]'))) {
+        continue;
+      }
       if (node.closest('nav, aside, button, [class*="step"], [class*="Step"], [class*="anchor"], [class*="menu"], [class*="sidebar"]')) {
         continue;
       }
@@ -199,7 +206,7 @@ export function resolveSection(element: Element): FormSectionKind {
   scanHeadingCandidates(Array.from(headings), false);
   // 兜底：兼容 styled-components / CSS Modules 等哈希类名站点（如北森 cloud.italent.cn 的 sc-* 区块标题）
   if (!best) {
-    const genericLeaves = document.querySelectorAll<HTMLElement>('div, span, p, strong, b, label');
+    const genericLeaves = document.querySelectorAll<HTMLElement>('div, span, p, strong, b');
     scanHeadingCandidates(Array.from(genericLeaves), true);
   }
   return best || 'other';

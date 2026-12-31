@@ -275,6 +275,7 @@ async function handleUploadResumeOnly(): Promise<{ uploadedCount: number; fileNa
     const meta = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${inp.parentElement?.parentElement?.textContent || ''}`.toLowerCase();
     let score = 0;
     if (/resume|cv|简历/.test(meta)) score += 10;
+    if (/ocr|idcard|front|back|人像面|国徽面|身份证/.test(meta)) score -= 12;
     if (/附件|作品|照片|头像|portrait|avatar|photo/.test(meta) && !/上传简历|简历格式/.test(meta)) score -= 8;
     if (/video\/|audio\//.test(inp.accept || '')) score -= 6;
     return score;

@@ -1032,6 +1032,55 @@ class ExtensionE2ETests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_beisen_zhiye_field_label_with_certificate_does_not_hijack_education(self) -> None:
+        """验证北森 zhiye.com 表单中「外语证书/分数」字段标签绝不会被误判为「奖项/荣誉」大项标题，导致后续学校/专业被错填奖学金名称；且「外语技能」不被误填编程技能。"""
+        html = """<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+        <div class="sc-sec1">
+          <div class="sc-h1" style="font-size:18px;font-weight:700;">基本信息</div>
+          <div class="phoenix-form__item">
+            <label class="phoenix-form__label">姓名</label>
+            <input id="f-name" class="phoenix-input__input" value="" />
+          </div>
+          <div class="phoenix-form__item">
+            <label class="phoenix-form__label">其它外语技能</label>
+            <input id="f-lang-skill" class="phoenix-input__input" value="" />
+          </div>
+          <div class="phoenix-form__item">
+            <label class="phoenix-form__label">外语证书/分数</label>
+            <input id="f-lang-cert" class="phoenix-input__input" value="" />
+          </div>
+        </div>
+        <div class="sc-sec2" style="margin-top:20px;">
+          <div class="sc-h2" style="font-size:18px;font-weight:700;">教育经历</div>
+          <div class="phoenix-form__item">
+            <label class="phoenix-form__label">学校名称</label>
+            <input id="f-school" class="phoenix-input__input" value="" />
+          </div>
+          <div class="phoenix-form__item">
+            <label class="phoenix-form__label">专业名称</label>
+            <input id="f-major" class="phoenix-input__input" value="" />
+          </div>
+        </div>
+        </body></html>"""
+        page = self._load_page(html)
+        try:
+            resp = page.evaluate("() => window.__dispatchExtMsg({ type: 'FILL_FORM', payload: { onlyEmpty: false } })")
+            self.assertTrue(resp["success"], resp)
+            vals = page.evaluate("""() => ({
+                name: document.getElementById('f-name').value,
+                langSkill: document.getElementById('f-lang-skill').value,
+                langCert: document.getElementById('f-lang-cert').value,
+                school: document.getElementById('f-school').value,
+                major: document.getElementById('f-major').value,
+            })""")
+            self.assertEqual(vals["name"], "贾文聪")
+            self.assertEqual(vals["langSkill"], "")
+            self.assertEqual(vals["langCert"], "")
+            self.assertEqual(vals["school"], "苏州大学")
+            self.assertEqual(vals["major"], "软件工程")
+        finally:
+            page.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,7 @@ export class FieldMatcher {
     if (
       type === 'password' ||
       /验证码|紧急联系人|推荐人|密码|captcha|one-time-code|password/i.test(nonAutoText) ||
+      /外语技能|语言技能/.test(labelText) ||
       (/^是否/.test(labelText.trim()) && !/是否全日制/.test(labelText.trim()))
     ) {
       return { fieldType: FieldType.UNKNOWN, confidence: 0 };
@@ -114,7 +115,7 @@ export class FieldMatcher {
     }
 
     const hasAwardContext = /奖项|获奖|荣誉|award|honou?r/.test(searchText);
-    if (hasAwardContext) {
+    if (hasAwardContext && !/学校|院校|专业|公司|项目/.test(labelText)) {
       if (/名称|名字|name|title/.test(searchText)) {
         return { fieldType: FieldType.AWARD_NAME, confidence: 0.98 };
       }
