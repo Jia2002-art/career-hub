@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type {
   AutofillProfile, AutofillProfileField, AutofillResult, BlockedCompany, JobApplyAssist, JobItem,
@@ -14,15 +14,42 @@ const recs = ref<JobRecommendations>({
   items: [], total: 0,
   stats: { total_collected: 0, blocked_companies: 0, dedup_applied: 0, dedup_blocked: 0 },
 })
+const JOBS_FILTER_KEY = 'career_hub_jobs_filters_v1'
+function loadSavedJobFilters(): Record<string, any> {
+  try {
+    return JSON.parse(localStorage.getItem(JOBS_FILTER_KEY) || '{}') || {}
+  } catch {
+    return {}
+  }
+}
+const _savedJob = loadSavedJobFilters()
 const blocked = ref<BlockedCompany[]>([])
-const query = ref('')
-const filterLocations = ref<string[]>([])
-const filterIndustries = ref<string[]>([])
-const filterJobTypes = ref<string[]>([])
-const filterSourceIds = ref<string[]>([])
-const onlyReferral = ref(false)
-const onlyHasUrl = ref(false)
-const sortBy = ref<'latest' | 'match'>('latest')
+const query = ref<string>(typeof _savedJob.query === 'string' ? _savedJob.query : '')
+const filterLocations = ref<string[]>(Array.isArray(_savedJob.filterLocations) ? _savedJob.filterLocations : [])
+const filterIndustries = ref<string[]>(Array.isArray(_savedJob.filterIndustries) ? _savedJob.filterIndustries : [])
+const filterJobTypes = ref<string[]>(Array.isArray(_savedJob.filterJobTypes) ? _savedJob.filterJobTypes : [])
+const filterSourceIds = ref<string[]>(Array.isArray(_savedJob.filterSourceIds) ? _savedJob.filterSourceIds : [])
+const onlyReferral = ref<boolean>(Boolean(_savedJob.onlyReferral))
+const onlyHasUrl = ref<boolean>(Boolean(_savedJob.onlyHasUrl))
+const sortBy = ref<'latest' | 'match'>(_savedJob.sortBy === 'match' ? 'match' : 'latest')
+watch(
+  [query, filterLocations, filterIndustries, filterJobTypes, filterSourceIds, onlyReferral, onlyHasUrl, sortBy],
+  () => {
+    try {
+      localStorage.setItem(JOBS_FILTER_KEY, JSON.stringify({
+        query: query.value,
+        filterLocations: filterLocations.value,
+        filterIndustries: filterIndustries.value,
+        filterJobTypes: filterJobTypes.value,
+        filterSourceIds: filterSourceIds.value,
+        onlyReferral: onlyReferral.value,
+        onlyHasUrl: onlyHasUrl.value,
+        sortBy: sortBy.value,
+      }))
+    } catch { /* ignore */ }
+  },
+  { deep: true },
+)
 function toggleMulti(list: string[], val: string) {
   const idx = list.indexOf(val)
   if (idx >= 0) list.splice(idx, 1)

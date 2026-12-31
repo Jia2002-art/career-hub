@@ -17,12 +17,21 @@ const total = ref(0)
 const loading = ref(true)
 const loadError = ref(false)
 let lastRequest = 0
-const q = ref('')
-const contentTypes = ref<string[]>([])
-const seasons = ref<string[]>([])
-const techs = ref<string[]>([])
-const companies = ref<string[]>([])
-const onlyFav = ref(false)
+const POSTS_FILTER_KEY = 'career_hub_posts_filters_v1'
+function loadSavedPostFilters(): Record<string, any> {
+  try {
+    return JSON.parse(localStorage.getItem(POSTS_FILTER_KEY) || '{}') || {}
+  } catch {
+    return {}
+  }
+}
+const _savedPost = loadSavedPostFilters()
+const q = ref<string>(typeof _savedPost.q === 'string' ? _savedPost.q : '')
+const contentTypes = ref<string[]>(Array.isArray(_savedPost.contentTypes) ? _savedPost.contentTypes : [])
+const seasons = ref<string[]>(Array.isArray(_savedPost.seasons) ? _savedPost.seasons : [])
+const techs = ref<string[]>(Array.isArray(_savedPost.techs) ? _savedPost.techs : [])
+const companies = ref<string[]>(Array.isArray(_savedPost.companies) ? _savedPost.companies : [])
+const onlyFav = ref<boolean>(Boolean(_savedPost.onlyFav))
 function toggleTag(list: string[], val: string) {
   const idx = list.indexOf(val)
   if (idx >= 0) list.splice(idx, 1)
@@ -39,9 +48,28 @@ function addTagFromSelect(list: string[], event: Event) {
   sel.value = ''
 }
 const profile = ref<UserProfile | null>(null)
-const onlyMatched = ref(false)
-const minMatch = ref<'' | 'mid' | 'strong'>('')
-const sortBy = ref<'latest' | 'match'>('latest')
+const onlyMatched = ref<boolean>(Boolean(_savedPost.onlyMatched))
+const minMatch = ref<'' | 'mid' | 'strong'>(_savedPost.minMatch === 'mid' || _savedPost.minMatch === 'strong' ? _savedPost.minMatch : '')
+const sortBy = ref<'latest' | 'match'>(_savedPost.sortBy === 'match' ? 'match' : 'latest')
+watch(
+  [q, contentTypes, seasons, techs, companies, onlyFav, onlyMatched, minMatch, sortBy],
+  () => {
+    try {
+      localStorage.setItem(POSTS_FILTER_KEY, JSON.stringify({
+        q: q.value,
+        contentTypes: contentTypes.value,
+        seasons: seasons.value,
+        techs: techs.value,
+        companies: companies.value,
+        onlyFav: onlyFav.value,
+        onlyMatched: onlyMatched.value,
+        minMatch: minMatch.value,
+        sortBy: sortBy.value,
+      }))
+    } catch { /* ignore */ }
+  },
+  { deep: true },
+)
 const favSet = ref<Set<string>>(new Set())
 const detail = ref<Post | null>(null)
 // 站内大图查看：当前索引（null 表示未打开），图片列表跟随详情

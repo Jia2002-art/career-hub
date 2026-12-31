@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import HubIcon from './HubIcon.vue'
 import type {
@@ -12,8 +12,24 @@ const allItems = ref<ApplicationRecord[]>([])
 const drafts = ref<ApplicationRecord[]>([])
 const stats = ref<ApplicationStats | null>(null)
 const options = ref<ApplicationOptions>({ resumes: [], companies: [], channels: [], stages: [], outcomes: [] })
-const statusFilter = ref<'all' | 'active' | 'offer' | 'rejected' | 'withdrawn'>('all')
-const q = ref('')
+const APPS_FILTER_KEY = 'career_hub_apps_filters_v1'
+function loadSavedAppFilters(): Record<string, any> {
+  try {
+    return JSON.parse(localStorage.getItem(APPS_FILTER_KEY) || '{}') || {}
+  } catch {
+    return {}
+  }
+}
+const _savedApp = loadSavedAppFilters()
+const statusFilter = ref<'all' | 'active' | 'offer' | 'rejected' | 'withdrawn'>(
+  ['all', 'active', 'offer', 'rejected', 'withdrawn'].includes(_savedApp.statusFilter) ? _savedApp.statusFilter : 'all',
+)
+const q = ref<string>(typeof _savedApp.q === 'string' ? _savedApp.q : '')
+watch([statusFilter, q], () => {
+  try {
+    localStorage.setItem(APPS_FILTER_KEY, JSON.stringify({ statusFilter: statusFilter.value, q: q.value }))
+  } catch { /* ignore */ }
+})
 const saving = ref(false)
 const capturing = ref(false)
 const countdown = ref(0)
