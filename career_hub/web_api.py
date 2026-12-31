@@ -234,7 +234,9 @@ class AutofillProfileRequest(BaseModel):
     self_evaluation: str = ""
     hobbies: str = ""
     resume_id: str = ""
+    basic_extra_fields: dict[str, str] = Field(default_factory=dict)
     custom_fields: dict[str, str] = Field(default_factory=dict)
+    custom_sections: list[dict[str, Any]] = Field(default_factory=list)
     education: list[dict[str, Any]] = Field(default_factory=list)
     experience: list[dict[str, Any]] = Field(default_factory=list)
     projects: list[dict[str, Any]] = Field(default_factory=list)

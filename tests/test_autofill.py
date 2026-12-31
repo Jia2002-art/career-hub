@@ -174,10 +174,18 @@ class AutofillApiTests(unittest.TestCase):
 
         saved = self.client.put("/api/jobs/autofill-profile", json={
             "name": "张三", "phone": "13800000000", "email": "zhang@example.com",
-            "degree": "硕士", "custom_fields": {"期望薪资": "面议"},
+            "degree": "硕士",
+            "basic_extra_fields": {"年龄": "24"},
+            "custom_sections": [{"id": "sec-1", "title": "语言能力", "items": [{"id": "it-1", "title": "英语", "fields": {"精通程度": "日常会话"}}]}],
+            "custom_fields": {"期望薪资": "面议"},
         })
         self.assertEqual(saved.status_code, 200)
-        self.assertTrue(saved.json()["ready"])
+        body = saved.json()
+        self.assertTrue(body["ready"])
+        self.assertEqual(body["profile"]["basic_extra_fields"].get("年龄"), "24")
+        self.assertEqual(body["profile"]["basic_extra_fields"].get("期望薪资"), "面议")
+        self.assertEqual(len(body["profile"]["custom_sections"]), 1)
+        self.assertEqual(body["profile"]["custom_sections"][0]["title"], "语言能力")
         self.assertTrue(self.profile_path.is_file())
 
         # 不存在的简历 id 拒绝保存
