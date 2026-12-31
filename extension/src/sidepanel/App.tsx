@@ -21,6 +21,7 @@ import {
   syncFromCareerHub,
   type HarvestedFormField,
 } from '../shared/careerHubBridge';
+import { decodeQrFromImageSource, isHttpUrl } from './qrScanner';
 
 type DocumentPictureInPictureApi = {
   window: Window | null;
@@ -49,7 +50,9 @@ export default function App() {
   const [actionBusy, setActionBusy] = useState<string>('');
   const [harvested, setHarvested] = useState<Array<HarvestedFormField & { id: string; checked: boolean; isNew: boolean }> | null>(null);
   const [harvestOverwrite, setHarvestOverwrite] = useState(false);
+  const [qrResults, setQrResults] = useState<string[] | null>(null);
   const [pageStats, setPageStats] = useState<{ totalInputs: number; count: number } | null>(null);
+  const qrFileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAutoSyncRef = useRef<number>(0);
 
@@ -509,6 +512,45 @@ export default function App() {
     }
   };
 
+  const handleScanQrCode = async () => {
+    if (actionBusy) return;
+    setActionBusy('scan-qr');
+    try {
+      const tab = await getActiveTab();
+      const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      const decoded = await decodeQrFromImageSource(dataUrl);
+      setQrResults(decoded);
+      if (decoded.length > 0) {
+        showToast(`✓ 识别到 ${decoded.length} 个二维码`);
+      } else {
+        showToast('当前可见区域未识别到二维码，可滚动到二维码处重试或选择图片');
+      }
+    } catch (error) {
+      showToast(`扫码失败：${error instanceof Error ? error.message : '请确认当前为普通网页'}`);
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handleQrImageFile = async (file: File | null | undefined) => {
+    if (!file || actionBusy) return;
+    setActionBusy('scan-qr');
+    try {
+      const decoded = await decodeQrFromImageSource(file);
+      setQrResults(decoded);
+      if (decoded.length > 0) {
+        showToast(`✓ 从图片识别到 ${decoded.length} 个二维码`);
+      } else {
+        showToast('图片中未识别到二维码');
+      }
+    } catch (error) {
+      showToast(`解析图片失败：${error instanceof Error ? error.message : '未知错误'}`);
+    } finally {
+      setActionBusy('');
+      if (qrFileInputRef.current) qrFileInputRef.current.value = '';
+    }
+  };
+
   if (loading) {
     return <main className="panel-state">正在从 Career Hub 同步资料...</main>;
   }
@@ -613,7 +655,111 @@ export default function App() {
           >
             {actionBusy === 'push' ? '登记中...' : '⬆ 登记投递'}
           </button>
+          <button
+            className="settings-button"
+            style={{ padding: '6px 4px', fontSize: 11.5, gridColumn: '1 / -1' }}
+            disabled={!!actionBusy}
+            onClick={() => void handleScanQrCode()}
+            title="识别当前网页可见区域中的招聘二维码，直接打开链接或复制内容"
+          >
+            {actionBusy === 'scan-qr' ? '识别二维码中...' : '📷 扫二维码（识别当前页投递码）'}
+          </button>
         </div>
+
+        <input
+          ref={qrFileInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={e => void handleQrImageFile(e.target.files?.[0])}
+        />
+
+        {qrResults !== null && (
+          <div
+            style={{
+              marginTop: 8, padding: 10, borderRadius: 8,
+              border: '1px solid #bfdbfe', background: '#eff6ff', fontSize: 12,
+            }}
+            onPaste={e => {
+              const imgItem = Array.from(e.clipboardData?.items || []).find(it => it.type.startsWith('image/'));
+              if (imgItem) void handleQrImageFile(imgItem.getAsFile());
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ color: '#1e3a8a' }}>
+                {qrResults.length > 0 ? `识别到 ${qrResults.length} 个二维码` : '未在当前屏幕识别到二维码'}
+              </strong>
+              <button
+                type="button"
+                style={{ background: 'none', border: 'none', color: '#6b7280', cursor: 'pointer', fontSize: 11, padding: 0 }}
+                onClick={() => setQrResults(null)}
+              >
+                关闭
+              </button>
+            </div>
+            {qrResults.length === 0 ? (
+              <div style={{ color: '#4b5563', fontSize: 11.5, lineHeight: 1.5 }}>
+                请将二维码完整滚动到屏幕内再点「扫二维码」，或直接选择本地海报图片：
+                <div style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="settings-button"
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => qrFileInputRef.current?.click()}
+                  >
+                    选择图片扫码
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {qrResults.map((text, idx) => (
+                  <div
+                    key={`${idx}-${text}`}
+                    style={{
+                      background: '#fff', border: '1px solid #dbeafe', borderRadius: 6,
+                      padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 6,
+                    }}
+                  >
+                    <div style={{ wordBreak: 'break-all', color: '#111827', fontSize: 11.5 }}>{text}</div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {isHttpUrl(text) && (
+                        <button
+                          type="button"
+                          className="primary-action"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={() => void chrome.tabs.create({ url: text })}
+                        >
+                          新标签页打开
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="settings-button"
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        onClick={() => {
+                          void navigator.clipboard.writeText(text);
+                          showToast('✓ 已复制二维码内容');
+                        }}
+                      >
+                        复制内容
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', fontSize: 11, padding: 0 }}
+                    onClick={() => qrFileInputRef.current?.click()}
+                  >
+                    或选择本地图片扫码
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div style={{
           marginTop: 8, padding: '4px 8px', borderRadius: 6, background: '#f3f4f6',
