@@ -15,10 +15,13 @@ import {
 import { ProfileSections } from './ProfileSections.tsx';
 import { shouldReloadProfile } from '../shared/profileStorageChange';
 import {
+  checkAppliedOnCareerHub,
   learnFieldsToCareerHub,
   openCareerHubTab,
   pushCurrentTabToCareerHub,
   syncFromCareerHub,
+  type AppliedMatch,
+  type CareerHubResumeOption,
   type HarvestedFormField,
 } from '../shared/careerHubBridge';
 import { decodeQrFromImageSource, isHttpUrl } from './qrScanner';
@@ -50,7 +53,12 @@ export default function App() {
   const [actionBusy, setActionBusy] = useState<string>('');
   const [harvested, setHarvested] = useState<Array<HarvestedFormField & { id: string; checked: boolean; isNew: boolean }> | null>(null);
   const [harvestOverwrite, setHarvestOverwrite] = useState(false);
+  const [aiSuggestions, setAiSuggestions] = useState<Array<{ index: number; section: string; label: string; value: string; checked: boolean }> | null>(null);
   const [qrResults, setQrResults] = useState<string[] | null>(null);
+  const [appliedMatches, setAppliedMatches] = useState<AppliedMatch[]>([]);
+  const [resumeOptions, setResumeOptions] = useState<CareerHubResumeOption[]>([]);
+  const [activeResumeId, setActiveResumeId] = useState<string>('');
+  const [currentTabTitle, setCurrentTabTitle] = useState<string>('');
   const [pageStats, setPageStats] = useState<{ totalInputs: number; count: number } | null>(null);
   const qrFileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,11 +106,13 @@ export default function App() {
     setLoading(false);
   };
 
-  const bootAndSync = async () => {
+  const bootAndSync = async (resumeId = '') => {
     setLoading(true);
     try {
       // 打开侧边栏时静默从本机 Career Hub 同步最新资料、PDF 与模型 API 配置
-      await syncFromCareerHub();
+      const syncRes = await syncFromCareerHub(resumeId);
+      setResumeOptions(syncRes.resumes || []);
+      setActiveResumeId(syncRes.activeResumeId || '');
     } catch {
       // 本机服务未启动时仍使用上次缓存的资料
     }
@@ -110,9 +120,23 @@ export default function App() {
     void refreshPageStats();
   };
 
+  const handleSwitchResume = async (nextResumeId: string) => {
+    setActiveResumeId(nextResumeId);
+    try {
+      const syncRes = await syncFromCareerHub(nextResumeId);
+      setResumeOptions(syncRes.resumes || []);
+      await loadInitialData();
+      showToast(`✓ 已切换简历：${syncRes.resumeTitle || '所选简历'}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '切换简历失败');
+    }
+  };
+
   const refreshPageStats = async () => {
     try {
       const tab = await getActiveTab();
+      setCurrentTabTitle(tab.title || '');
+      void checkAppliedOnCareerHub(tab.url || '', tab.title || '').then(setAppliedMatches);
       const res = await sendMessageToActiveTab<{ count: number; totalInputs?: number }>(tab.id!, {
         type: 'DETECT_FIELDS',
       });
@@ -305,10 +329,52 @@ export default function App() {
     try {
       await ensureLlmSynced();
       const tab = await getActiveTab();
-      const res = await sendMessageToActiveTab(tab.id!, { type: 'START_AI_PAGE_FILL' });
-      showToast(res.success ? '✓ 已启动 AI 扫描填充（使用 Career Hub 模型配置）' : `AI 扫描失败：${res.error || '未知错误'}`);
+      const res = await sendMessageToActiveTab<{
+        suggestions?: Array<{ index: number; section: string; label: string; value: string }>;
+        radioFilled?: number;
+      }>(tab.id!, { type: 'COLLECT_AI_SCAN_SUGGESTIONS' });
+      if (!res.success) {
+        showToast(`AI 扫描失败：${res.error || '未知错误'}`);
+        return;
+      }
+      const list = res.data?.suggestions || [];
+      const radioFilled = res.data?.radioFilled || 0;
+      if (list.length === 0) {
+        showToast(radioFilled > 0 ? `✓ 已补填 ${radioFilled} 项单选，无其它空白字段建议` : '未检测到需要 AI 补填的空白字段');
+        return;
+      }
+      setAiSuggestions(list.map(it => ({ ...it, checked: true })));
+      showToast(`✓ AI 生成 ${list.length} 项建议，核对后点「应用所选」一键填入`);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'AI 扫描填充失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
+  const handleApplyAISuggestions = async () => {
+    if (!aiSuggestions || actionBusy) return;
+    const picked = aiSuggestions.filter(it => it.checked && it.value.trim());
+    if (picked.length === 0) {
+      showToast('请至少勾选一条建议');
+      return;
+    }
+    setActionBusy('ai-apply');
+    try {
+      const tab = await getActiveTab();
+      const res = await sendMessageToActiveTab<{ filledCount?: number }>(tab.id!, {
+        type: 'APPLY_AI_SCAN_SUGGESTIONS',
+        payload: { items: picked.map(({ index, value }) => ({ index, value })) },
+      });
+      if (!res.success) {
+        showToast(`应用失败：${res.error || '未知错误'}`);
+        return;
+      }
+      setAiSuggestions(null);
+      showToast(`✓ 已按 AI 建议填入 ${res.data?.filledCount ?? picked.length} 项`);
+      void refreshPageStats();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '应用 AI 建议失败');
     } finally {
       setActionBusy('');
     }
@@ -581,6 +647,41 @@ export default function App() {
         </div>
         <p className="panel-subtitle">{subtitleText}</p>
 
+        {appliedMatches.length > 0 && (
+          <div style={{
+            marginTop: 8, padding: '6px 8px', borderRadius: 6,
+            background: '#fef3c7', border: '1px solid #f59e0b', color: '#92400e', fontSize: 11.5,
+          }}>
+            ⚠️ 已投递记录：{appliedMatches.map(m => `${m.company}${m.position ? `·${m.position}` : ''}（${m.stage_label || '已投递'} ${m.applied_at || ''}）`).join('；')}
+          </div>
+        )}
+
+        {resumeOptions.length > 1 && (
+          <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+            <span style={{ color: '#4b5563', flexShrink: 0 }}>当前简历：</span>
+            <select
+              value={activeResumeId}
+              onChange={e => void handleSwitchResume(e.target.value)}
+              style={{
+                flex: 1, minWidth: 0, padding: '4px 6px', borderRadius: 6,
+                border: '1px solid #d1d5db', fontSize: 11.5, background: '#fff',
+              }}
+            >
+              {resumeOptions.map(r => {
+                const roleHit = Boolean(
+                  r.target_role && currentTabTitle &&
+                  r.target_role.split(/[/、,，\s]+/).some(kw => kw.length >= 2 && currentTabTitle.toLowerCase().includes(kw.toLowerCase()))
+                );
+                return (
+                  <option key={r.id} value={r.id}>
+                    {roleHit ? '★推荐 ' : ''}{r.title} (v{r.current_version}){r.has_pdf ? '' : ' [无PDF]'}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
           <button
             className="primary-action"
@@ -788,6 +889,73 @@ export default function App() {
             </button>
           </span>
         </div>
+
+        {aiSuggestions && (
+          <div style={{
+            marginTop: 10, padding: 10, borderRadius: 8,
+            border: '1px solid #c4b5fd', background: '#f5f3ff', fontSize: 12,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ color: '#5b21b6' }}>✨ AI 补填建议（{aiSuggestions.filter(i => i.checked).length}/{aiSuggestions.length}）</strong>
+              <button
+                type="button"
+                style={{ background: 'none', border: 'none', color: '#6b7280', cursor: 'pointer', fontSize: 11, padding: 0 }}
+                onClick={() => setAiSuggestions(null)}
+              >
+                关闭
+              </button>
+            </div>
+            <div style={{ maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {aiSuggestions.map(item => (
+                <div
+                  key={item.index}
+                  style={{
+                    background: '#fff', border: '1px solid #ddd6fe', borderRadius: 6,
+                    padding: '6px 8px', display: 'flex', alignItems: 'flex-start', gap: 6,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    style={{ marginTop: 3 }}
+                    onChange={e => setAiSuggestions(prev => prev ? prev.map(x => x.index === item.index ? { ...x, checked: e.target.checked } : x) : prev)}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 2 }}>
+                      [{item.section}] {item.label}
+                    </div>
+                    <input
+                      type="text"
+                      value={item.value}
+                      onChange={e => setAiSuggestions(prev => prev ? prev.map(x => x.index === item.index ? { ...x, value: e.target.value } : x) : prev)}
+                      style={{
+                        width: '100%', boxSizing: 'border-box', padding: '3px 6px',
+                        border: '1px solid #e5e7eb', borderRadius: 4, fontSize: 11.5,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              <button
+                className="primary-action"
+                style={{ flex: 1, padding: '6px 8px', fontSize: 12, background: '#7c3aed' }}
+                disabled={!!actionBusy}
+                onClick={() => void handleApplyAISuggestions()}
+              >
+                {actionBusy === 'ai-apply' ? '应用中...' : `一键应用所选 (${aiSuggestions.filter(i => i.checked).length})`}
+              </button>
+              <button
+                className="settings-button"
+                style={{ padding: '6px 10px', fontSize: 12 }}
+                onClick={() => setAiSuggestions(null)}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
 
         {harvested && (
           <div style={{

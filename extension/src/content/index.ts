@@ -777,6 +777,8 @@ function showSuccessMessage() {
   }, 3000);
 }
 
+const pendingAISuggestions = new Map<number, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
+
 // 监听来自 popup 的消息
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'GET_APPLICATION_PAGE_METADATA') {
@@ -881,6 +883,107 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         error: error instanceof Error ? error.message : '读取表单字段失败',
       });
     }
+    return true;
+  }
+
+async function collectAIScanSuggestions(): Promise<{
+  suggestions: Array<{ index: number; section: string; label: string; value: string }>;
+  radioFilled: number;
+}> {
+  const response = await sendRuntimeMessage<UserProfile>({ type: 'GET_USER_PROFILE' });
+  if (!response.success || !response.data) {
+    throw new Error('请先在 Career Hub 设置个人信息');
+  }
+  await formFiller.prepareDynamicSections(response.data, 'all');
+  detectedFields = formDetector.detectFields();
+  const scannedFields = collectPageScanFields();
+  const groups = groupPageScanFields(scannedFields);
+  const fieldsByIndex = new Map(scannedFields.map(field => [field.index, field]));
+  const radioRes = await formFiller.fillRadioGroups(response.data, true);
+
+  pendingAISuggestions.clear();
+  const suggestions: Array<{ index: number; section: string; label: string; value: string }> = [];
+  const requestId = crypto.randomUUID();
+
+  for (const group of groups) {
+    const fields = group.fields
+      .map(field => fieldsByIndex.get(field.index))
+      .filter((field): field is ScannedPageField => Boolean(field));
+    if (fields.length === 0) continue;
+
+    const aiResp = await sendRuntimeMessage<Record<string, string>>({
+      type: 'AI_FILL_SECTION',
+      payload: {
+        requestId,
+        section: group.section,
+        domain: window.location.hostname,
+        fields: fields.map(field => ({
+          index: field.index,
+          rowIndex: field.rowIndex,
+          name: field.name,
+          label: field.label,
+          type: field.type,
+          options: field.options,
+          context: field.context,
+        })),
+      },
+    });
+    if (!aiResp.success || !aiResp.data) continue;
+    for (const [idxStr, val] of Object.entries(aiResp.data)) {
+      const idx = Number(idxStr);
+      const field = fields.find(item => item.index === idx);
+      if (!field || typeof val !== 'string' || !val.trim() || getControlValue(field.element) || !field.element.isConnected) {
+        continue;
+      }
+      pendingAISuggestions.set(idx, field.element);
+      suggestions.push({
+        index: idx,
+        section: getPageSectionName(group.section),
+        label: field.label || field.name || `字段 #${idx}`,
+        value: val.trim(),
+      });
+    }
+  }
+  return { suggestions, radioFilled: radioRes.filledCount };
+}
+
+async function applyAIScanSuggestions(items: Array<{ index: number; value: string }>): Promise<number> {
+  const values = items
+    .map(({ index, value }) => {
+      const el = pendingAISuggestions.get(index);
+      if (!el || !el.isConnected || !value.trim()) return null;
+      return { element: el, value: value.trim() };
+    })
+    .filter((x): x is { element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement; value: string } => Boolean(x))
+    .sort((a, b) => getDateRangeFillPriority(a.element) - getDateRangeFillPriority(b.element));
+  const filled = await formFiller.fillElementValues(values, () => true, el => !getControlValue(el));
+  pendingAISuggestions.clear();
+  if (filled > 0) showSuccessMessage();
+  return filled;
+}
+
+  if (message.type === 'COLLECT_AI_SCAN_SUGGESTIONS') {
+    collectAIScanSuggestions().then((data) => {
+      sendResponse({ success: true, data });
+    }).catch((error) => {
+      sendResponse({
+        success: false,
+        error: error instanceof Error ? error.message : 'AI 扫描失败',
+      });
+    });
+    return true;
+  }
+
+  if (message.type === 'APPLY_AI_SCAN_SUGGESTIONS') {
+    const items = Array.isArray(message.payload?.items) ? message.payload.items : [];
+    applyAIScanSuggestions(items).then((filledCount) => {
+      sendResponse({ success: true, data: { filledCount } });
+    }).catch((error) => {
+      sendResponse({
+        success: false,
+        error: error instanceof Error ? error.message : '应用 AI 建议失败',
+      });
+    });
     return true;
   }
 

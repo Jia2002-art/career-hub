@@ -949,6 +949,32 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             raise HTTPException(404, "投递记录不存在")
         return rec
 
+    @app.get("/api/applications/{app_id}/related-posts")
+    def get_application_related_posts(app_id: str) -> dict[str, Any]:
+        rec = apps.get(app_id)
+        if not rec:
+            raise HTTPException(404, "投递记录不存在")
+        company = (rec.get("company") or "").strip()
+        if not company:
+            return {"company": "", "total": 0, "items": []}
+        kw = company.lower()
+        short_kw = re.sub(r"(科技|信息|网络|软件|电子|股份|有限|集团|公司)+$", "", kw).strip() or kw
+        matched = []
+        for p in _visible_posts():
+            hay = f"{p.company} {p.title} {p.body[:300]}".lower()
+            if (len(short_kw) >= 2 and short_kw in hay) or kw in hay:
+                matched.append({
+                    "post_id": p.post_id,
+                    "title": p.title,
+                    "company": p.company,
+                    "content_type": p.content_type,
+                    "tech_stack": list(p.tech_stack or [])[:6],
+                    "url": p.source_url,
+                    "created_at": p.created_at,
+                    "excerpt": (p.body or "").replace("\n", " ").strip()[:140],
+                })
+        return {"company": company, "total": len(matched), "items": matched[:12]}
+
     @app.patch("/api/applications/{app_id}")
     def update_application(app_id: str, req: ApplicationUpdate) -> dict[str, Any]:
         patch = {k: v for k, v in req.model_dump().items() if v is not None}
@@ -1519,12 +1545,38 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             "base64": base64.b64encode(raw).decode("ascii"),
         }
 
+    @app.get("/api/extension/check-applied")
+    def extension_check_applied(url: str = "", title: str = "") -> dict[str, Any]:
+        """检查当前招聘页是否已登记投递过（按 URL 或公司名匹配），供扩展侧边栏做重复投递预警。"""
+        clean_u = (url or "").split("#")[0].rstrip("/").lower()
+        title_s = (title or "").strip().lower()
+        stage_labels = dict(STAGES)
+        matches: list[dict[str, Any]] = []
+        for rec in apps.list(include_drafts=True):
+            ru = (rec.get("url") or "").split("#")[0].rstrip("/").lower()
+            comp = (rec.get("company") or "").strip()
+            comp_low = comp.lower()
+            hit_url = bool(clean_u and ru and (ru == clean_u or (len(ru) >= 24 and (clean_u.startswith(ru) or ru.startswith(clean_u)))))
+            hit_comp = bool(comp_low and len(comp_low) >= 2 and comp_low in title_s)
+            if hit_url or hit_comp:
+                matches.append({
+                    "id": rec.get("id", ""),
+                    "company": comp,
+                    "position": rec.get("position", ""),
+                    "stage": rec.get("stage", ""),
+                    "stage_label": stage_labels.get(rec.get("stage", ""), rec.get("stage", "")),
+                    "outcome": rec.get("outcome", ""),
+                    "applied_at": rec.get("applied_at", ""),
+                })
+        return {"ok": True, "applied": len(matches) > 0, "matches": matches[:5]}
+
     @app.get("/api/extension/jah-sync")
-    def extension_jah_sync() -> dict[str, Any]:
-        """为 Job-Application-Helper 扩展提供一键同步的完整 UserProfile + 最新 PDF 载荷。"""
+    def extension_jah_sync(resume_id: str = "") -> dict[str, Any]:
+        """为 Job-Application-Helper 扩展提供一键同步的完整 UserProfile + 最新 PDF 载荷（支持按 resume_id 切换简历）。"""
         prof = load_autofill_profile(app.state.autofill_profile_path)
-        content, r_title, r_ver = _active_resume_content(prof)
-        resume_path, resume_name = _resume_file_for_autofill(prof)
+        effective_prof = {**prof, "resume_id": resume_id.strip()} if resume_id.strip() else prof
+        content, r_title, r_ver = _active_resume_content(effective_prof)
+        resume_path, resume_name = _resume_file_for_autofill(effective_prof)
         pdf_b64 = ""
         if resume_path and Path(resume_path).is_file():
             pdf_b64 = base64.b64encode(Path(resume_path).read_bytes()).decode("ascii")
@@ -1535,6 +1587,19 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             resume_file_name=resume_name or (Path(resume_path).name if resume_path else ""),
             local_assets=_get_local_assets_payload(),
         )
+        all_resumes = []
+        active_rid = effective_prof.get("resume_id") or ""
+        for r in resumes.list_resumes():
+            rp, _ = _resume_file_for_autofill({"resume_id": r["id"]})
+            all_resumes.append({
+                "id": r["id"],
+                "title": r.get("title") or "未命名简历",
+                "target_role": r.get("target_role") or "",
+                "current_version": int(r.get("current_version") or 1),
+                "has_pdf": bool(rp),
+            })
+        if not active_rid and all_resumes:
+            active_rid = all_resumes[0]["id"]
         llm_cfg = load_config(app.state.llm_config_path)
         llm_payload = (
             {
@@ -1550,6 +1615,8 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             "ok": True,
             "resume_title": r_title,
             "resume_version": r_ver,
+            "active_resume_id": active_rid,
+            "resumes": all_resumes,
             "has_pdf": bool(pdf_b64),
             "llm_ready": llm_cfg.is_ready,
             "llm": llm_payload,
@@ -1675,7 +1742,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             "教育经历": (education, "school", "edu", (
                 ("school", ("学校", "院校")),
                 ("college", ("学院", "院系")),
-                ("educationType", ("学习形式", "学历类型", "培养方式")),
+                ("educationType", ("学习形式", "学历类型", "培养方式", "是否全日制")),
                 ("major", ("专业名称", "专业")),
                 ("degree", ("学历", "学位")),
                 ("gpa", ("成绩", "gpa", "绩点")),
@@ -1689,14 +1756,14 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                 ("position", ("职位", "岗位", "职务")),
                 ("startDate", ("开始时间", "入职时间")),
                 ("endDate", ("结束时间", "离职时间")),
-                ("description", ("描述", "内容", "职责", "工作")),
+                ("description", ("描述", "内容", "职责", "工作", "工作职责", "工作内容")),
             )),
             "项目经历": (projects, "name", "proj", (
                 ("name", ("项目名称", "项目名")),
                 ("role", ("角色", "职责", "担任")),
                 ("startDate", ("开始时间",)),
                 ("endDate", ("结束时间",)),
-                ("description", ("描述", "内容", "介绍", "成果")),
+                ("description", ("描述", "内容", "介绍", "成果", "项目描述", "项目中职责")),
             )),
             "奖项 / 荣誉": (awards, "name", "award", (
                 ("name", ("获奖项", "奖项名称", "荣誉名称", "获奖名称", "证书名称")),
@@ -1732,6 +1799,16 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                             added_standard.append(tag)
                     continue
                 # 属于该小项但不在标准子字段内（如研究方向、班级排名等），直接写入该小项的 extraFields
+                # 跳过已被主字段包含的重复内容（如截断的描述、单个年份片段「就读时间: 2020」）
+                if label in ("就读时间", "起止时间") and re.fullmatch(r"\d{1,4}", value):
+                    continue
+                is_dup_of_std = any(
+                    isinstance(sv, str) and len(sv) >= 12 and (sv.startswith(value[:40]) or value.startswith(sv[:40]))
+                    for sk, sv in row.items()
+                    if sk not in ("id", "extraFields")
+                )
+                if is_dup_of_std:
+                    continue
                 row_extra = row.setdefault("extraFields", {})
                 if req.overwrite or not str(row_extra.get(label) or "").strip():
                     row_extra[label] = value

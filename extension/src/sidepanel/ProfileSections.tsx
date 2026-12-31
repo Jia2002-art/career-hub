@@ -110,11 +110,44 @@ export function ProfileSections({
           hideEmptyFields
         />
       )}
-      <CustomInformationSection
-        records={profile.customInformation || []}
-        workingKey={workingKey}
-        onFieldClick={onFieldClick}
-      />
+      {(profile.customSections || []).map((sec) => (
+        <details className="record-section" open key={sec.id}>
+          <SectionSummary title={sec.title} count={sec.items.length} />
+          <div className="record-list">
+            {sec.items.map((item, idx) => (
+              <article className="record-card" key={item.id}>
+                <h2>{item.title || `${sec.title} ${idx + 1}`}</h2>
+                <div className="field-list">
+                  {Object.entries(item.fields || {})
+                    .filter(([k, v]) => k.trim() && String(v || '').trim())
+                    .map(([label, val]) => {
+                      const key = `sec-${sec.id}-${item.id}-${label}`;
+                      return (
+                        <FieldRow
+                          key={key}
+                          fieldKey={key}
+                          label={label}
+                          value={String(val)}
+                          empty={false}
+                          working={workingKey === key}
+                          disabled={workingKey !== null}
+                          onFieldClick={onFieldClick}
+                        />
+                      );
+                    })}
+                </div>
+              </article>
+            ))}
+          </div>
+        </details>
+      ))}
+      {(profile.customInformation || []).length > 0 && (
+        <CustomInformationSection
+          records={profile.customInformation || []}
+          workingKey={workingKey}
+          onFieldClick={onFieldClick}
+        />
+      )}
     </>
   );
 }
@@ -199,7 +232,7 @@ function CustomInformationSection({
   );
 }
 
-function RecordSection<T extends { id: string }>({
+function RecordSection<T extends { id: string; extraFields?: Record<string, string> }>({
   title,
   records,
   fields,
@@ -248,6 +281,23 @@ function RecordSection<T extends { id: string }>({
                       onFieldClick={onFieldClick}
                     />
                   );
+                  })}
+                {Object.entries(record.extraFields || {})
+                  .filter(([k, v]) => k.trim() && String(v || '').trim())
+                  .map(([label, val]) => {
+                    const key = `${title}-${record.id}-extra-${label}`;
+                    return (
+                      <FieldRow
+                        key={key}
+                        fieldKey={key}
+                        label={label}
+                        value={String(val)}
+                        empty={false}
+                        working={workingKey === key}
+                        disabled={workingKey !== null}
+                        onFieldClick={onFieldClick}
+                      />
+                    );
                   })}
               </div>
             </article>

@@ -374,6 +374,8 @@ export type Message =
   | { type: 'EXPORT_APPLICATION_RECORDS_CSV'; payload?: null }
   | { type: 'IMPORT_APPLICATION_RECORDS_CSV'; payload: { csv: string } }
   | { type: 'START_AI_PAGE_FILL'; payload?: null }
+  | { type: 'COLLECT_AI_SCAN_SUGGESTIONS'; payload?: null }
+  | { type: 'APPLY_AI_SCAN_SUGGESTIONS'; payload: { items: Array<{ index: number; value: string }> } }
   | { type: 'DETECT_FIELDS'; payload?: null }
   | { type: 'START_AI_REGION_FILL'; payload?: VisualRegionControlPayload | null }
   | { type: 'AI_FILL_VISUAL_REGION'; payload: VisualRegionFillPayload | VisualRegionFillRequestPayload }

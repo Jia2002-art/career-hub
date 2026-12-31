@@ -89,6 +89,17 @@ class ExtensionApiTests(unittest.TestCase):
                 self.assertTrue(st.json()["ok"])
                 self.assertFalse(st.json()["autofill_ready"])
 
+                fields = [
+                    dict(section="教育经历", group="第一大学", occurrence=i, label=k, value=v)
+                    for i, v in enumerate(["甲", "乙"], 1) for k in ["专业", "研究方向"]
+                ]
+                for _ in range(2):
+                    result = client.post("/api/extension/learn-profile", json={"fields": fields})
+                    self.assertEqual(result.status_code, 200, result.text)
+                sync = client.get("/api/extension/jah-sync").json()["profile"]
+                self.assertEqual([r["major"] for r in sync["education"]], ["甲", "乙"])
+                self.assertEqual([r.get("extraFields", {}).get("研究方向") for r in sync["education"]], ["甲", "乙"])
+
                 # 先保存填表资料
                 p = client.put("/api/jobs/autofill-profile", json={
                     "name": "李四", "phone": "13900001111", "email": "ls@example.com", "school": "浙江大学",
@@ -145,10 +156,10 @@ class ExtensionApiTests(unittest.TestCase):
                 self.assertEqual(learned.status_code, 200)
                 ldata = learned.json()
                 self.assertIn("political_status", ldata["added_standard"])
-                self.assertIn("期望月薪", ldata["added_custom"])
+                self.assertIn("基本信息·期望月薪", ldata["added_custom"])
                 self.assertEqual(ldata["profile"]["name"], "李四")
                 self.assertEqual(ldata["profile"]["political_status"], "共青团员")
-                self.assertEqual(ldata["profile"]["custom_fields"]["期望月薪"], "25k")
+                self.assertEqual(ldata["profile"]["basic_extra_fields"]["期望月薪"], "25k")
 
                 # Job-Application-Helper 一键同步载荷
                 jah = client.get("/api/extension/jah-sync")

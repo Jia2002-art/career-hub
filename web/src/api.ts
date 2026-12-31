@@ -218,10 +218,25 @@ export const api = {
     request<ApplicationRecord>(`/api/applications/${id}/confirm`, { method: 'POST' }),
   deleteApplication: (id: string) =>
     request<{ deleted: boolean }>(`/api/applications/${id}`, { method: 'DELETE' }),
-  captureApplication: () =>
+  captureApplication: (text = '') =>
     request<{ draft: ApplicationRecord; duplicate: ApplicationRecord | null; extracted: Record<string, unknown> }>(
-      '/api/applications/capture', { method: 'POST', body: JSON.stringify({}) },
+      '/api/applications/capture', { method: 'POST', body: JSON.stringify(text ? { text } : {}) },
     ),
+  applicationRelatedPosts: (id: string) =>
+    request<{
+      company: string
+      total: number
+      items: Array<{
+        post_id: string
+        title: string
+        company: string
+        content_type: string
+        tech_stack: string[]
+        url: string
+        created_at: string
+        excerpt: string
+      }>
+    }>(`/api/applications/${encodeURIComponent(id)}/related-posts`),
   importApplications: (csv_text: string) =>
     request<{ imported: number; skipped: number; errors: string[] }>('/api/applications/import', {
       method: 'POST', body: JSON.stringify({ csv_text }),

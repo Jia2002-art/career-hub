@@ -18,6 +18,48 @@ const saving = ref(false)
 const capturing = ref(false)
 const countdown = ref(0)
 const fileInput = ref<HTMLInputElement | null>(null)
+const showNoticeBox = ref(false)
+const noticeText = ref('')
+const parsingNotice = ref(false)
+const postsOpenId = ref<string | null>(null)
+const relatedPostsMap = ref<Record<string, { loading: boolean; total: number; items: Array<{ post_id: string; title: string; company: string; content_type: string; tech_stack: string[]; url: string; created_at: string; excerpt: string }> }>>({})
+
+async function submitNoticeText() {
+  const txt = noticeText.value.trim()
+  if (!txt || parsingNotice.value) return
+  parsingNotice.value = true
+  try {
+    const res = await api.captureApplication(txt)
+    noticeText.value = ''
+    showNoticeBox.value = false
+    emit('toast', res.draft.kind === 'update'
+      ? `已识别为状态更新：${res.draft.company || ''} · ${res.draft.signal_label || '进度变化'}，请在上方草稿确认`
+      : `已解析出草稿：${res.draft.company || '待补充公司'}，请在上方核对确认`)
+    await loadAll()
+  } catch (e) {
+    emit('toast', String(e), true)
+  } finally {
+    parsingNotice.value = false
+  }
+}
+
+async function toggleRelatedPosts(a: ApplicationRecord) {
+  if (postsOpenId.value === a.id) {
+    postsOpenId.value = null
+    return
+  }
+  postsOpenId.value = a.id
+  if (!relatedPostsMap.value[a.id]) {
+    relatedPostsMap.value[a.id] = { loading: true, total: 0, items: [] }
+    try {
+      const res = await api.applicationRelatedPosts(a.id)
+      relatedPostsMap.value[a.id] = { loading: false, total: res.total, items: res.items }
+    } catch (e) {
+      relatedPostsMap.value[a.id] = { loading: false, total: 0, items: [] }
+      emit('toast', String(e), true)
+    }
+  }
+}
 
 const showForm = ref(false)
 const editingId = ref<string | null>(null)
@@ -545,6 +587,9 @@ onBeforeUnmount(() => {
         <button class="btn" :disabled="capturing || countdown > 0" @click="startCapture">
           <HubIcon name="camera" />{{ capturing ? '识别中…' : countdown > 0 ? `倒计时 ${countdown}s…` : '截屏识别' }}
         </button>
+        <button class="btn" @click="showNoticeBox = !showNoticeBox">
+          {{ showNoticeBox ? '收起通知解析' : '粘贴邮件/短信更新' }}
+        </button>
         <button class="btn" @click="exportCsv"><HubIcon name="download" />导出 CSV</button>
         <button class="btn" @click="fileInput?.click()"><HubIcon name="upload" />导入 CSV</button>
         <input ref="fileInput" type="file" accept=".csv,text/csv" style="display:none" @change="onCsvFile" />
@@ -552,6 +597,25 @@ onBeforeUnmount(() => {
     </div>
 
     <p v-if="countdown > 0" class="app-capture-hint">倒计时结束将自动抓取当前屏幕并识别，请现在切到招聘页面 / 邮件页面…</p>
+
+    <div v-if="showNoticeBox" class="card" style="margin-bottom:14px">
+      <div class="side-head">
+        <h3 class="card-title" style="margin:0">粘贴笔试 / 面试邀约或感谢信文本</h3>
+        <button class="btn ghost sm" @click="showNoticeBox = false">关闭</button>
+      </div>
+      <textarea
+        v-model="noticeText"
+        class="textarea"
+        rows="4"
+        style="margin-top:8px"
+        placeholder="直接粘贴招聘邮件、短信或微信通知全文（如「【XX科技】您好，邀请您参加一面…」），自动识别公司与阶段生成状态更新草稿"
+      />
+      <div class="row" style="margin-top:8px;justify-content:flex-end;gap:8px">
+        <button class="btn primary sm" :disabled="!noticeText.trim() || parsingNotice" @click="submitNoticeText">
+          {{ parsingNotice ? '解析中…' : '解析并生成草稿' }}
+        </button>
+      </div>
+    </div>
     <details class="muted app-shortcut-hint">
       <summary>如何用快捷键截屏识别？</summary>
       保持 Web 服务运行，另开终端运行 <code>python run.py hotkey</code>，在招聘页面按 <kbd>Ctrl + Alt + J</kbd> 生成投递草稿。
@@ -849,8 +913,38 @@ onBeforeUnmount(() => {
                   <button class="btn sm" @click="fail(a)">未通过</button>
                 </template>
                 <button v-else-if="a.outcome === 'rejected' || a.outcome === 'withdrawn'" class="btn sm" @click="reopen(a)">恢复进行中</button>
+                <button class="btn sm" @click="toggleRelatedPosts(a)">
+                  {{ postsOpenId === a.id ? '收起面经' : '面经' }}
+                </button>
                 <button class="btn sm" @click="openEdit(a)">编辑</button>
                 <button class="btn sm danger" @click="remove(a)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="postsOpenId === a.id" class="app-tl-row">
+              <td colspan="7">
+                <div class="app-tl">
+                  <div class="app-tl-head">
+                    <span class="app-tl-title">「{{ a.company }}」关联面经（知识库）</span>
+                    <span class="muted">共 {{ relatedPostsMap[a.id]?.total ?? 0 }} 篇</span>
+                  </div>
+                  <div v-if="relatedPostsMap[a.id]?.loading" class="muted" style="padding:8px 0">正在检索知识库…</div>
+                  <div v-else-if="!relatedPostsMap[a.id]?.items.length" class="muted" style="padding:8px 0">
+                    知识库中暂无「{{ a.company }}」相关面经，可在「面经库」抓帖子后自动关联。
+                  </div>
+                  <div v-else style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+                    <div v-for="p in relatedPostsMap[a.id].items" :key="p.post_id" style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface)">
+                      <div class="row" style="justify-content:space-between;gap:8px">
+                        <a v-if="p.url" :href="p.url" target="_blank" rel="noopener noreferrer" style="font-weight:600">{{ p.title }}</a>
+                        <strong v-else>{{ p.title }}</strong>
+                        <span class="muted" style="font-size:11.5px;white-space:nowrap">{{ p.content_type }} · {{ (p.created_at || '').slice(0, 10) }}</span>
+                      </div>
+                      <div v-if="p.excerpt" class="muted" style="font-size:12px;margin-top:4px">{{ p.excerpt }}</div>
+                      <div v-if="p.tech_stack.length" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">
+                        <span v-for="t in p.tech_stack" :key="t" class="chip" style="font-size:11px">{{ t }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </td>
             </tr>
             <tr v-if="expandedIds.has(a.id)" class="app-tl-row">

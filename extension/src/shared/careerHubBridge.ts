@@ -4,8 +4,28 @@ import type { UserProfile } from './types';
 
 export const CAREER_HUB_BASE = 'http://127.0.0.1:8000';
 
+export interface CareerHubResumeOption {
+  id: string;
+  title: string;
+  target_role: string;
+  current_version: number;
+  has_pdf: boolean;
+}
+
+export interface AppliedMatch {
+  id: string;
+  company: string;
+  position: string;
+  stage: string;
+  stage_label: string;
+  outcome: string;
+  applied_at: string;
+}
+
 export interface CareerHubSyncResult {
   resumeTitle: string;
+  activeResumeId: string;
+  resumes: CareerHubResumeOption[];
   hasPdf: boolean;
   llmSynced: boolean;
   llmModel: string;
@@ -32,8 +52,9 @@ export function openCareerHubTab(tab: 'autofill' | 'apps' | 'chat' | 'resumes' =
  * 2. 最新简历 PDF（Base64）
  * 3. Career Hub 已配置的 LLM API（供 AI 扫描填充与 AI 框选补填直接使用）
  */
-export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
-  const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/jah-sync`, {
+export async function syncFromCareerHub(resumeId = ''): Promise<CareerHubSyncResult> {
+  const qs = resumeId ? `?resume_id=${encodeURIComponent(resumeId)}` : '';
+  const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/jah-sync${qs}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
   });
@@ -68,6 +89,8 @@ export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
 
   return {
     resumeTitle: String(payload.resume_title || ''),
+    activeResumeId: String(payload.active_resume_id || ''),
+    resumes: Array.isArray(payload.resumes) ? payload.resumes : [],
     hasPdf: Boolean(payload.has_pdf),
     llmSynced,
     llmModel,
@@ -77,11 +100,27 @@ export async function syncFromCareerHub(): Promise<CareerHubSyncResult> {
   };
 }
 
+export async function checkAppliedOnCareerHub(url: string, title: string): Promise<AppliedMatch[]> {
+  try {
+    const qs = new URLSearchParams({ url: url || '', title: title || '' });
+    const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/check-applied?${qs.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return Array.isArray(data?.matches) ? data.matches : [];
+  } catch {
+    return [];
+  }
+}
+
 export interface HarvestedFormField {
   label: string;
   value: string;
   section: string;
   group?: string;
+  occurrence?: number;
 }
 
 /**
@@ -89,7 +128,7 @@ export interface HarvestedFormField {
  * 保存后立即重新同步回扩展侧边栏。
  */
 export async function learnFieldsToCareerHub(
-  fields: Array<{ label: string; value: string; section?: string; group?: string }>,
+  fields: Array<{ label: string; value: string; section?: string; group?: string; occurrence?: number }>,
   overwrite = false
 ): Promise<{ totalSaved: number; addedStandard: string[]; addedCustom: string[] }> {
   const resp = await fetch(`${CAREER_HUB_BASE}/api/extension/learn-profile`, {

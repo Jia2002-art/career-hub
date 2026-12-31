@@ -61,7 +61,7 @@ test('matches award field semantics without reviving removed legacy fields', () 
   assert.equal(match('奖项描述').fieldType, FieldType.AWARD_DESCRIPTION);
   assert.equal(match('项目技术栈').fieldType, FieldType.UNKNOWN);
   assert.equal(match('实习成果').fieldType, FieldType.UNKNOWN);
-  assert.equal(match('项目描述').fieldType, FieldType.DESCRIPTION);
+  assert.equal(match('项目描述').fieldType, FieldType.PROJECT_DESCRIPTION);
 });
 
 test('generic award labels require award module context', () => {
@@ -122,5 +122,5 @@ test('project module user content mentioning awards does not create award contex
   assert.equal(FieldMatcher.matchFieldType(
     identifiers.name, identifiers.id, identifiers.placeholder, identifiers.labelText,
     identifiers.type, identifiers.autocomplete,
-  ).fieldType, FieldType.DESCRIPTION);
+  ).fieldType, FieldType.PROJECT_DESCRIPTION);
 });
