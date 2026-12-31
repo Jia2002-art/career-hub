@@ -1193,84 +1193,95 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                             offset: int = Query(0, ge=0)) -> dict[str, Any]:
         return jobs.recommendations(q=q, limit=limit, offset=offset)
 
-    def _id_card_assets_dir() -> Path:
+    _LOCAL_ASSET_SLOTS = ("id_card_front", "id_card_back", "photo", "transcript", "enrollment_report")
+    _LOCAL_ASSET_EXTS = ("jpg", "jpeg", "png", "webp", "pdf")
+    _LOCAL_ASSET_MIMES = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".pdf": "application/pdf",
+    }
+
+    def _local_assets_dir() -> Path:
         return Path(app.state.autofill_profile_path).parent / "autofill_assets"
 
-    def _find_id_card_file(side: str) -> Path | None:
-        base = _id_card_assets_dir()
+    def _find_local_asset(slot: str) -> Path | None:
+        base = _local_assets_dir()
         if not base.is_dir():
             return None
-        for ext in ("jpg", "jpeg", "png", "webp"):
-            p = base / f"id_card_{side}.{ext}"
+        for ext in _LOCAL_ASSET_EXTS:
+            p = base / f"{slot}.{ext}"
             if p.is_file():
                 return p
         return None
 
-    def _get_id_card_assets_info() -> dict[str, dict[str, Any]]:
+    def _get_local_assets_info() -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
-        for side in ("front", "back"):
-            p = _find_id_card_file(side)
-            out[side] = {"exists": bool(p), "file_name": p.name if p else ""}
+        for slot in _LOCAL_ASSET_SLOTS:
+            p = _find_local_asset(slot)
+            out[slot] = {"exists": bool(p), "file_name": p.name if p else ""}
         return out
 
-    def _get_id_card_images_payload() -> dict[str, dict[str, str]]:
-        mime_map = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+    def _get_local_assets_payload() -> dict[str, dict[str, str]]:
         out: dict[str, dict[str, str]] = {}
-        for side in ("front", "back"):
-            p = _find_id_card_file(side)
+        for slot in _LOCAL_ASSET_SLOTS:
+            p = _find_local_asset(slot)
             if p and p.is_file():
-                mime = mime_map.get(p.suffix.lower(), "image/jpeg")
+                mime = _LOCAL_ASSET_MIMES.get(p.suffix.lower(), "application/octet-stream")
                 b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-                out[side] = {"fileName": p.name, "fileData": f"data:{mime};base64,{b64}"}
+                out[slot] = {"fileName": p.name, "fileData": f"data:{mime};base64,{b64}"}
         return out
 
     # --- 一键填表：个人投递资料 ---
     @app.get("/api/jobs/autofill-profile")
     def get_autofill_profile() -> dict[str, Any]:
         profile = load_autofill_profile(app.state.autofill_profile_path)
+        assets = _get_local_assets_info()
         return {
             "profile": profile,
             "fields": PROFILE_FIELDS,
             "ready": profile_ready(profile),
-            "id_card_assets": _get_id_card_assets_info(),
+            "local_assets": assets,
+            "id_card_assets": {"front": assets["id_card_front"], "back": assets["id_card_back"]},
         }
 
-    @app.post("/api/jobs/autofill-profile/id-card/{side}")
-    async def upload_autofill_id_card(side: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if side not in ("front", "back"):
-            raise HTTPException(400, "side 仅支持 front（人像面）或 back（国徽面）")
+    @app.post("/api/jobs/autofill-profile/asset/{slot}")
+    async def upload_autofill_asset(slot: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if slot not in _LOCAL_ASSET_SLOTS:
+            raise HTTPException(400, f"不支持的附件槽位：{slot}")
         data_url = str(payload.get("data_url") or "").strip()
-        file_name = str(payload.get("file_name") or "id.jpg").strip()
+        file_name = str(payload.get("file_name") or f"{slot}.jpg").strip()
         if not data_url:
-            raise HTTPException(400, "缺少图片内容")
+            raise HTTPException(400, "缺少文件内容")
         b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
         try:
             raw = base64.b64decode(b64_part)
         except Exception as exc:
-            raise HTTPException(400, "图片 base64 解码失败") from exc
-        if not raw or len(raw) > 10 * 1024 * 1024:
-            raise HTTPException(400, "图片为空或超过 10MB 限制")
+            raise HTTPException(400, "文件 base64 解码失败") from exc
+        if not raw or len(raw) > 15 * 1024 * 1024:
+            raise HTTPException(400, "文件为空或超过 15MB 限制")
         suffix = Path(file_name).suffix.lower().lstrip(".")
-        if suffix not in ("jpg", "jpeg", "png", "webp"):
-            suffix = "jpg"
-        base = _id_card_assets_dir()
+        if suffix not in _LOCAL_ASSET_EXTS:
+            suffix = "pdf" if "pdf" in data_url[:40].lower() else "jpg"
+        base = _local_assets_dir()
         base.mkdir(parents=True, exist_ok=True)
-        for old_ext in ("jpg", "jpeg", "png", "webp"):
-            old = base / f"id_card_{side}.{old_ext}"
+        for old_ext in _LOCAL_ASSET_EXTS:
+            old = base / f"{slot}.{old_ext}"
             if old.is_file():
                 old.unlink(missing_ok=True)
-        target = base / f"id_card_{side}.{suffix}"
+        target = base / f"{slot}.{suffix}"
         target.write_bytes(raw)
-        return {"ok": True, "id_card_assets": _get_id_card_assets_info()}
+        return {"ok": True, "local_assets": _get_local_assets_info()}
 
-    @app.delete("/api/jobs/autofill-profile/id-card/{side}")
-    def delete_autofill_id_card(side: str) -> dict[str, Any]:
-        if side not in ("front", "back"):
-            raise HTTPException(400, "side 仅支持 front 或 back")
-        p = _find_id_card_file(side)
+    @app.delete("/api/jobs/autofill-profile/asset/{slot}")
+    def delete_autofill_asset(slot: str) -> dict[str, Any]:
+        if slot not in _LOCAL_ASSET_SLOTS:
+            raise HTTPException(400, f"不支持的附件槽位：{slot}")
+        p = _find_local_asset(slot)
         if p and p.is_file():
             p.unlink(missing_ok=True)
-        return {"ok": True, "id_card_assets": _get_id_card_assets_info()}
+        return {"ok": True, "local_assets": _get_local_assets_info()}
 
     @app.put("/api/jobs/autofill-profile")
     def put_autofill_profile(req: AutofillProfileRequest) -> dict[str, Any]:
@@ -1520,7 +1531,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
             resume_content=content,
             resume_pdf_base64=pdf_b64,
             resume_file_name=resume_name or (Path(resume_path).name if resume_path else ""),
-            id_card_images=_get_id_card_images_payload(),
+            local_assets=_get_local_assets_payload(),
         )
         llm_cfg = load_config(app.state.llm_config_path)
         llm_payload = (

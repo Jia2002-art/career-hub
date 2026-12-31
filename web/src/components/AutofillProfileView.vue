@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import type {
-  AwardItem, CertificationItem, CustomSection, EducationItem, ExperienceItem, ProjectItem, Resume,
+  AwardItem, CertificationItem, CustomSection, EducationItem, ExperienceItem, LocalAssetSlot, ProjectItem, Resume,
 } from '../types'
 
 const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
@@ -46,16 +46,23 @@ const certifications = ref<CertificationItem[]>([])
 const skills = ref<string[]>([])
 const basicExtraRows = ref<Array<{ key: string; value: string }>>([])
 const itemExtras = ref<Record<string, Array<{ key: string; value: string }>>>({})
-const idCardAssets = ref<{ front?: { exists: boolean; file_name: string }; back?: { exists: boolean; file_name: string } }>({})
+const localAssets = ref<Partial<Record<LocalAssetSlot, { exists: boolean; file_name: string }>>>({})
+const assetSlots: Array<{ slot: LocalAssetSlot; label: string; accept: string; hint: string }> = [
+  { slot: 'id_card_front', label: '身份证人像面', accept: 'image/*', hint: '图片' },
+  { slot: 'id_card_back', label: '身份证国徽面', accept: 'image/*', hint: '图片' },
+  { slot: 'photo', label: '证件照 / 个人照片', accept: 'image/*', hint: '图片' },
+  { slot: 'transcript', label: '成绩单', accept: '.pdf,image/*', hint: 'PDF / 图片' },
+  { slot: 'enrollment_report', label: '学籍验证报告', accept: '.pdf,image/*', hint: 'PDF / 图片' },
+]
 
-async function handleIdCardUpload(side: 'front' | 'back', event: Event) {
+async function handleAssetUpload(slot: LocalAssetSlot, label: string, event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
   try {
-    const res = await api.uploadIdCardImage(side, file)
-    idCardAssets.value = res.id_card_assets || {}
-    emit('toast', `已保存身份证${side === 'front' ? '人像面' : '国徽面'}（仅存本机）`)
+    const res = await api.uploadLocalAsset(slot, file)
+    localAssets.value = res.local_assets || {}
+    emit('toast', `已保存「${label}」（仅存本机）`)
   } catch (e) {
     emit('toast', String(e), true)
   } finally {
@@ -63,11 +70,11 @@ async function handleIdCardUpload(side: 'front' | 'back', event: Event) {
   }
 }
 
-async function handleIdCardDelete(side: 'front' | 'back') {
+async function handleAssetDelete(slot: LocalAssetSlot, label: string) {
   try {
-    const res = await api.deleteIdCardImage(side)
-    idCardAssets.value = res.id_card_assets || {}
-    emit('toast', `已移除身份证${side === 'front' ? '人像面' : '国徽面'}`)
+    const res = await api.deleteLocalAsset(slot)
+    localAssets.value = res.local_assets || {}
+    emit('toast', `已移除「${label}」`)
   } catch (e) {
     emit('toast', String(e), true)
   }
@@ -101,7 +108,7 @@ async function loadAll() {
     const [res, rList] = await Promise.all([api.autofillProfile(), api.listResumes()])
     resumes.value = rList
     const p = res.profile
-    idCardAssets.value = res.id_card_assets || {}
+    localAssets.value = res.local_assets || {}
     form.value = {
       name: p.name || '', gender: p.gender || '', phone: p.phone || '', email: p.email || '',
       birthday: p.birthday || '', political_status: p.political_status || '',
@@ -356,28 +363,6 @@ onMounted(loadAll)
         <label><span>到岗时间</span><input v-model="form.available_time" placeholder="如：2027-07 / 随时" /></label>
         <label><span>身份证号（仅存本机）</span><input v-model="form.id_card" placeholder="选填，仅存本机" /></label>
         <label>
-          <span>身份证人像面（仅存本机）</span>
-          <div class="row" style="gap:6px;align-items:center">
-            <label class="btn ghost sm" style="margin:0;cursor:pointer">
-              {{ idCardAssets.front?.exists ? '更换人像面' : '上传人像面' }}
-              <input type="file" accept="image/*" style="display:none" @change="handleIdCardUpload('front', $event)" />
-            </label>
-            <span v-if="idCardAssets.front?.exists" class="muted" style="font-size:12px">已存</span>
-            <button v-if="idCardAssets.front?.exists" type="button" class="btn ghost sm" @click="handleIdCardDelete('front')">删除</button>
-          </div>
-        </label>
-        <label>
-          <span>身份证国徽面（仅存本机）</span>
-          <div class="row" style="gap:6px;align-items:center">
-            <label class="btn ghost sm" style="margin:0;cursor:pointer">
-              {{ idCardAssets.back?.exists ? '更换国徽面' : '上传国徽面' }}
-              <input type="file" accept="image/*" style="display:none" @change="handleIdCardUpload('back', $event)" />
-            </label>
-            <span v-if="idCardAssets.back?.exists" class="muted" style="font-size:12px">已存</span>
-            <button v-if="idCardAssets.back?.exists" type="button" class="btn ghost sm" @click="handleIdCardDelete('back')">删除</button>
-          </div>
-        </label>
-        <label>
           <span>默认关联简历（用于同步 PDF）</span>
           <select v-model="form.resume_id">
             <option value="">自动使用最新一份带 PDF 的简历</option>
@@ -390,6 +375,27 @@ onMounted(loadAll)
           <span>自我评价</span>
           <textarea v-model="form.self_evaluation" class="textarea" rows="3" placeholder="简短自我评价（选填）" />
         </label>
+      </div>
+
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 8px;font-size:14px">常用证件与附件（仅存本机，快速填充时遇到对应上传框自动填入）</h4>
+        <div class="form-grid">
+          <div v-for="item in assetSlots" :key="item.slot" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-soft)">
+            <div>
+              <div style="font-size:13px;font-weight:500">{{ item.label }}</div>
+              <div class="muted" style="font-size:11.5px">
+                {{ localAssets[item.slot]?.exists ? `已存（${localAssets[item.slot]?.file_name}）` : `未上传 · 支持${item.hint}` }}
+              </div>
+            </div>
+            <div class="row" style="gap:6px">
+              <label class="btn ghost sm" style="margin:0;cursor:pointer">
+                {{ localAssets[item.slot]?.exists ? '更换' : '上传' }}
+                <input type="file" :accept="item.accept" style="display:none" @change="handleAssetUpload(item.slot, item.label, $event)" />
+              </label>
+              <button v-if="localAssets[item.slot]?.exists" type="button" class="btn ghost sm" @click="handleAssetDelete(item.slot, item.label)">删除</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">

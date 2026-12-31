@@ -685,14 +685,13 @@ export interface AutofillProfile {
   skills?: string[]
 }
 
+export type LocalAssetSlot = 'id_card_front' | 'id_card_back' | 'photo' | 'transcript' | 'enrollment_report'
+
 export interface AutofillProfileResponse {
   profile: AutofillProfile
   fields: AutofillProfileField[]
   ready: boolean
-  id_card_assets?: {
-    front?: { exists: boolean; file_name: string }
-    back?: { exists: boolean; file_name: string }
-  }
+  local_assets?: Partial<Record<LocalAssetSlot, { exists: boolean; file_name: string }>>
 }
 
 export interface AutofillEntry {

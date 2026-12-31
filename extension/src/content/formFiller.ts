@@ -223,33 +223,43 @@ export class FormFiller {
       }
     }
 
-    // 若当前页存在身份证正反面 OCR 上传框（如北森 upload-ocr-front / upload-ocr-back），且本机已存图片，自动随表填入
-    filledCount += await this.fillIdCardUploads(profile, onlyEmpty);
+    // 若当前页存在常用证件/附件上传框（身份证正反面、证件照、成绩单、学籍验证报告），且本机已存文件，自动随表填入
+    filledCount += await this.fillLocalAssetUploads(profile, onlyEmpty);
 
     this.dismissOpenPopups();
     console.log(`Card-based filling completed: filled=${filledCount}, skipped=${skippedCount}`);
     return { filledCount, skippedCount };
   }
 
-  private async fillIdCardUploads(profile: UserProfile, onlyEmpty: boolean): Promise<number> {
-    const imgs = profile.idCardImages;
-    if (!imgs || (!imgs.front?.fileData && !imgs.back?.fileData)) return 0;
+  private async fillLocalAssetUploads(profile: UserProfile, onlyEmpty: boolean): Promise<number> {
+    const assets = profile.localAssets;
+    if (!assets || Object.keys(assets).length === 0) return 0;
     let uploaded = 0;
     const fileInputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
     for (const inp of fileInputs) {
       if (onlyEmpty && inp.files && inp.files.length > 0) continue;
       const lbl = inp.id ? document.querySelector(`label[for="${CSS.escape(inp.id)}"]`) : null;
-      const meta = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${lbl?.textContent || ''} ${inp.parentElement?.textContent || ''}`.toLowerCase();
-      const isFront = /(ocr.*front|id.*front|人像面|身份证正面)/i.test(meta) && !/(back|国徽面|反面|背面)/i.test(meta);
-      const isBack = /(ocr.*back|id.*back|国徽面|身份证反面|身份证背面)/i.test(meta) && !/(front|人像面|正面)/i.test(meta);
-      if (isFront && imgs.front?.fileData) {
+      const meta = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${lbl?.textContent || ''} ${inp.parentElement?.parentElement?.textContent || ''}`.toLowerCase();
+      // 绝不误触主简历上传框（由单独的「上传简历」按钮控制）
+      if (/resumekey|上传简历|简历附件|个人简历/.test(meta) && !/照片|证件照|身份证|成绩单|学籍/.test(meta)) {
+        continue;
+      }
+      let slot = '';
+      if (/(ocr.*front|id.*front|人像面|身份证正面)/i.test(meta) && !/(back|国徽面|反面|背面)/i.test(meta)) {
+        slot = 'id_card_front';
+      } else if (/(ocr.*back|id.*back|国徽面|身份证反面|身份证背面)/i.test(meta) && !/(front|人像面|正面)/i.test(meta)) {
+        slot = 'id_card_back';
+      } else if (/(portrait|avatar|photo|证件照|一寸照|个人照片|上传照片|免冠照|头像)/i.test(meta) && !/身份证/.test(meta)) {
+        slot = 'photo';
+      } else if (/(学籍|学信|在读证明|enrollment|verification)/i.test(meta)) {
+        slot = 'enrollment_report';
+      } else if (/(transcript|成绩单|学习成绩)/i.test(meta)) {
+        slot = 'transcript';
+      }
+      const asset = slot ? assets[slot] : undefined;
+      if (asset?.fileData) {
         try {
-          await this.uploadResume(inp, imgs.front.fileData, imgs.front.fileName || 'id_card_front.jpg');
-          uploaded += 1;
-        } catch { /* ignore */ }
-      } else if (isBack && imgs.back?.fileData) {
-        try {
-          await this.uploadResume(inp, imgs.back.fileData, imgs.back.fileName || 'id_card_back.jpg');
+          await this.uploadResume(inp, asset.fileData, asset.fileName || `${slot}.jpg`);
           uploaded += 1;
         } catch { /* ignore */ }
       }

@@ -323,7 +323,7 @@ def build_jah_sync_payload(
     resume_content: str = "",
     resume_pdf_base64: str = "",
     resume_file_name: str = "",
-    id_card_images: dict[str, dict[str, str]] | None = None,
+    local_assets: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """将 Career Hub 的个人资料、当前简历与最新 PDF 转换为 Job-Application-Helper 的 UserProfile 结构。"""
     p = profile or {}
@@ -466,6 +466,6 @@ def build_jah_sync_payload(
             "parsedText": (resume_content or "")[:8000],
             "uploadDate": datetime.now().isoformat(timespec="seconds"),
         }
-    if id_card_images:
-        out["idCardImages"] = id_card_images
+    if local_assets:
+        out["localAssets"] = local_assets
     return out

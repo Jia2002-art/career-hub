@@ -299,21 +299,21 @@ export const api = {
     request<AutofillProfileResponse>('/api/jobs/autofill-profile', {
       method: 'PUT', body: JSON.stringify(body),
     }),
-  uploadIdCardImage: async (side: 'front' | 'back', file: File) => {
+  uploadLocalAsset: async (slot: string, file: File) => {
     const data_url = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result || ''))
-      reader.onerror = () => reject(new Error('读取图片失败'))
+      reader.onerror = () => reject(new Error('读取文件失败'))
       reader.readAsDataURL(file)
     })
-    return request<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>(
-      `/api/jobs/autofill-profile/id-card/${side}`,
+    return request<{ ok: boolean; local_assets: AutofillProfileResponse['local_assets'] }>(
+      `/api/jobs/autofill-profile/asset/${encodeURIComponent(slot)}`,
       { method: 'POST', body: JSON.stringify({ file_name: file.name, data_url }) },
     )
   },
-  deleteIdCardImage: (side: 'front' | 'back') =>
-    request<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>(
-      `/api/jobs/autofill-profile/id-card/${side}`, { method: 'DELETE' },
+  deleteLocalAsset: (slot: string) =>
+    request<{ ok: boolean; local_assets: AutofillProfileResponse['local_assets'] }>(
+      `/api/jobs/autofill-profile/asset/${encodeURIComponent(slot)}`, { method: 'DELETE' },
     ),
   importResumeToAutofill: (resumeId = '') =>
     request<{
