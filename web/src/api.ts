@@ -300,11 +300,16 @@ export const api = {
       method: 'PUT', body: JSON.stringify(body),
     }),
   uploadIdCardImage: async (side: 'front' | 'back', file: File) => {
-    const fd = new FormData()
-    fd.append('file', file)
-    const resp = await fetch(`/api/jobs/autofill-profile/id-card/${side}`, { method: 'POST', body: fd })
-    if (!resp.ok) throw new Error(await resp.text())
-    return resp.json() as Promise<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>
+    const data_url = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(new Error('读取图片失败'))
+      reader.readAsDataURL(file)
+    })
+    return request<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>(
+      `/api/jobs/autofill-profile/id-card/${side}`,
+      { method: 'POST', body: JSON.stringify({ file_name: file.name, data_url }) },
+    )
   },
   deleteIdCardImage: (side: 'front' | 'back') =>
     request<{ ok: boolean; id_card_assets: AutofillProfileResponse['id_card_assets'] }>(

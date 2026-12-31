@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1236,13 +1236,21 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         }
 
     @app.post("/api/jobs/autofill-profile/id-card/{side}")
-    async def upload_autofill_id_card(side: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    async def upload_autofill_id_card(side: str, payload: dict[str, Any]) -> dict[str, Any]:
         if side not in ("front", "back"):
             raise HTTPException(400, "side 仅支持 front（人像面）或 back（国徽面）")
-        raw = await file.read()
+        data_url = str(payload.get("data_url") or "").strip()
+        file_name = str(payload.get("file_name") or "id.jpg").strip()
+        if not data_url:
+            raise HTTPException(400, "缺少图片内容")
+        b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
+        try:
+            raw = base64.b64decode(b64_part)
+        except Exception as exc:
+            raise HTTPException(400, "图片 base64 解码失败") from exc
         if not raw or len(raw) > 10 * 1024 * 1024:
             raise HTTPException(400, "图片为空或超过 10MB 限制")
-        suffix = Path(file.filename or "id.jpg").suffix.lower().lstrip(".")
+        suffix = Path(file_name).suffix.lower().lstrip(".")
         if suffix not in ("jpg", "jpeg", "png", "webp"):
             suffix = "jpg"
         base = _id_card_assets_dir()
