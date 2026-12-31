@@ -340,6 +340,7 @@ def build_jah_sync_payload(
         "currentAddress": str(p.get("current_city") or p.get("target_city") or "").strip(),
         "selfEvaluation": str(p.get("self_evaluation") or "").strip(),
         "hobbies": str(p.get("hobbies") or "").strip(),
+        "extraFields": dict(p.get("basic_extra_fields") or {}),
     }
 
     sections = extract_resume_sections(resume_content)
@@ -433,6 +434,9 @@ def build_jah_sync_payload(
         })
 
     custom_info: list[dict[str, str]] = []
+    for ck, cv in (p.get("basic_extra_fields") or {}).items():
+        if str(ck).strip() and str(cv).strip():
+            custom_info.append({"id": f"ch-be-{len(custom_info) + 1}", "name": str(ck).strip(), "content": str(cv).strip()})
     for ck, cv in (p.get("custom_fields") or {}).items():
         if str(ck).strip() and str(cv).strip():
             custom_info.append({"id": f"ch-cf-{len(custom_info) + 1}", "name": str(ck).strip(), "content": str(cv).strip()})

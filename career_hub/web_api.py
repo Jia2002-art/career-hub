@@ -1541,11 +1541,11 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
         from .autofill import guess_field
 
         prof = load_autofill_profile(app.state.autofill_profile_path)
-        custom = dict(prof.get("custom_fields") or {})
-        education = [dict(e) for e in (prof.get("education") or [])]
-        experience = [dict(e) for e in (prof.get("experience") or [])]
-        projects = [dict(p) for p in (prof.get("projects") or [])]
-        awards = [dict(a) for a in (prof.get("awards") or [])]
+        basic_extra = dict(prof.get("basic_extra_fields") or {})
+        education = [dict(e, extraFields=dict(e.get("extraFields") or {})) for e in (prof.get("education") or [])]
+        experience = [dict(e, extraFields=dict(e.get("extraFields") or {})) for e in (prof.get("experience") or [])]
+        projects = [dict(p, extraFields=dict(p.get("extraFields") or {})) for p in (prof.get("projects") or [])]
+        awards = [dict(a, extraFields=dict(a.get("extraFields") or {})) for a in (prof.get("awards") or [])]
         custom_sections = [
             {
                 "id": str(s.get("id") or f"sec-{idx + 1}"),
@@ -1644,16 +1644,17 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                         if tag not in added_standard:
                             added_standard.append(tag)
                     continue
-                # 属于该小项但不在标准子字段内（如研究方向、班级排名等），保留完整父子路径存进 custom_fields
-                custom_key = f"{section}·{group}#{occurrence}·{label}"
-                if req.overwrite or not str(custom.get(custom_key) or "").strip():
-                    custom[custom_key] = value
-                    if custom_key not in added_custom:
-                        added_custom.append(custom_key)
+                # 属于该小项但不在标准子字段内（如研究方向、班级排名等），直接写入该小项的 extraFields
+                row_extra = row.setdefault("extraFields", {})
+                if req.overwrite or not str(row_extra.get(label) or "").strip():
+                    row_extra[label] = value
+                    tag = f"{section}·{group}#{occurrence}·{label}"
+                    if tag not in added_custom:
+                        added_custom.append(tag)
                 continue
 
-            # 2) 非内置大项（如「语言能力」「论文发表」「校园经历」等）：没有父项时自动新建父级大项与小项
-            if not spec and section and section not in ("基本信息", "其它表单"):
+            # 2) 非内置大项（如「语言能力」「论文发表」「校园经历」「其它表单」等）：没有父项时自动新建父级大项与小项
+            if not spec and section and section != "基本信息":
                 target_sec = next((s for s in custom_sections if s["title"] == section), None)
                 if not target_sec:
                     if len(custom_sections) >= 20:
@@ -1685,7 +1686,7 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                         added_standard.append(tag)
                 continue
 
-            # 3) 基本信息等非重复大项
+            # 3) 基本信息：优先匹配标准字段，否则直接在「基本信息」下新建补充字段（如「年龄」）
             key = guess_field(label)
             if not spec and key and key in standard_keys and not group:
                 if req.overwrite or not str(prof.get(key) or "").strip():
@@ -1693,18 +1694,19 @@ def create_app(db_path: Path = DEFAULT_DB, resume_db_path: Path = DEFAULT_RESUME
                     if key not in added_standard:
                         added_standard.append(key)
             else:
-                custom_key = f"{section}·{group or '第1段'}·{label}" if spec or group else label
-                if req.overwrite or not str(custom.get(custom_key) or "").strip():
-                    custom[custom_key] = value
-                    if custom_key not in added_custom:
-                        added_custom.append(custom_key)
+                if req.overwrite or not str(basic_extra.get(label) or "").strip():
+                    basic_extra[label] = value
+                    tag = f"基本信息·{label}"
+                    if tag not in added_custom:
+                        added_custom.append(tag)
 
         prof["education"] = education
         prof["experience"] = experience
         prof["projects"] = projects
         prof["awards"] = awards
         prof["custom_sections"] = custom_sections
-        prof["custom_fields"] = custom
+        prof["basic_extra_fields"] = basic_extra
+        prof["custom_fields"] = {}
         saved = save_autofill_profile(prof, app.state.autofill_profile_path)
         return {
             "ok": True,

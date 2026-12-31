@@ -530,7 +530,7 @@ export class NLPHelper {
     const result: Partial<PersonalInfo> = {};
 
     // 标签别名 -> PersonalInfo 字段
-    const labelMap: Array<[RegExp, keyof PersonalInfo]> = [
+    const labelMap: Array<[RegExp, Exclude<keyof PersonalInfo, 'extraFields'>]> = [
       [/(?:政治面貌|政治状态|党派|状态)/, 'politicalStatus'],
       [/(?:出生日期|出生年月|生日|生年月日)/, 'birthDate'],
       [/(?:性别)/, 'gender'],

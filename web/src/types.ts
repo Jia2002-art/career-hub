@@ -674,6 +674,7 @@ export interface AutofillProfile {
   self_evaluation?: string
   hobbies?: string
   resume_id: string
+  basic_extra_fields?: Record<string, string>
   custom_fields: Record<string, string>
   custom_sections?: CustomSection[]
   education?: EducationItem[]

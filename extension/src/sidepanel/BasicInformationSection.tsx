@@ -16,10 +16,11 @@ export function BasicInformationSection({
   onFieldClick,
 }: BasicInformationSectionProps): React.JSX.Element {
   const items = buildBasicInfoItems(personal);
+  const extraEntries = Object.entries(personal.extraFields || {}).filter(([k, v]) => k.trim() && v.trim());
 
   return (
     <details className="record-section" open>
-      <SectionSummary title="基本信息" count={items.length} />
+      <SectionSummary title="基本信息" count={items.length + extraEntries.length} />
       <div className="field-list">
         {items.map((item) => {
           const key = `基本信息-${String(item.key)}`;
@@ -34,6 +35,22 @@ export function BasicInformationSection({
               working={workingKey === key}
               disabled={workingKey !== null}
               className={item.key === 'selfEvaluation' ? 'field-value-single-line' : ''}
+              onFieldClick={onFieldClick}
+            />
+          );
+        })}
+        {extraEntries.map(([label, value]) => {
+          const key = `基本信息-extra-${label}`;
+          return (
+            <FieldRow
+              key={key}
+              fieldKey={key}
+              label={label}
+              value={value}
+              displayValue={value}
+              empty={false}
+              working={workingKey === key}
+              disabled={workingKey !== null}
               onFieldClick={onFieldClick}
             />
           );

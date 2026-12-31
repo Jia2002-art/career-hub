@@ -7,7 +7,7 @@ import type {
 
 const emit = defineEmits<{ toast: [msg: string, err?: boolean] }>()
 
-type SectionTab = 'basic' | 'education' | 'experience' | 'projects' | 'skills' | 'custom' | `sec:${string}`
+type SectionTab = 'basic' | 'education' | 'experience' | 'projects' | 'skills' | `sec:${string}`
 const activeTab = ref<SectionTab>('basic')
 const loading = ref(true)
 const saving = ref(false)
@@ -44,7 +44,26 @@ const projects = ref<ProjectItem[]>([])
 const awards = ref<AwardItem[]>([])
 const certifications = ref<CertificationItem[]>([])
 const skills = ref<string[]>([])
-const customRows = ref<Array<{ key: string; value: string }>>([])
+const basicExtraRows = ref<Array<{ key: string; value: string }>>([])
+const itemExtras = ref<Record<string, Array<{ key: string; value: string }>>>({})
+
+function getExtraRows(id: string): Array<{ key: string; value: string }> {
+  if (!itemExtras.value[id]) itemExtras.value[id] = []
+  return itemExtras.value[id]
+}
+function addItemExtra(id: string) {
+  getExtraRows(id).push({ key: '', value: '' })
+}
+function collectItemExtra(id: string): Record<string, string> | undefined {
+  const rows = itemExtras.value[id] || []
+  const out: Record<string, string> = {}
+  for (const r of rows) {
+    const k = r.key.trim()
+    const v = r.value.trim()
+    if (k && v) out[k] = v
+  }
+  return Object.keys(out).length ? out : undefined
+}
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
@@ -74,7 +93,16 @@ async function loadAll() {
     awards.value = (p.awards || []).map(x => ({ ...x }))
     certifications.value = (p.certifications || []).map(x => ({ ...x }))
     skills.value = [...(p.skills || [])]
-    customRows.value = Object.entries(p.custom_fields || {}).map(([key, value]) => ({ key, value }))
+    basicExtraRows.value = Object.entries(p.basic_extra_fields || {}).map(([key, value]) => ({ key, value }))
+    const nextItemExtras: Record<string, Array<{ key: string; value: string }>> = {}
+    for (const arr of [education.value, experience.value, projects.value, awards.value]) {
+      for (const it of arr as Array<{ id: string; extraFields?: Record<string, string> }>) {
+        if (it.id && it.extraFields && Object.keys(it.extraFields).length) {
+          nextItemExtras[it.id] = Object.entries(it.extraFields).map(([key, value]) => ({ key, value }))
+        }
+      }
+    }
+    itemExtras.value = nextItemExtras
     customSections.value = (p.custom_sections || []).map((s: CustomSection) => ({
       id: s.id || uid('sec'),
       title: s.title || '未命名大项',
@@ -115,8 +143,8 @@ function addSkill() {
   if (!skills.value.includes(s)) skills.value.push(s)
   newSkill.value = ''
 }
-function addCustomRow() {
-  customRows.value.push({ key: '', value: '' })
+function addBasicExtraRow() {
+  basicExtraRows.value.push({ key: '', value: '' })
 }
 function addCustomSection() {
   const title = window.prompt('输入新大项名称（如：语言能力、论文发表、校园经历）：')?.trim()
@@ -184,11 +212,11 @@ async function importFromResume() {
 async function save() {
   saving.value = true
   try {
-    const custom_fields: Record<string, string> = {}
-    for (const r of customRows.value) {
+    const basic_extra_fields: Record<string, string> = {}
+    for (const r of basicExtraRows.value) {
       const k = r.key.trim()
       const v = r.value.trim()
-      if (k && v) custom_fields[k] = v
+      if (k && v) basic_extra_fields[k] = v
     }
     // 同步首段教育经历到扁平字段，保持旧版填表兼容
     const firstEdu = education.value[0]
@@ -198,7 +226,8 @@ async function save() {
       major: form.value.major || firstEdu?.major || '',
       degree: form.value.degree || firstEdu?.degree || '',
       graduation_year: form.value.graduation_year || firstEdu?.endDate || '',
-      custom_fields,
+      basic_extra_fields,
+      custom_fields: {},
       custom_sections: customSections.value
         .filter(s => s.title.trim())
         .map(s => ({
@@ -214,10 +243,10 @@ async function save() {
             return { id: it.id, title: it.title.trim(), fields }
           }).filter(it => it.title || Object.keys(it.fields).length > 0),
         })),
-      education: education.value,
-      experience: experience.value,
-      projects: projects.value,
-      awards: awards.value,
+      education: education.value.map(x => ({ ...x, extraFields: collectItemExtra(x.id) })),
+      experience: experience.value.map(x => ({ ...x, extraFields: collectItemExtra(x.id) })),
+      projects: projects.value.map(x => ({ ...x, extraFields: collectItemExtra(x.id) })),
+      awards: awards.value.map(x => ({ ...x, extraFields: collectItemExtra(x.id) })),
       certifications: certifications.value,
       skills: skills.value,
     }
@@ -275,9 +304,6 @@ onMounted(loadAll)
       >
         {{ sec.title }} <span style="opacity:.6">{{ sec.items.length }}</span>
       </button>
-      <button class="tab-chip" :aria-pressed="activeTab === 'custom'" @click="activeTab = 'custom'">
-        自定义信息 <span style="opacity:.6">{{ customRows.length }}</span>
-      </button>
       <button class="tab-chip" style="border-style:dashed" @click="addCustomSection">+ 新建大项</button>
     </div>
 
@@ -316,6 +342,21 @@ onMounted(loadAll)
           <textarea v-model="form.self_evaluation" class="textarea" rows="3" placeholder="简短自我评价（选填）" />
         </label>
       </div>
+
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+        <div class="side-head">
+          <h4 style="margin:0;font-size:14px">基本信息补充字段（如年龄、婚姻状况、期望薪资等）</h4>
+          <button class="btn sm" @click="addBasicExtraRow">+ 添加字段</button>
+        </div>
+        <div v-for="(row, idx) in basicExtraRows" :key="idx" class="row" style="margin-top:8px;gap:8px">
+          <input v-model="row.key" class="input" style="flex:1" placeholder="字段名（如：年龄）" />
+          <input v-model="row.value" class="input" style="flex:2" placeholder="填写内容（如：24）" />
+          <button class="btn ghost sm" @click="basicExtraRows.splice(idx, 1)">删除</button>
+        </div>
+        <div v-if="!basicExtraRows.length" class="muted" style="padding:8px 0;font-size:12px">
+          网申表单中属于「基本信息」但不在上方内置栏位的新字段（例如「年龄」），回存时会自动建在这里。
+        </div>
+      </div>
     </div>
 
     <!-- 教育经历 -->
@@ -343,6 +384,14 @@ onMounted(loadAll)
           <label><span>GPA / 成绩</span><input v-model="ed.gpa" placeholder="如：3.8/4.0" /></label>
           <label><span>排名</span><input v-model="ed.ranking" placeholder="如：前 10%" /></label>
           <label class="wide"><span>主修课程</span><input v-model="ed.majorCourses" placeholder="数据结构、操作系统、计算机网络…" /></label>
+        </div>
+        <div style="margin-top:8px">
+          <div v-for="(row, rIdx) in getExtraRows(ed.id)" :key="rIdx" class="row" style="margin-top:6px;gap:8px">
+            <input v-model="row.key" class="input" style="flex:1" placeholder="补充字段名（如：研究方向）" />
+            <input v-model="row.value" class="input" style="flex:2" placeholder="填写内容" />
+            <button class="btn ghost sm" @click="getExtraRows(ed.id).splice(rIdx, 1)">删除</button>
+          </div>
+          <button class="btn ghost sm" style="margin-top:6px" @click="addItemExtra(ed.id)">+ 补充字段</button>
         </div>
       </div>
     </div>
@@ -484,23 +533,6 @@ onMounted(loadAll)
           <button class="btn ghost sm" @click="it.fieldRows.splice(rIdx, 1)">删除</button>
         </div>
       </div>
-    </div>
-
-    <!-- 自定义信息 -->
-    <div v-else class="card">
-      <div class="side-head">
-        <h3 class="card-title" style="margin:0">自定义问答 / 补充字段</h3>
-        <button class="btn primary sm" @click="addCustomRow">+ 添加字段</button>
-      </div>
-      <p class="muted" style="margin-top:4px">
-        常填的开放字段或企业特有问题（如「期望月薪」「导师姓名」「是否接受调剂」），值支持 <code>{company}</code> / <code>{position}</code> 占位符。
-      </p>
-      <div v-for="(row, idx) in customRows" :key="idx" class="row" style="margin-top:8px;gap:8px">
-        <input v-model="row.key" class="input" style="flex:1" placeholder="字段名（如：期望薪资）" />
-        <input v-model="row.value" class="input" style="flex:2" placeholder="填写内容" />
-        <button class="btn ghost sm" @click="customRows.splice(idx, 1)">删除</button>
-      </div>
-      <div v-if="!customRows.length" class="muted" style="padding:12px 0">暂无自定义字段。</div>
     </div>
   </div>
 </template>

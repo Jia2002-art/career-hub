@@ -44,6 +44,7 @@ export interface PersonalInfo {
   currentAddress?: string;
   selfEvaluation?: string;
   hobbies?: string;
+  extraFields?: Record<string, string>;
 }
 
 export interface EducationInfo {
@@ -58,6 +59,7 @@ export interface EducationInfo {
   gpa?: string;
   ranking?: string;
   majorCourses?: string;
+  extraFields?: Record<string, string>;
 }
 
 export interface ExperienceInfo {
@@ -67,6 +69,7 @@ export interface ExperienceInfo {
   startDate: string;
   endDate: string;
   description: string;
+  extraFields?: Record<string, string>;
 }
 
 export interface ProjectInfo {
@@ -76,6 +79,7 @@ export interface ProjectInfo {
   startDate: string;
   endDate: string;
   description: string;
+  extraFields?: Record<string, string>;
 }
 
 export interface AwardInfo {
@@ -84,6 +88,7 @@ export interface AwardInfo {
   role: string;
   date: string;
   description: string;
+  extraFields?: Record<string, string>;
 }
 
 export interface CertificationInfo {

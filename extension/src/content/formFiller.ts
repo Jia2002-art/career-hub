@@ -170,16 +170,41 @@ export class FormFiller {
 
       for (const field of ordered) {
         let value: string | null = null;
-        if (field.confidence >= 0.5 && field.fieldType !== FieldType.UNKNOWN) {
+        // 精确父项补充字段优先覆盖同标签纯文本字段（例如 基本信息 › 年龄 = 24 优先于出生年月 2002-02）
+        if (card.section === 'personal' && field.kind === 'text' && field.label && profile.personal.extraFields) {
+          const normLbl = field.label.replace(/\s+/g, '').toLowerCase();
+          const exactKey = Object.keys(profile.personal.extraFields).find(k => k.replace(/\s+/g, '').toLowerCase() === normLbl);
+          if (exactKey && profile.personal.extraFields[exactKey]?.trim()) {
+            value = profile.personal.extraFields[exactKey];
+          }
+        }
+        if ((!value || !String(value).trim()) && field.confidence >= 0.5 && field.fieldType !== FieldType.UNKNOWN) {
           value = this.getValueForField(field.fieldType, profile, eduIdx, expIdx, awardIdx, projIdx);
         }
-        if ((!value || !String(value).trim()) && customItem && field.label) {
+        // 若内置规则未命中（或所属大项/小项下有补充字段，如 基本信息 › 年龄），按父项 extraFields 精准回填
+        if ((!value || !String(value).trim()) && field.label) {
           const normLbl = field.label.replace(/\s+/g, '').toLowerCase();
-          const hitKey = Object.keys(customItem.fields || {}).find(k => {
-            const nk = k.replace(/\s+/g, '').toLowerCase();
-            return nk === normLbl || (nk.length >= 2 && (nk.includes(normLbl) || normLbl.includes(nk)));
-          });
-          if (hitKey) value = customItem.fields[hitKey];
+          const pickFromRecord = (rec?: Record<string, string>): string | null => {
+            if (!rec) return null;
+            const hitKey = Object.keys(rec).find(k => {
+              const nk = k.replace(/\s+/g, '').toLowerCase();
+              return nk === normLbl || (nk.length >= 2 && (nk.includes(normLbl) || normLbl.includes(nk)));
+            });
+            return hitKey ? rec[hitKey] : null;
+          };
+          if (card.section === 'personal') {
+            value = pickFromRecord(profile.personal.extraFields);
+          } else if (card.section === 'education') {
+            value = pickFromRecord(profile.education[eduIdx]?.extraFields);
+          } else if (card.section === 'experience') {
+            value = pickFromRecord(profile.experience[expIdx]?.extraFields);
+          } else if (card.section === 'projects') {
+            value = pickFromRecord(profile.projects[projIdx]?.extraFields);
+          } else if (card.section === 'awards') {
+            value = pickFromRecord(profile.awards[awardIdx]?.extraFields);
+          } else if (customItem) {
+            value = pickFromRecord(customItem.fields);
+          }
         }
         if (!value || !String(value).trim()) continue;
 

@@ -101,7 +101,8 @@ class ProfileTests(unittest.TestCase):
                 "custom_fields": {" 期望薪资 ": " 面议 ", "": "x"},
             }, path)
             self.assertEqual(saved["name"], "张三")
-            self.assertEqual(saved["custom_fields"], {"期望薪资": "面议"})
+            self.assertEqual(saved["basic_extra_fields"], {"期望薪资": "面议"})
+            self.assertEqual(saved["custom_fields"], {})
             loaded = load_profile(path)
             self.assertEqual(loaded["phone"], "13800000000")
             self.assertTrue(profile_ready(loaded))
@@ -126,7 +127,12 @@ class ProfileTests(unittest.TestCase):
 
     def test_normalize_profile_defaults(self) -> None:
         p = normalize_profile(None)
-        self.assertEqual(set(p.keys()), {f["key"] for f in PROFILE_FIELDS} | {"custom_fields", "resume_id"})
+        expected = {f["key"] for f in PROFILE_FIELDS} | {
+            "basic_extra_fields", "custom_fields", "custom_sections", "resume_id",
+            "education", "experience", "projects", "awards", "certifications", "skills",
+        }
+        self.assertEqual(set(p.keys()), expected)
+        self.assertEqual(p["basic_extra_fields"], {})
         self.assertEqual(p["custom_fields"], {})
 
     def test_date_helpers(self) -> None:

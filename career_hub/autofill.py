@@ -279,12 +279,12 @@ def resolve_values(profile: dict[str, Any], job: dict[str, Any] | None = None) -
         values["referral_code"] = ctx["referral_code"]
     if not values.get("target_city"):
         values["target_city"] = ctx["city"]
-    custom = profile.get("custom_fields") or {}
-    if isinstance(custom, dict):
-        for k, v in custom.items():
-            k = _s(k)
-            if k:
-                values[f"custom:{k}"] = _render(_s(v), ctx)
+    for src in (profile.get("basic_extra_fields") or {}, profile.get("custom_fields") or {}):
+        if isinstance(src, dict):
+            for k, v in src.items():
+                k = _s(k)
+                if k:
+                    values[f"custom:{k}"] = _render(_s(v), ctx)
     return values
 
 
@@ -313,18 +313,31 @@ def save_profile(payload: dict[str, Any], path: Path = DEFAULT_PROFILE_PATH) -> 
     return profile
 
 
-def _norm_dict_list(raw: Any, fields: tuple[str, ...], prefix: str, max_items: int = 20) -> list[dict[str, str]]:
+def _norm_extra_fields(raw: Any) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            ks, vs = _s(k)[:80], _s(v)[:500]
+            if ks and vs:
+                out[ks] = vs
+    return out
+
+
+def _norm_dict_list(raw: Any, fields: tuple[str, ...], prefix: str, max_items: int = 20) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for i, item in enumerate(raw[:max_items]):
         if not isinstance(item, dict):
             continue
-        row = {f: _s(item.get(f))[:2000 if f == "description" else 200] for f in fields}
-        if not any(v for k, v in row.items() if k not in ("id", "educationType")):
+        row: dict[str, Any] = {f: _s(item.get(f))[:2000 if f == "description" else 200] for f in fields}
+        extra = _norm_extra_fields(item.get("extraFields"))
+        if not any(v for k, v in row.items() if k not in ("id", "educationType")) and not extra:
             continue
         if not row.get("id"):
             row["id"] = f"{prefix}-{i + 1}"
+        if extra:
+            row["extraFields"] = extra
         out.append(row)
     return out
 
@@ -416,34 +429,53 @@ def normalize_profile(data: dict[str, Any] | None) -> dict[str, Any]:
                 "items": items_out,
             })
 
-    # 自动迁移历史保存在 custom_fields 中的「新大项·小项·字段」扁平键到 custom_sections
-    migrated_keys: list[str] = []
+    # 自动迁移历史保存在 custom_fields 中的字段到所属父项（不再保留游离的自定义字段页签）：
+    # 1) 「新大项·小项·字段」→ custom_sections
+    # 2) 「内置大项·小项·字段」→ 对应条目的 extraFields
+    # 3) 其余扁平字段（如「年龄」）→ 基本信息 basic_extra_fields
+    basic_extra = _norm_extra_fields(data.get("basic_extra_fields"))
+    builtin_arr_map = {
+        "教育经历": (out["education"], "school"),
+        "实习经历": (out["experience"], "company"),
+        "项目经历": (out["projects"], "name"),
+        "奖项 / 荣誉": (out["awards"], "name"),
+    }
     for ck, cv in list(custom.items()):
-        parts = ck.split("·")
-        if len(parts) == 3:
-            sec_title, grp_title, field_lbl = (p.strip() for p in parts)
-            if sec_title and field_lbl and sec_title not in builtin_sections:
+        parts = [p.strip() for p in ck.split("·")]
+        if len(parts) == 3 and parts[0] and parts[2]:
+            sec_title, grp_title, field_lbl = parts
+            grp_clean = re.sub(r"#\d+$", "", grp_title).strip()
+            if sec_title in builtin_arr_map:
+                rows, key_f = builtin_arr_map[sec_title]
+                hit_row = next((r for r in rows if _s(r.get(key_f)) == grp_clean), None) or (rows[0] if rows else None)
+                if hit_row is not None:
+                    hit_row.setdefault("extraFields", {}).setdefault(field_lbl, cv)
+                else:
+                    basic_extra.setdefault(field_lbl, cv)
+            elif sec_title not in builtin_sections:
                 target_sec = next((s for s in custom_sections if s["title"] == sec_title), None)
                 if not target_sec and len(custom_sections) < 20:
                     target_sec = {"id": f"sec-{len(custom_sections) + 1}", "title": sec_title, "items": []}
                     custom_sections.append(target_sec)
                 if target_sec is not None:
-                    grp_clean = re.sub(r"#\d+$", "", grp_title).strip() or "第1项"
-                    target_item = next((it for it in target_sec["items"] if it["title"] == grp_clean), None)
+                    grp_name = grp_clean or "第1项"
+                    target_item = next((it for it in target_sec["items"] if it["title"] == grp_name), None)
                     if not target_item and len(target_sec["items"]) < 20:
                         target_item = {
                             "id": f"item-{len(custom_sections)}-{len(target_sec['items']) + 1}",
-                            "title": grp_clean,
+                            "title": grp_name,
                             "fields": {},
                         }
                         target_sec["items"].append(target_item)
                     if target_item is not None:
                         target_item["fields"].setdefault(field_lbl, cv)
-                        migrated_keys.append(ck)
-    for mk in migrated_keys:
-        custom.pop(mk, None)
+            else:
+                basic_extra.setdefault(field_lbl, cv)
+        else:
+            basic_extra.setdefault(ck, cv)
 
-    out["custom_fields"] = custom
+    out["basic_extra_fields"] = basic_extra
+    out["custom_fields"] = {}
     out["custom_sections"] = custom_sections
     return out
 
